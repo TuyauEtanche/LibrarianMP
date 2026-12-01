@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.17"
+local VERSION = "0.3.18"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -70,6 +70,7 @@ local S = {
     book_index = nil, book_index_t = -1e9,
     remote_held = {},    -- key -> peer id holding it
     just_shelved = {},   -- book full name -> clock when my shelve hook reported it
+    shelving = {},       -- book full name -> { b=, t=, from=, target= }: others' books animating into a slot
     landing = {},        -- book full name -> { b=, t= }: others' books finishing their landing under physics
     carried = {},        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
     flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
@@ -353,7 +354,7 @@ local function drop_world_cache()
         peer.actor, peer.tag, peer.body_z, peer.spawn_failed = nil, nil, nil, nil
     end
     S.book_index, S.book_index_t = nil, -1e9
-    S.bag, S.settling, S.cases, S.flying, S.carried, S.landing = {}, {}, nil, {}, {}, {}
+    S.bag, S.settling, S.cases, S.flying, S.carried, S.landing, S.shelving = {}, {}, nil, {}, {}, {}, {}
 end
 
 local function destroy_avatar(peer)
@@ -573,8 +574,11 @@ local function book_state(b)
     pcall(function() hid = b.bHidden end)
     pcall(function() ground = b.IsOnGround end)
     pcall(function() coll = b:GetActorEnableCollision() end)
-    return ("actor=%s mesh=%s hidden=%s ground=%s sim=%s simBP=%s coll=%s attach=%s"):format(fmt3(aloc), fmt3(mloc),
-        tostring(hid), tostring(ground), tostring(sim), tostring(simbp), tostring(coll), tostring(attach))
+    local tick, tl
+    pcall(function() tick = b:IsActorTickEnabled() end)
+    pcall(function() tl = b.ToBookCase:IsPlaying() end)
+    return ("actor=%s mesh=%s hidden=%s ground=%s sim=%s simBP=%s coll=%s attach=%s tick=%s shelving=%s"):format(fmt3(aloc), fmt3(mloc),
+        tostring(hid), tostring(ground), tostring(sim), tostring(simbp), tostring(coll), tostring(attach), tostring(tick), tostring(tl))
 end
 local function trace_start(pawn)
     trace_f = io.open(TRACE_FILE, "a")
@@ -806,9 +810,15 @@ local function apply_book(pawn, m)
             detach_here(b)
             -- Start the flight from the shelf's front so it doesn't cross the library.
             if m.x then freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 }) end
+            -- InsertBook starts the game's shelving animation (MoveToBookCase, timeline ToBookCase).
+            -- For a book that wasn't grabbed here the timeline may never run (seen in a trace: the
+            -- book stayed in mid-air), so make sure the book ticks, and shelve_tick checks on it.
+            pcall(function() b:SetActorTickEnabled(true) end)
+            pcall(function() b.ToBookCase:SetComponentTickEnabled(true) end)
+            S.shelving[bname] = { b = b, t = S.clock, from = book_pose(b) }
             local ok, err = applying(function() case:InsertBook(m.idx, b) end)
             inserted = ok
-            if not ok then log("InsertBook failed: " .. tostring(err)) end
+            if not ok then log("InsertBook failed: " .. tostring(err)); S.shelving[bname] = nil end
         end
         if not inserted and m.x then
             freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 })
@@ -838,6 +848,42 @@ local function apply_book(pawn, m)
         freeze_and_move(b, { X = loc.X, Y = loc.Y, Z = loc.Z + (close and 1 or 8) }, r)
         local ok = pcall(function() b:SetSimulate(true) end)
         if ok then S.landing[bname] = { b = b, t = S.clock, loc = loc, r = r } else settle_here(b) end
+    end
+end
+
+--- Others' books going into a slot: the game's own animation should move them within a moment.
+--- If it doesn't start, kick its timeline; if the book still hasn't moved, animate it to the slot
+--- ourselves (the target comes from the game's MoveToBookCase call) and rest it there.
+local function shelve_tick()
+    for n, sh in pairs(S.shelving) do
+        local b = sh.b
+        local now = valid(b) and book_pose(b)
+        local age = S.clock - sh.t
+        local moved = now and sh.from and math.abs(now.X - sh.from.X) + math.abs(now.Y - sh.from.Y) + math.abs(now.Z - sh.from.Z) > 1
+        if not valid(b) or age > 5 or (moved and not sh.anim) then
+            S.shelving[n] = nil
+        elseif sh.anim then
+            local u = math.min(1, (S.clock - sh.anim) / 0.5)
+            local e = u * u * (3 - 2 * u)
+            local a, t = sh.from, sh.target
+            local p, y, r = slerp_rot(sh.fromr.Pitch, sh.fromr.Yaw, sh.fromr.Roll, t.P, t.Yw, t.R, e)
+            pcall(function() set_book_pose(b, { X = lerp(a.X, t.X, e), Y = lerp(a.Y, t.Y, e), Z = lerp(a.Z, t.Z, e) },
+                { Pitch = p, Yaw = y, Roll = r }) end)
+            if u >= 1 then
+                S.shelving[n] = nil
+                pcall(function() b:SetSimulate(false) end) -- at rest in the slot, as the game ends it
+                trace("shelving done by the mod: " .. short(n))
+            end
+        elseif age > 0.3 and not sh.kicked then
+            sh.kicked = true
+            local ok = pcall(function() b.ToBookCase:PlayFromStart() end)
+            trace(("shelving: %s had not moved, timeline restarted (%s)"):format(short(n), tostring(ok)))
+        elseif age > 0.7 and sh.target then
+            local _, r = book_pose(b)
+            sh.from, sh.fromr, sh.anim = now, r or { Pitch = sh.target.P, Yaw = sh.target.Yw, Roll = sh.target.R }, S.clock
+            log("shelving animation did not start for " .. short(n) .. ": animating it here")
+            trace("shelving: animating " .. short(n) .. " ourselves")
+        end
     end
 end
 
@@ -1313,6 +1359,7 @@ local function tick(pawn, dt)
     if next(S.flying) then pcall(move_flying) end
     if next(S.carried) then pcall(move_carried) end
     if next(S.landing) then pcall(land_tick) end
+    if next(S.shelving) then pcall(shelve_tick) end
 
     -- The bookcase blueprint loads with the library map; hook it from outside this tick.
     if not shelf_hooked and not shelf_hook_asked and valid(StaticFindObject(CASE_BP)) then
@@ -1320,7 +1367,7 @@ local function tick(pawn, dt)
         ExecuteInGameThread(hook_shelf)
     end
 
-    if not vis_hooked and not vis_hook_asked and (next(S.flying) or next(S.carried)) then
+    if not vis_hooked and not vis_hook_asked and valid(StaticFindObject(BOOK_BP)) then
         vis_hook_asked = true
         ExecuteInGameThread(hook_visible)
     end
@@ -1373,6 +1420,19 @@ hook_visible = function()
     end)
     vis_hooked = ok
     log(ok and "hooked book SetActorVisible" or ("could not hook SetActorVisible: " .. tostring(err)))
+    pcall(function()
+        RegisterHook(BOOK_BP .. ":MoveToBookCase", function(self, TargetTransform)
+            local b; pcall(function() b = self:get() end)
+            local sh = valid(b) and S.shelving[full_name(b) or ""]
+            if not sh then return end
+            pcall(function()
+                local tf = TargetTransform:get()
+                local l, q = tf.Translation, tf.Rotation
+                local p, y, r = quat_to_rot({ q.X, q.Y, q.Z, q.W })
+                sh.target = { X = l.X, Y = l.Y, Z = l.Z, P = p, Yw = y, R = r }
+            end)
+        end)
+    end)
 end
 
 local tick_hooked = false

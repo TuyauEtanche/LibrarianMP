@@ -31,6 +31,8 @@ line=$(grep "harness B\] book3 fall" "$T/B.out" || true); echo "$line"
 case "$line" in *"loc=360,0,20 physics=false solid=true floorcopy=true"*) n=${line#*frames=}; [ "${n%% *}" -ge 10 ] || fail=1 ;; *) fail=1 ;; esac
 line=$(grep "harness B\] t=3.3s" "$T/B.out" || true); echo "$line"
 case "$line" in *"hidden=false carried=true floorcopy=false"*) ;; *) fail=1 ;; esac
+line=$(grep "harness B\] shelved by A" "$T/B.out" || true); echo "$line"
+case "$line" in *"loc=900,10,152"*) ;; *) fail=1 ;; esac
 line=$(grep "harness B\] midair" "$T/B.out" || true); echo "$line"
 case "$line" in *"copies=0"*) ;; *) fail=1 ;; esac
 line=$(grep "harness B\] avatar steps" "$T/B.out" || true); echo "$line"

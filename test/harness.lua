@@ -64,7 +64,15 @@ case.InsertBook = function(self, idx, b)
     end
     self.PlacingBookInfo[idx + 1] = b
     self.inserts = self.inserts + 1
-    b.loc = { X = 900, Y = 10, Z = 150 + idx }; b.aloc = b.loc
+    -- The game animates the book into the slot (MoveToBookCase). As seen in a trace, that
+    -- animation never ran for a book shelved on behalf of another player (one not grabbed here).
+    local mtb = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:MoveToBookCase"]
+    if mtb then
+        local tf = { Translation = { X = 900, Y = 10, Z = 150 + idx }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 } }
+        mtb({ get = function() return b end }, { get = function() return tf end })
+    end
+    if b.grabbed then b.loc = { X = 900, Y = 10, Z = 150 + idx }; b.aloc = b.loc end
+    b.grabbed = false
 end
 case.BookDetached = function(self, b)
     for i, x in ipairs(self.PlacingBookInfo) do if x == b then self.PlacingBookInfo[i] = empty end end
@@ -101,7 +109,11 @@ pawn.Mesh = {
 }
 
 -- UE4SS API
-function RegisterHook(path, fn) hooks[path] = fn end
+-- Like UE4SS, several hooks on one function all run.
+function RegisterHook(path, fn)
+    local prev = hooks[path]
+    hooks[path] = prev and function(...) prev(...); return fn(...) end or fn
+end
 function RegisterKeyBind() end
 function RegisterLoadMapPostHook() end
 function ExecuteInGameThread(fn) fn() end
@@ -145,7 +157,7 @@ for f = 1, frames do
         for _, bk in ipairs(bag.Items) do
             bk.aloc = { X = pawn.loc.X + 30, Y = 30, Z = pawn.loc.Z + 25 }; bk.loc = bk.aloc
         end
-        if f == 60 then bag.Items = { books[2] }; books[2]:SetSimulate(false); books[2]:SetActorVisible(true) end -- picks book 2 up
+        if f == 60 then bag.Items = { books[2] }; books[2].grabbed = true; books[2]:SetSimulate(false); books[2]:SetActorVisible(true) end -- picks book 2 up
         if f == 120 then bag.Items = {}; case:InsertBook(2, books[2]) end   -- shelves it in slot 3 (idx 2)
         if f == 240 then bag.Items = { books[3] }; books[3]:SetSimulate(false); books[3]:SetActorVisible(true) end -- picks book 3 up
         if f == 255 then bag.Items = {}; books[3]:SetActorVisible(true); books[3].sim = true -- throws it: physics
@@ -157,7 +169,8 @@ for f = 1, frames do
         end
     end
     if role == "B" then
-        if f == 170 then case:BookDetached(books[2]); bag.Items = { books[2] } end  -- B takes it off the shelf
+        if f == 168 then print(("[harness B] shelved by A: book2 loc=%d,%d,%d"):format(books[2].loc.X, books[2].loc.Y, books[2].loc.Z)) end
+        if f == 170 then case:BookDetached(books[2]); books[2].grabbed = true; bag.Items = { books[2] } end  -- B takes it off the shelf
         if f == 220 then bag.Items = {}; case:InsertBook(0, books[2]) end          -- and shelves it in slot 1
     end
     if f == 200 then print(("[harness %s] t=6.7s book2 hidden=%s slot3=%s"):format(role, tostring(books[2].hidden), tostring(case.PlacingBookInfo[3] == books[2]))) end

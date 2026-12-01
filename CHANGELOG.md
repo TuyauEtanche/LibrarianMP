@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.18
+- A book another player shelves no longer stays in mid-air where they held it. A trace showed
+  the game's shelving call ran here (InsertBook, then MoveToBookCase) but its animation timeline
+  never moved the book, so the slot counted as filled while the book hung in the air (and it
+  could not be put back there). Now the mod makes sure the book ticks before shelving it, restarts
+  the game's timeline if the book hasn't moved after 0.3 s, and as a last resort animates it into
+  the slot itself after 0.7 s (the game's own takes about 0.5 s) (to the slot position the game's MoveToBookCase was given), then
+  rests it there as the game does. When the game's own animation runs, it is left alone.
+- Trace: book state also shows whether the book ticks and whether its shelving timeline plays.
+
 ## 0.3.17
 - Trace (Ctrl+F9) also logs the game's shelving calls (bookcase InsertBook, BookDetached,
   SetPlacingBookInfo, BookDonePlace_Event, BackToCorrectPlace; book MoveToBookCase and the end
