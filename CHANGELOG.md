@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.13
+- The bridge keeps its own version, bumped only when the bridge itself changes (its code is
+  unchanged since 0.3.1). The mod now launches `LibrarianMP-Bridge-0.3.10.exe`, so mod-only
+  updates no longer ship a new exe for Windows Smart App Control to block (it blocked 0.3.11 and
+  0.3.12).
+
 ## 0.3.12
 - `landing` option in config.json for another player's thrown book. `snap` (default): it settles
   under the game's physics, then is moved to exactly where it rests for the thrower, so both

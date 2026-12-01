@@ -14,7 +14,10 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.12"
+local VERSION = "0.3.13"
+-- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
+-- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
+local BRIDGE_VERSION = "0.3.10"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -166,14 +169,14 @@ local function start_bridge()
         log(S.net_msg); return
     end
     -- Versioned name: a running game keeps the old exe locked, so updates never need to overwrite it.
-    local exe = (ROOT .. "/bridge/LibrarianMP-Bridge-" .. VERSION .. ".exe"):gsub("/", "\\")
+    local exe = (ROOT .. "/bridge/LibrarianMP-Bridge-" .. BRIDGE_VERSION .. ".exe"):gsub("/", "\\")
     local cmd = ('start "" "%s" "%s" "%s" "%s"'):format(exe, (ROOT .. "/ipc"):gsub("/", "\\"), session,
         (ROOT .. "/config.json"):gsub("/", "\\"))
     local launched = pcall(function() os.execute(cmd) end)
     local list = {}
     for _, e in ipairs(type(cfg.servers) == "table" and cfg.servers or {}) do list[#list + 1] = tostring(e.server) end
     if #list == 0 then list[1] = tostring(cfg.server) end
-    log(("v%s: bridge %s (session %s, mode %s, relay %s, room %s, name %s)")
+    log(("v%s: bridge " .. BRIDGE_VERSION .. " %s (session %s, mode %s, relay %s, room %s, name %s)")
         :format(VERSION, launched and "started" or "FAILED to start", session, tostring(cfg.mode),
             table.concat(list, ", "), cfg.room, cfg.name))
 end

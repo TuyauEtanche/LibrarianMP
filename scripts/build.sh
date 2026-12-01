@@ -19,18 +19,21 @@ while [ $# -gt 0 ]; do
 done
 
 VERSION=$(sed -n 's/^local VERSION = "\(.*\)"/\1/p' mod/LibrarianMP/Scripts/main.lua)
+# The bridge keeps its own version (main.lua BRIDGE_VERSION = bridge/main.go Version), bumped only
+# when bridge/ changes, so mod-only updates reuse an exe Smart App Control already allows.
+WANT=$(sed -n 's/^local BRIDGE_VERSION = "\(.*\)"/\1/p' mod/LibrarianMP/Scripts/main.lua)
 BVER=$(sed -n 's/^\tVersion *= "\(.*\)"/\1/p' bridge/main.go)
-if [ "$VERSION" != "$BVER" ]; then
-  echo "version mismatch: main.lua $VERSION, bridge $BVER" >&2; exit 1
+if [ "$WANT" != "$BVER" ]; then
+  echo "version mismatch: main.lua BRIDGE_VERSION $WANT, bridge/main.go $BVER" >&2; exit 1
 fi
-echo "LibrarianMP $VERSION"
+echo "LibrarianMP $VERSION (bridge $BVER)"
 
 rm -f mod/LibrarianMP/bridge/*.exe
 (cd bridge && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -H windowsgui" \
-  -o "../mod/LibrarianMP/bridge/LibrarianMP-Bridge-$VERSION.exe" .)
+  -o "../mod/LibrarianMP/bridge/LibrarianMP-Bridge-$BVER.exe" .)
 mkdir -p build
 (cd relay && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../build/relay .)
-echo "built mod/LibrarianMP/bridge/LibrarianMP-Bridge-$VERSION.exe and build/relay"
+echo "built mod/LibrarianMP/bridge/LibrarianMP-Bridge-$BVER.exe and build/relay"
 
 [ -z "$UE4SS" ] && exit 0
 for f in dwmapi.dll UE4SS.dll LICENSE; do

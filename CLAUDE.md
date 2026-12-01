@@ -26,9 +26,11 @@ README.md for the layout. Things learned the hard way:
   (SDK 1.57 flat API: `SteamUser_v021`, `SteamFriends_v017`, `SteamMatchmaking_v009`,
   `SteamNetworkingMessages_SteamAPI_v002`, manual callback dispatch). All Steam calls on one locked
   OS thread.
-- The exe name carries the version (`LibrarianMP-Bridge-<ver>.exe`) because a running game keeps
-  the old exe locked. Bump `VERSION` in main.lua and `Version` in bridge/main.go together
-  (`scripts/build.sh` checks).
+- The exe name carries the bridge's version (`LibrarianMP-Bridge-<ver>.exe`) because a running
+  game keeps the old exe locked. The bridge has its OWN version, like the relay: bump `Version` in
+  bridge/main.go and `BRIDGE_VERSION` in main.lua together, only when bridge/ changes
+  (`scripts/build.sh` checks they match). Mod-only changes bump `VERSION` in main.lua alone and
+  ship no new exe: Windows Smart App Control blocks new unsigned exes it has no reputation for.
 - The bridge exits when the game process is gone or `ipc/session.txt` changes.
 - `go vet` on Windows reports "possible misuse of unsafe.Pointer" for reads of Steam-owned memory;
   expected.
