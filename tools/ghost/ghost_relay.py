@@ -166,8 +166,8 @@ class Relay:
                 o.send(dict(base, st="held"))
             log(f"{GHOST_NAME} picked up {key} (throws it back in 3 s)")
             await asyncio.sleep(3)
-            if not c.pose:
-                return
+            if not c.pose or abs(m["x"]) + abs(m["y"]) + abs(m["z"]) < 1:
+                return                                        # no anchor, or a bad (origin) landing spot
             g = self.ghost_pose(c.pose)
             x0, y0, z0 = g["tx"], g["ty"], c.pose["z"] + 110
             x1, y1, z1 = m["x"], m["y"], m["z"]

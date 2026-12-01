@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.3"
+local VERSION = "0.3.4"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -400,12 +400,54 @@ local function set_book_hidden(b, hidden)
     pcall(function() b:SetActorEnableCollision(not hidden) end)
 end
 
-local function freeze_and_move(b, loc, r)
-    pcall(function()
-        local root = b:K2_GetRootComponent()
-        pcall(function() root:SetSimulatePhysics(false) end)
-    end)
+--- The part of a book that physics moves. A dropped book's mesh (SM_Book_1) simulates on its
+--- own and leaves the actor behind at hand height, so its pose is the mesh's, not the actor's.
+local function book_mesh(b)
+    local m
+    pcall(function() m = b.SM_Book_1 end)
+    if valid(m) then return m end
+    pcall(function() m = b:K2_GetRootComponent() end)
+    if valid(m) then return m end
+    return nil
+end
+
+local function near_origin(loc) return math.abs(loc.X) + math.abs(loc.Y) + math.abs(loc.Z) < 1 end
+
+--- World location and rotation of a book as seen on screen; nil if unknown or not a real place.
+local function book_pose(b)
+    local loc, r
+    local mesh = book_mesh(b)
+    if mesh then pcall(function() loc = v3(mesh:K2_GetComponentLocation()); r = rot(mesh:K2_GetComponentRotation()) end) end
+    if not (loc and r) then pcall(function() loc = v3(b:K2_GetActorLocation()); r = rot(b:K2_GetActorRotation()) end) end
+    if loc and r and not near_origin(loc) then return loc, r end
+    return nil
+end
+
+--- Put a book at a world pose: the actor, then the mesh (which may be detached by physics).
+local function set_book_pose(b, loc, r)
     pcall(function() b:K2_SetActorLocationAndRotation(loc, r, false, {}, true) end)
+    local mesh = book_mesh(b)
+    if mesh then pcall(function() mesh:K2_SetWorldLocationAndRotation(loc, r, false, {}, true) end) end
+end
+
+--- Stop physics on a book and move it; returns whether its mesh was simulating before.
+local function freeze_and_move(b, loc, r)
+    local mesh, was = book_mesh(b), false
+    if mesh then
+        -- IsSimulatingPhysics(BoneName): pass NAME_None explicitly, else try the bare call.
+        local ok = pcall(function() was = mesh:IsSimulatingPhysics(FName("None")) == true end)
+        if not ok then pcall(function() was = mesh:IsSimulatingPhysics() == true end) end
+        pcall(function() mesh:SetSimulatePhysics(false) end)
+    end
+    pcall(function() b:K2_GetRootComponent():SetSimulatePhysics(false) end)
+    if loc and not near_origin(loc) then set_book_pose(b, loc, r) end
+    return was
+end
+
+--- Give a book its physics back where it now lies, so it rests and can be bumped like any other.
+local function unfreeze(b)
+    local mesh = book_mesh(b)
+    if mesh then pcall(function() mesh:SetSimulatePhysics(true) end) end
 end
 
 local function in_my_bag(pawn, b)
@@ -467,20 +509,21 @@ local function apply_book(pawn, m)
     if m.st == "fly" then
         -- Someone dropped or threw this book: show it falling. The first frame takes it off any
         -- shelf here and shows it; the tick moves it along the interpolated path (move_flying).
-        if not (cfg.live_drops and m.x) then return end
+        if not (cfg.live_drops and m.x) or near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then return end
         S.remote_held[m.key] = nil
         local f = S.flying[bname]
         if not f or f.b ~= b then
             detach_here(b)
-            freeze_and_move(b, pose_of(m))
+            local was = freeze_and_move(b, pose_of(m))
             set_book_hidden(b, false)
-            f = { b = b, tr = track_new({ P = true, Yw = true, R = true }) }
+            f = { b = b, was_sim = was, tr = track_new({ P = true, Yw = true, R = true }) }
             S.flying[bname] = f
         end
         f.t = S.clock
         track_push(f.tr, m.ts, { X = m.x, Y = m.y, Z = m.z, P = m.p or 0, Yw = m.yw or 0, R = m.r or 0 })
         return
     end
+    local flight = S.flying[bname]
     S.flying[bname] = nil -- any other state ends a flight
 
     if m.st == "held" then
@@ -513,8 +556,13 @@ local function apply_book(pawn, m)
     elseif m.st == "placed" and m.x then
         S.remote_held[m.key] = nil
         detach_here(b)
-        freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 })
         set_book_hidden(b, false)
+        local loc, r = pose_of(m)
+        if near_origin(loc) then return end -- a bad report (older version): leave the book where it is
+        local was = freeze_and_move(b, loc, r)
+        -- It lies where it came to rest for the thrower: hand physics back so it behaves like
+        -- any other book here (a frozen book would float if the floor differs by a hair).
+        if was or (flight and flight.was_sim) then unfreeze(b) end
     end
 end
 
@@ -527,8 +575,7 @@ local function move_flying()
             local v = track_sample(f.tr)
             if v then
                 pcall(function()
-                    f.b:K2_SetActorLocationAndRotation({ X = v.X, Y = v.Y, Z = v.Z },
-                        { Pitch = v.P, Yaw = v.Yw, Roll = v.R }, false, {}, true)
+                    set_book_pose(f.b, { X = v.X, Y = v.Y, Z = v.Z }, { Pitch = v.P, Yaw = v.Yw, Roll = v.R })
                 end)
             end
         end
@@ -566,7 +613,7 @@ local function shelved_msg(b, case_name, idx)
     local m = { t = "book", key = k, st = "shelved", obj = (full_name(b) or ""):match("([^%.:]+)$"),
                 case = case_name, idx = idx }
     pcall(function()
-        local loc, r = v3(b:K2_GetActorLocation()), rot(b:K2_GetActorRotation())
+        local loc, r = book_pose(b)
         if loc and r then
             m.x, m.y, m.z, m.p, m.yw, m.r = r1(loc.X), r1(loc.Y), r1(loc.Z), r1(r.Pitch), r1(r.Yaw), r1(r.Roll)
         end
@@ -618,9 +665,12 @@ local function follow_drops()
             st.b = b
         end
         local loc, r
-        if b then pcall(function() loc = v3(b:K2_GetActorLocation()); r = rot(b:K2_GetActorRotation()) end) end
-        if not (loc and r) then
+        if b then loc, r = book_pose(b) end
+        if not b then
             S.settling[n] = nil
+        elseif not (loc and r) then
+            -- No usable pose this time (e.g. at the origin while the game moves it): try again.
+            if S.clock - st.t0 > 6 then S.settling[n] = nil end
         else
             local obj = n:match("([^%.:]+)$")
             local age = S.clock - st.t0

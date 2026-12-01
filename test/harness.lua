@@ -17,12 +17,27 @@ for i = 1, 3 do
     books[i] = obj("BP_GrabbingBook_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_GrabbingBook_C_" .. i, {
         ItemInfo = { AssetIdx = 10, Chapter = i - 1 },
         loc = { X = i * 100, Y = 0, Z = 0 }, hidden = false,
-        K2_GetActorLocation = function(self) return self.loc end,
+        -- Like the game: the actor (aloc) and its mesh SM_Book_1 (loc, what you see). While the mesh
+        -- simulates physics it moves on its own and the actor stays behind.
+        aloc = { X = i * 100, Y = 0, Z = 0 }, sim = false,
+        K2_GetActorLocation = function(self) return self.aloc end,
         K2_GetActorRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end,
-        K2_SetActorLocationAndRotation = function(self, l) self.loc = { X = l.X, Y = l.Y, Z = l.Z } end,
+        K2_SetActorLocationAndRotation = function(self, l)
+            self.aloc = { X = l.X, Y = l.Y, Z = l.Z }
+            if not self.sim then self.loc = { X = l.X, Y = l.Y, Z = l.Z } end
+        end,
         SetActorHiddenInGame = function(self, h) self.hidden = h end,
         SetActorEnableCollision = function() end,
         K2_GetRootComponent = function() return { SetSimulatePhysics = function() end } end,
+    })
+    local b = books[i]
+    b.sim = (i == 3) -- book 3 lies loose on the floor, physics on, like most books in the game
+    b.SM_Book_1 = obj("SM_Book_1", {
+        K2_GetComponentLocation = function() return b.loc end,
+        K2_GetComponentRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end,
+        K2_SetWorldLocationAndRotation = function(_, l) b.loc = { X = l.X, Y = l.Y, Z = l.Z } end,
+        SetSimulatePhysics = function(_, on) b.sim = on end,
+        IsSimulatingPhysics = function() return b.sim end,
     })
 end
 local hooks = {}
@@ -36,7 +51,7 @@ case.InsertBook = function(self, idx, b)
     end
     self.PlacingBookInfo[idx + 1] = b
     self.inserts = self.inserts + 1
-    b.loc = { X = 900, Y = 10, Z = 150 + idx }
+    b.loc = { X = 900, Y = 10, Z = 150 + idx }; b.aloc = b.loc
 end
 case.BookDetached = function(self, b)
     for i, x in ipairs(self.PlacingBookInfo) do if x == b then self.PlacingBookInfo[i] = empty end end
@@ -79,6 +94,7 @@ function RegisterLoadMapPostHook() end
 function ExecuteInGameThread(fn) fn() end
 Key = { F7 = 1, F8 = 2 }; ModifierKey = { CONTROL = 1 }
 function FText(s) return s end
+function FName(s) return s end
 function StaticFindObject(path) return obj(path:match("([^%.]+)$")) end
 function FindFirstOf(n)
     if n == "BP_LibrarianCharacter_C" then return pawn end
@@ -114,7 +130,8 @@ for f = 1, frames do
         if f == 60 then bag.Items = { books[2] } end                     -- picks book 2 up
         if f == 120 then bag.Items = {}; case:InsertBook(2, books[2]) end   -- shelves it in slot 3 (idx 2)
         if f == 240 then bag.Items = { books[3] } end                     -- picks book 3 up
-        if f == 255 then bag.Items = {} end                               -- and throws it:
+        if f == 255 then bag.Items = {}; books[3].sim = true                -- and throws it: physics
+            books[3].aloc = { X = 300, Y = 0, Z = 250 } end                -- moves the mesh only
         if f >= 255 and f <= 285 then                                     -- 1 s arc, then it rests
             local u = (f - 255) / 30
             books[3].loc = { X = 300 + 60 * u, Y = 0, Z = 250 + 100 * u - 330 * u * u }
@@ -147,8 +164,8 @@ if role == "B" then
     local mx, sum = 0, 0
     for _, d in ipairs(steps) do mx = math.max(mx, d); sum = sum + d end
     local mean = #steps > 0 and sum / #steps or 0
-    print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d"):format(fall_seen, tostring(books[3].hidden),
-        books[3].loc.X, books[3].loc.Y, books[3].loc.Z))
+    print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d physics=%s"):format(fall_seen, tostring(books[3].hidden),
+        books[3].loc.X, books[3].loc.Y, books[3].loc.Z, tostring(books[3].sim)))
     print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3)))
 end
 for _, a in ipairs(spawned) do

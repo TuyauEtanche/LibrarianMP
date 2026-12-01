@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.4
+- Fix dropped books reported (and shown to others) floating at hand height: physics moves only a
+  dropped book's mesh (`SM_Book_1`), the actor stays where it left your hand. Book positions are
+  now read from and written to the mesh, so the live fall streams the real fall and the landing
+  spot is the real one.
+- Never send or apply a book position at the world origin (the game briefly reports one while it
+  moves a book); an old client's origin report is ignored.
+- A book that lands on another player's screen gets its physics back once it rests there, like
+  any other loose book.
+- Tests: the simulated book now has a separate actor and physics mesh, as in the game.
+- tools/ghost: no toss toward an origin landing spot.
+
 ## 0.3.3
 - Fix books freezing in mid-air when your own book messages come back to you (two bridges attached
   to the same game, e.g. the exe and tools/ghost py_bridge.py): while your dropped book is still
