@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.21
+- Fix (0.3.18): a book another player shelved could end up in the middle of the map. Restarting
+  the game's shelving timeline for a book not grabbed here flies it to the map origin (its start
+  and end are set up by the grab). The mod no longer restarts it: if the book hasn't moved after
+  0.3 s it slides it into the slot itself, and in any case it checks after 0.8 s that the book
+  rests in its slot, moving it there if not.
+
 ## 0.3.20
 - Fix: with tracing on from the start (0.3.19), both games crashed as the level loaded. The trace
   looked up the floor-copy manager before it existed and called into the missing object, which

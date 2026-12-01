@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.20"
+local VERSION = "0.3.21"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -865,17 +865,20 @@ local function apply_book(pawn, m)
     end
 end
 
---- Others' books going into a slot: the game's own animation should move them within a moment.
---- If it doesn't start, kick its timeline; if the book still hasn't moved, animate it to the slot
---- ourselves (the target comes from the game's MoveToBookCase call) and rest it there.
+--- Others' books going into a slot. The game's shelving animation can't be relied on for a book
+--- that wasn't grabbed here: in traces it either never started, or (when its timeline was
+--- restarted) it flew the book to the map origin, because the animation's start and end are
+--- set up by the grab. So: if the book hasn't moved after 0.3 s, slide it into the slot
+--- ourselves (to the slot transform the game's MoveToBookCase was given); and whatever moved it,
+--- once 0.8 s have passed make sure it rests in that slot, not elsewhere.
 local function shelve_tick()
     for n, sh in pairs(S.shelving) do
         local b = sh.b
-        local now = valid(b) and book_pose(b)
+        local now, nowr
+        if valid(b) then now, nowr = book_pose(b) end
         local age = S.clock - sh.t
-        local moved = now and sh.from and math.abs(now.X - sh.from.X) + math.abs(now.Y - sh.from.Y) + math.abs(now.Z - sh.from.Z) > 1
-        if not valid(b) or age > 5 or (moved and not sh.anim) then
-            S.shelving[n] = nil
+        if not valid(b) or age > 5 or not sh.target then
+            if age > 1 or not valid(b) then S.shelving[n] = nil end
         elseif sh.anim then
             local u = math.min(1, (S.clock - sh.anim) / 0.5)
             local e = u * u * (3 - 2 * u)
@@ -883,20 +886,31 @@ local function shelve_tick()
             local p, y, r = slerp_rot(sh.fromr.Pitch, sh.fromr.Yaw, sh.fromr.Roll, t.P, t.Yw, t.R, e)
             pcall(function() set_book_pose(b, { X = lerp(a.X, t.X, e), Y = lerp(a.Y, t.Y, e), Z = lerp(a.Z, t.Z, e) },
                 { Pitch = p, Yaw = y, Roll = r }) end)
+            keep_shown(b)
             if u >= 1 then
                 S.shelving[n] = nil
                 pcall(function() b:SetSimulate(false) end) -- at rest in the slot, as the game ends it
                 trace("shelving done by the mod: " .. short(n))
             end
-        elseif age > 0.3 and not sh.kicked then
-            sh.kicked = true
-            local ok = pcall(function() b.ToBookCase:PlayFromStart() end)
-            trace(("shelving: %s had not moved, timeline restarted (%s)"):format(short(n), tostring(ok)))
-        elseif age > 0.7 and sh.target then
-            local _, r = book_pose(b)
-            sh.from, sh.fromr, sh.anim = now, r or { Pitch = sh.target.P, Yaw = sh.target.Yw, Roll = sh.target.R }, S.clock
-            log("shelving animation did not start for " .. short(n) .. ": animating it here")
-            trace("shelving: animating " .. short(n) .. " ourselves")
+        else
+            local t = sh.target
+            local moved = now and sh.from and math.abs(now.X - sh.from.X) + math.abs(now.Y - sh.from.Y) + math.abs(now.Z - sh.from.Z) > 1
+            if not moved and age > 0.3 then
+                sh.from = now or sh.from
+                sh.fromr = nowr or { Pitch = t.P, Yaw = t.Yw, Roll = t.R }
+                sh.anim = S.clock
+                trace("shelving: the game's animation did not start for " .. short(n) .. ", sliding it in")
+            elseif moved and age > 0.8 then
+                S.shelving[n] = nil
+                local off = not now or math.abs(now.X - t.X) + math.abs(now.Y - t.Y) + math.abs(now.Z - t.Z) > 5
+                if off then
+                    freeze_and_move(b, { X = t.X, Y = t.Y, Z = t.Z }, { Pitch = t.P, Yaw = t.Yw, Roll = t.R })
+                    pcall(function() b:SetSimulate(false) end)
+                    trace(("shelving: %s ended at %s, not in its slot: moved it there"):format(short(n), now and fmt3(now) or "?"))
+                else
+                    trace("shelving: the game's animation put " .. short(n) .. " in its slot")
+                end
+            end
         end
     end
 end
