@@ -24,6 +24,8 @@ game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  LibrarianMP-Bridge.
 - **relay/** — optional Go relay server with Docker files.
 - **package/** — templates for the friend install zip (readme, uninstaller, UE4SS settings).
 - **test/** — `harness.lua`, a fake UE4SS/game environment for running the mod outside the game.
+- **tools/ghost/** — solo testing: a local relay with a simulated second player, and a Python
+  stand-in for the bridge exe.
 - **docs/game-classes.txt** — reflection dump of the game's book/bookcase classes (Ctrl+F7 in game).
 
 ## Build

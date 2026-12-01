@@ -13,7 +13,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.0"
+local VERSION = "0.3.1"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -142,6 +142,51 @@ local function spawn(world, class_path, loc)
     return nil
 end
 
+-- Stand-in body: a static mesh shaped roughly like a person. Engine basic shapes first; they are
+-- only present if the game cooked them, so each is tried by find and then by load.
+local STANDIN_MESHES = {
+    { "/Engine/BasicShapes/Cylinder.Cylinder", { X = 0.5, Y = 0.5, Z = 1.6 }, -10 },
+    { "/Engine/EngineMeshes/Cylinder.Cylinder", { X = 0.5, Y = 0.5, Z = 1.6 }, -10 },
+    { "/Engine/BasicShapes/Cube.Cube", { X = 0.45, Y = 0.45, Z = 1.6 }, -10 },
+    { "/Engine/EngineMeshes/Cube.Cube", { X = 0.45, Y = 0.45, Z = 1.6 }, -10 },
+    { "/Engine/BasicShapes/Sphere.Sphere", { X = 0.6, Y = 0.6, Z = 1.6 }, -10 },
+}
+
+local function find_mesh(path)
+    local mesh = StaticFindObject(path)
+    if not valid(mesh) then pcall(function() mesh = LoadAsset(path) end) end
+    if not valid(mesh) then pcall(function() mesh = StaticFindObject(path) end) end
+    if valid(mesh) then return mesh end
+    return nil
+end
+
+local function make_standin_body(world, loc, peer)
+    for _, c in ipairs(STANDIN_MESHES) do
+        local mesh = find_mesh(c[1])
+        if mesh then
+            local a = spawn(world, "/Script/Engine.StaticMeshActor", loc)
+            if a then
+                local ok = pcall(function()
+                    local comp = a.StaticMeshComponent
+                    comp:SetMobility(2) -- Movable, or moving it later does nothing
+                    comp:SetStaticMesh(mesh)
+                    comp:SetCollisionEnabled(0)
+                end)
+                pcall(function() a:SetActorEnableCollision(false) end)
+                pcall(function() a:SetActorScale3D(c[2]) end)
+                if ok then
+                    peer.body_z = c[3]
+                    log(("stand-in body for %s: %s"):format(peer.name, c[1]))
+                    return a
+                end
+                pcall(function() a:K2_DestroyActor() end)
+            end
+        end
+    end
+    log("no stand-in body mesh found for " .. tostring(peer.name) .. " (name tag only)")
+    return nil
+end
+
 local function make_avatar(pawn, world, peer)
     local loc = peer.cur and { X = peer.cur.x, Y = peer.cur.y, Z = peer.cur.z } or { X = 0, Y = 0, Z = 0 }
     local a = spawn(world, "/Script/Engine.SkeletalMeshActor", loc)
@@ -165,6 +210,11 @@ local function make_avatar(pawn, world, peer)
             end
         end
         log(("avatar for %s spawned (mesh %s)"):format(peer.name, set and "copied" or "NOT set"))
+        if not set then
+            -- First-person game: the pawn has no full-body mesh to copy. Use a stand-in body.
+            pcall(function() a:K2_DestroyActor() end)
+            a = make_standin_body(world, loc, peer)
+        end
     else
         log("could not spawn an avatar for " .. tostring(peer.name))
     end
@@ -185,7 +235,14 @@ local function make_avatar(pawn, world, peer)
 end
 
 local function drop_world_cache()
-    for _, peer in pairs(S.peers) do peer.actor, peer.tag = nil, nil end
+    -- The world key also changes when the pawn is replaced in the same world (a second load right
+    -- after the first). Avatars from before are then still alive: destroy them, or they stay
+    -- frozen in place next to the new ones.
+    for _, peer in pairs(S.peers) do
+        if valid(peer.actor) then pcall(function() peer.actor:K2_DestroyActor() end) end
+        if valid(peer.tag) then pcall(function() peer.tag:K2_DestroyActor() end) end
+        peer.actor, peer.tag, peer.body_z, peer.spawn_failed = nil, nil, nil, nil
+    end
     S.book_index, S.book_index_t = nil, -1e9
     S.bag, S.settling, S.cases = {}, {}, nil
 end
@@ -193,7 +250,7 @@ end
 local function destroy_avatar(peer)
     if valid(peer.actor) then pcall(function() peer.actor:K2_DestroyActor() end) end
     if valid(peer.tag) then pcall(function() peer.tag:K2_DestroyActor() end) end
-    peer.actor, peer.tag = nil, nil
+    peer.actor, peer.tag, peer.body_z = nil, nil, nil
 end
 
 -- ------------------------------------------------------------------ books
@@ -689,7 +746,7 @@ local function tick(pawn, dt)
                 lerp(c.tz or pose.tz, pose.tz, k)
             if valid(p.actor) then
                 pcall(function()
-                    p.actor:K2_SetActorLocationAndRotation({ X = c.x, Y = c.y, Z = c.z },
+                    p.actor:K2_SetActorLocationAndRotation({ X = c.x, Y = c.y, Z = c.z + (p.body_z or 0) },
                         { Pitch = 0, Yaw = c.yaw, Roll = 0 }, false, {}, true)
                 end)
             end
