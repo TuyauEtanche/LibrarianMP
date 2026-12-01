@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.16"
+local VERSION = "0.3.17"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -592,7 +592,11 @@ end
 -- pick a book up, drop it and it comes to rest is what other players' books should mirror.
 local BOOK_BP = "/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C"
 local BOOK_FNS = { "SetActorVisible", "SetSimulate", "GrabFromPlayer", "HoldCancel", "DetachActor", "Cancel",
-                   "AddImpulse", "MoveToSpaceArea", "SpawnBehindPlayer", "TeleportEffect", "SetBookInfo", "RefreshInfo" }
+                   "AddImpulse", "MoveToSpaceArea", "SpawnBehindPlayer", "TeleportEffect", "SetBookInfo", "RefreshInfo",
+                   "MoveToBookCase", "ToBookCase__FinishedFunc" }
+-- Shelving: how the game animates a book into its slot is what a shelving from another player
+-- must reproduce.
+local CASE_FNS = { "InsertBook", "BookDetached", "SetPlacingBookInfo", "BookDonePlace_Event", "BackToCorrectPlace" }
 local HISM_FNS = { "UpdateInstance", "UpdateWPO", "SetCustomData" }
 local trace_hooked, trace_hook_asked = false, false
 local info_fields -- field names of the Info struct the floor-copy manager takes
@@ -650,6 +654,7 @@ local function register_trace_hooks()
         if not ok then trace("could not hook " .. label .. ": " .. tostring(err)) end
     end
     for _, f in ipairs(BOOK_FNS) do hook(BOOK_BP .. ":" .. f, f, true) end
+    for _, f in ipairs(CASE_FNS) do hook(CASE_BP .. ":" .. f, "case." .. f, false) end
     if hp then for _, f in ipairs(HISM_FNS) do hook(hp .. ":" .. f, "HISM." .. f, false) end end
     trace("game calls hooked")
 end
@@ -991,7 +996,8 @@ local function follow_carry(pawn)
     for _, b in ipairs(bag_items(pawn)) do
         local n, k = full_name(b), book_key(b)
         local hidden; pcall(function() hidden = b.bHidden end)
-        if n and k and hidden ~= true then
+        local js = S.just_shelved[n]
+        if n and k and hidden ~= true and not (js and S.clock - js < 2) then
             seen[n] = true
             local loc, r = book_pose(b)
             local sent = S.carry_sent[n]

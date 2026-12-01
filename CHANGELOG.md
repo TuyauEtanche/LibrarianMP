@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.17
+- Trace (Ctrl+F9) also logs the game's shelving calls (bookcase InsertBook, BookDetached,
+  SetPlacingBookInfo, BookDonePlace_Event, BackToCorrectPlace; book MoveToBookCase and the end
+  of its shelving animation), to find why a book another player shelves can stay in mid-air.
+- No "carry" frames for 2 s after a book is shelved, so its shelving animation is never sent as
+  if it were still in hand.
+
 ## 0.3.16
 - A book another player carries is shown exactly where it is in their hands: the holder's mod
   streams its position and rotation while it moves (new book state `carry`, ignored by the
