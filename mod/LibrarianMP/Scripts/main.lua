@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.19"
+local VERSION = "0.3.20"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -633,6 +633,7 @@ end
 
 local function hism_class_path()
     local m = FindFirstOf("BP_HISM_Manager_C")
+    if not valid(m) then return nil end -- calling into a null object crashes the game, pcall or not
     local n; pcall(function() n = m:GetClass():GetFullName() end)
     return n and n:match("^%S+%s+(.+)$")
 end
@@ -643,7 +644,8 @@ local function register_trace_hooks()
     local hp = hism_class_path()
     -- Field names of the Info struct (from UpdateInstance's parameter), for printing.
     pcall(function()
-        local fn = StaticFindObject(hp .. ":UpdateInstance")
+        local fn = hp and StaticFindObject(hp .. ":UpdateInstance")
+        if not valid(fn) then return end
         fn:ForEachProperty(function(prop)
             if prop:GetFName():ToString() == "Info" then
                 info_fields = {}
@@ -679,7 +681,11 @@ end
 local function trace_tick(pawn)
     if S.want_trace then S.want_trace = false; if trace_f then trace_stop() else trace_start(pawn) end end
     if not trace_f then return end
-    if not trace_hook_asked then trace_hook_asked = true; ExecuteInGameThread(register_trace_hooks) end
+    -- Hook the game's functions only once the level has settled: done right as it loads (trace
+    -- on from the start, 0.3.19) both games crashed at that moment.
+    if not trace_hook_asked and S.clock - (S.world_t or S.clock) > 3 then
+        trace_hook_asked = true; ExecuteInGameThread(register_trace_hooks)
+    end
     if S.want_mark then S.want_mark = false; trace("=== MARK (Ctrl+F10)") end
     S.trace_acc = (S.trace_acc or 0) + 1
     if S.clock - (S.trace_t or -1) < 0.1 then return end
@@ -1273,6 +1279,7 @@ local function tick(pawn, dt)
     local wkey = (full_name(world) or "?") .. "@" .. tostring(full_name(pawn))
     if wkey ~= S.world_key then
         S.world_key = wkey
+        S.world_t = S.clock
         drop_world_cache()
         local m = full_name(world) or "?"
         S.map = m:match("([^%.]+)$") or m
@@ -1375,7 +1382,7 @@ local function tick(pawn, dt)
         ExecuteInGameThread(hook_shelf)
     end
 
-    if not vis_hooked and not vis_hook_asked and valid(StaticFindObject(BOOK_BP)) then
+    if not vis_hooked and not vis_hook_asked and S.clock - (S.world_t or S.clock) > 3 and valid(StaticFindObject(BOOK_BP)) then
         vis_hook_asked = true
         ExecuteInGameThread(hook_visible)
     end

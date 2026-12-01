@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.20
+- Fix: with tracing on from the start (0.3.19), both games crashed as the level loaded. The trace
+  looked up the floor-copy manager before it existed and called into the missing object, which
+  crashes the game even inside pcall. That lookup is now checked, and the mod hooks the game's
+  book functions (trace and its own) only 3 s after a level loads.
+
 ## 0.3.19
 - Tracing starts by itself when a file `Mods/LibrarianMP/trace-on.txt` exists (as with
   `"trace": true` in config.json); delete the file to stop. Past 5 MB the trace log is moved to
