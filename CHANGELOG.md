@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.10
+- Fix a book another player picks up flickering in their hands and vanishing while its floor
+  copy stays on the ground. The trace of the game's own calls showed `SetSimulate(false)` puts a
+  book to rest (it calls `SetActorVisible(false)`, which brings the floor copy back), and that the
+  game picks a book up with `SetSimulate(false)` then `SetActorVisible(true)`. The mod did it the
+  other way round. It now uses the game's order, keeps a book it moves shown every tick (the game
+  swaps still books near the crosshair back to their floor copy on its own), and lands a thrown
+  book with `SetSimulate(false)`, as the game does when a book stops.
+- Tests: the simulated game swaps still books back to their floor copy on its own, like the game.
+
 ## 0.3.9
 - A book another player throws now comes to rest the game's way when it lands: posed, physics
   off, and handed to its floor copy with the book's own `SetActorVisible(false)`. With physics on

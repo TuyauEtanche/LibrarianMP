@@ -28,7 +28,7 @@ for r in A B; do
   grep -q "undefined global" "$T/$r.out" && { grep "undefined global" "$T/$r.out"; fail=1; }
 done
 line=$(grep "harness B\] book3 fall" "$T/B.out" || true); echo "$line"
-case "$line" in *"hidden=false loc=360,0,20 physics=false solid=true floorcopy=true"*) n=${line#*frames=}; [ "${n%% *}" -ge 10 ] || fail=1 ;; *) fail=1 ;; esac
+case "$line" in *"loc=360,0,20 physics=false solid=true floorcopy=true"*) n=${line#*frames=}; [ "${n%% *}" -ge 10 ] || fail=1 ;; *) fail=1 ;; esac
 line=$(grep "harness B\] t=3.3s" "$T/B.out" || true); echo "$line"
 case "$line" in *"hidden=false carried=true floorcopy=false"*) ;; *) fail=1 ;; esac
 line=$(grep "harness B\] avatar steps" "$T/B.out" || true); echo "$line"

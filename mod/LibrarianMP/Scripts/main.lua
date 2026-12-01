@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.9"
+local VERSION = "0.3.10"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -435,19 +435,30 @@ local function set_book_pose(b, loc, r)
 end
 
 -- Books lying still are drawn by the game as instances of BP_HISM_Manager (a cheap floor copy);
--- the book actor itself is only shown while it moves. The book's own SetActorVisible and
--- SetSimulate switch between the two and handle physics; using them keeps both in step.
+-- the book actor itself is shown only while it is in use. From the game's own calls (trace):
+--   SetActorVisible(true)  shows the actor and hides its floor copy (UpdateInstance at 0,0,0);
+--   SetActorVisible(false) hides the actor and puts the floor copy where the actor is;
+--   SetSimulate(false)     puts the book to rest: physics off, then SetActorVisible(false);
+--   SetSimulate(true)      physics on (a drop).
+-- The game picks a book up with SetSimulate(false) then SetActorVisible(true), and it also swaps
+-- books near the crosshair back and forth on its own, so a book we move is kept visible each tick.
 
---- Take a book over so we can move it (someone else carries or throws it): show the actor, hide
---- its floor copy, stop its physics. Then move it if a pose is given.
+--- Take a book over so we can move it (someone else carries or throws it), in the game's order:
+--- stop physics (which rests it), then show the actor and hide its floor copy. Then move it.
 local function freeze_and_move(b, loc, r)
-    pcall(function() b:SetActorVisible(true) end)
     local ok = pcall(function() b:SetSimulate(false) end)
     if not ok then
         local mesh = book_mesh(b)
         if mesh then pcall(function() mesh:SetSimulatePhysics(false) end) end
     end
+    pcall(function() b:SetActorVisible(true) end)
     if loc and not near_origin(loc) then set_book_pose(b, loc, r) end
+end
+
+--- While we move a book, keep it shown: the game may have swapped it back to its floor copy.
+local function keep_shown(b)
+    local h; pcall(function() h = b.bHidden end)
+    if h == true then pcall(function() b:SetActorVisible(true) end); pcall(function() b:SetActorHiddenInGame(false) end) end
 end
 
 --- Make a book a normal loose book again where it now is: solid, and under physics, so it
@@ -455,6 +466,7 @@ end
 --- be bumped and picked up.
 --- (The game's SetSimulate also lets the book turn back into its floor copy once it rests.)
 local function unfreeze(b)
+    pcall(function() b:SetActorVisible(true) end)
     pcall(function() b:SetActorHiddenInGame(false) end)
     pcall(function() b:SetActorEnableCollision(true) end)
     local ok = pcall(function() b:SetSimulate(true) end)
@@ -467,13 +479,11 @@ local function unfreeze(b)
     end
 end
 
---- Leave a book at rest where it is, the way the game leaves a book once it has stopped: physics
---- off, actor hidden and its floor copy shown in its place (the book's own SetActorVisible(false)).
---- If that call is missing, fall back to letting physics settle it.
+--- Leave a book at rest where it is, as the game does once a book has stopped: SetSimulate(false)
+--- (actor hidden, floor copy placed here). If that call is missing, let physics settle it.
 local function settle_here(b)
     pcall(function() b:SetActorEnableCollision(true) end)
-    pcall(function() b:SetSimulate(false) end)
-    local ok = pcall(function() b:SetActorVisible(false) end)
+    local ok = pcall(function() b:SetSimulate(false) end)
     if not ok then unfreeze(b) end
 end
 
@@ -747,6 +757,7 @@ local function move_flying()
             if valid(f.b) then unfreeze(f.b) end
         else
             local v = track_sample(f.tr)
+            keep_shown(f.b)
             if v then
                 pcall(function()
                     set_book_pose(f.b, { X = v.X, Y = v.Y, Z = v.Z }, { Pitch = v.P, Yaw = v.Yw, Roll = v.R })
@@ -766,6 +777,7 @@ local function move_carried()
             local face = math.rad((p.cur.yaw or 0) + 90) -- the mesh faces 90 degrees off the actor
             local x, y = (p.cur.tx or p.cur.x), (p.cur.ty or p.cur.y)
             local z = (p.cur.tz or p.cur.z) - 105 + 15     -- tag is 105 above the actor centre
+            keep_shown(c.b)
             set_book_pose(c.b, { X = x + math.cos(face) * 45, Y = y + math.sin(face) * 45, Z = z },
                 { Pitch = 0, Yaw = (p.cur.yaw or 0) + 180, Roll = 0 })
         end

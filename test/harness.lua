@@ -26,12 +26,14 @@ for i = 1, 3 do
             self.aloc = { X = l.X, Y = l.Y, Z = l.Z }
             if not self.sim then self.loc = { X = l.X, Y = l.Y, Z = l.Z } end
         end,
-        SetActorHiddenInGame = function(self, h) self.hidden = h end,
+        SetActorHiddenInGame = function(self, h) self.hidden = h; self.bHidden = h end,
         -- The game's own switch: a still book is drawn as a floor copy (copy=true); the actor is
         -- shown only while it moves. SetSimulate(true) lets it fall and turn back into the copy.
         copy = true,
-        SetActorVisible = function(self, v) self.copy = not v end,
-        SetSimulate = function(self, on) self.sim = on end,
+        -- As traced in the game: SetActorVisible swaps actor and floor copy; SetSimulate(false)
+        -- puts the book to rest (physics off, then SetActorVisible(false)).
+        SetActorVisible = function(self, v) self.copy = not v; self.hidden = not v; self.bHidden = not v end,
+        SetSimulate = function(self, on) self.sim = on; if not on then self:SetActorVisible(false) end end,
         coll = true, SetActorEnableCollision = function(self, c) self.coll = c end,
         K2_GetRootComponent = function() return { SetSimulatePhysics = function() end } end,
     })
@@ -135,8 +137,9 @@ for f = 1, frames do
         if f == 60 then bag.Items = { books[2] } end                     -- picks book 2 up
         if f == 120 then bag.Items = {}; case:InsertBook(2, books[2]) end   -- shelves it in slot 3 (idx 2)
         if f == 240 then bag.Items = { books[3] } end                     -- picks book 3 up
-        if f == 255 then bag.Items = {}; books[3].sim = true                -- and throws it: physics
+        if f == 255 then bag.Items = {}; books[3]:SetActorVisible(true); books[3].sim = true -- throws it: physics
             books[3].aloc = { X = 300, Y = 0, Z = 250 } end                -- moves the mesh only
+        if f == 290 then books[3]:SetSimulate(false) end                  -- at rest: floor copy
         if f >= 255 and f <= 285 then                                     -- 1 s arc, then it rests
             local u = (f - 255) / 30
             books[3].loc = { X = 300 + 60 * u, Y = 0, Z = 250 + 100 * u - 330 * u * u }
@@ -147,6 +150,10 @@ for f = 1, frames do
         if f == 220 then bag.Items = {}; case:InsertBook(0, books[2]) end          -- and shelves it in slot 1
     end
     if f == 200 then print(("[harness %s] t=6.7s book2 hidden=%s slot3=%s"):format(role, tostring(books[2].hidden), tostring(case.PlacingBookInfo[3] == books[2]))) end
+    -- The game swaps still books near the crosshair back to their floor copy on its own.
+    if f % 15 == 0 then
+        for _, bk in ipairs({ books[2], books[3] }) do if not bk.sim then bk:SetActorVisible(false) end end
+    end
     tickfn(self_w, dt_w)
     if role == "B" then
         if f >= 250 and f <= 330 and not books[3].hidden then
