@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.9
+- A book another player throws now comes to rest the game's way when it lands: posed, physics
+  off, and handed to its floor copy with the book's own `SetActorVisible(false)`. With physics on
+  (0.3.7) the mesh kept bouncing in place (trace: z 216 to 224 forever), so the game never turned
+  it back into a floor copy, and stepping on it launched it.
+- Trace: also logs the game's own calls on books (`SetActorVisible`, `SetSimulate`, `GrabFromPlayer`,
+  `HoldCancel`, `AddImpulse`, ...) and on the floor-copy manager (`UpdateInstance`, `UpdateWPO`),
+  with their arguments.
+
 ## 0.3.8
 - Book trace for debugging: Ctrl+F9 starts/stops `LibrarianMP-trace.log` next to the game exe
   (or `"trace": true` in config.json); Ctrl+F10 writes a MARK line. It logs every book message

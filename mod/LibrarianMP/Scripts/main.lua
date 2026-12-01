@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.8"
+local VERSION = "0.3.9"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -467,6 +467,16 @@ local function unfreeze(b)
     end
 end
 
+--- Leave a book at rest where it is, the way the game leaves a book once it has stopped: physics
+--- off, actor hidden and its floor copy shown in its place (the book's own SetActorVisible(false)).
+--- If that call is missing, fall back to letting physics settle it.
+local function settle_here(b)
+    pcall(function() b:SetActorEnableCollision(true) end)
+    pcall(function() b:SetSimulate(false) end)
+    local ok = pcall(function() b:SetActorVisible(false) end)
+    if not ok then unfreeze(b) end
+end
+
 local function in_my_bag(pawn, b)
     local n = full_name(b)
     for _, it in ipairs(bag_items(pawn)) do if full_name(it) == n then return true end end
@@ -517,6 +527,72 @@ local function trace_start(pawn)
     end
     log("trace on: " .. TRACE_FILE)
 end
+-- The game's own book and floor-copy calls, logged while the trace is on: what it does when you
+-- pick a book up, drop it and it comes to rest is what other players' books should mirror.
+local BOOK_BP = "/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C"
+local BOOK_FNS = { "SetActorVisible", "SetSimulate", "GrabFromPlayer", "HoldCancel", "DetachActor", "Cancel",
+                   "AddImpulse", "MoveToSpaceArea", "SpawnBehindPlayer", "TeleportEffect", "SetBookInfo", "RefreshInfo" }
+local HISM_FNS = { "UpdateInstance", "UpdateWPO", "SetCustomData" }
+local trace_hooked, trace_hook_asked = false, false
+local info_fields -- field names of the Info struct the floor-copy manager takes
+
+local function arg_str(a)
+    local v = a
+    pcall(function() if type(a) == "userdata" and a.get then v = a:get() end end)
+    if type(v) ~= "userdata" then return tostring(v) end
+    local l = v3(v); if l then return fmt3(l) end
+    local tr; pcall(function() tr = v3(v.Translation) end); if tr then return "T=" .. fmt3(tr) end
+    if info_fields then
+        local parts = {}
+        for _, f in ipairs(info_fields) do
+            local fv; pcall(function() fv = v[f] end)
+            if type(fv) ~= "userdata" then parts[#parts + 1] = f .. "=" .. tostring(fv) end
+        end
+        if #parts > 0 then return "{" .. table.concat(parts, " ") .. "}" end
+    end
+    local n = full_name(v); if n then return short(n) end
+    return "?"
+end
+
+local function hism_class_path()
+    local m = FindFirstOf("BP_HISM_Manager_C")
+    local n; pcall(function() n = m:GetClass():GetFullName() end)
+    return n and n:match("^%S+%s+(.+)$")
+end
+
+local function register_trace_hooks()
+    if trace_hooked then return end
+    trace_hooked = true
+    local hp = hism_class_path()
+    -- Field names of the Info struct (from UpdateInstance's parameter), for printing.
+    pcall(function()
+        local fn = StaticFindObject(hp .. ":UpdateInstance")
+        fn:ForEachProperty(function(prop)
+            if prop:GetFName():ToString() == "Info" then
+                info_fields = {}
+                prop:GetStruct():ForEachProperty(function(f) info_fields[#info_fields + 1] = f:GetFName():ToString() end)
+            end
+        end)
+    end)
+    trace(("floor-copy manager %s, Info fields: %s"):format(tostring(hp), info_fields and table.concat(info_fields, ",") or "?"))
+    local function hook(path, label, is_book)
+        local ok, err = pcall(function()
+            RegisterHook(path, function(self, ...)
+                if not trace_f then return end
+                local args = {}
+                for i, a in ipairs({ ... }) do args[i] = arg_str(a) end
+                local o; pcall(function() o = self:get() end)
+                trace(("game %s(%s) %s%s"):format(label, table.concat(args, ", "), short(full_name(o)),
+                    is_book and valid(o) and (" | " .. book_state(o)) or ""))
+            end)
+        end)
+        if not ok then trace("could not hook " .. label .. ": " .. tostring(err)) end
+    end
+    for _, f in ipairs(BOOK_FNS) do hook(BOOK_BP .. ":" .. f, f, true) end
+    if hp then for _, f in ipairs(HISM_FNS) do hook(hp .. ":" .. f, "HISM." .. f, false) end end
+    trace("game calls hooked")
+end
+
 local function trace_stop()
     if trace_f then trace("=== trace stop"); pcall(function() trace_f:close() end) end
     trace_f = nil; S.watch = {}
@@ -525,6 +601,7 @@ end
 local function trace_tick(pawn)
     if S.want_trace then S.want_trace = false; if trace_f then trace_stop() else trace_start(pawn) end end
     if not trace_f then return end
+    if not trace_hook_asked then trace_hook_asked = true; ExecuteInGameThread(register_trace_hooks) end
     if S.want_mark then S.want_mark = false; trace("=== MARK (Ctrl+F10)") end
     S.trace_acc = (S.trace_acc or 0) + 1
     if S.clock - (S.trace_t or -1) < 0.1 then return end
@@ -656,9 +733,9 @@ local function apply_book(pawn, m)
         local loc, r = pose_of(m)
         if near_origin(loc) then return end -- a bad report (older version): leave the book where it is
         freeze_and_move(b, loc, r)
-        -- It lies where it came to rest for the thrower: hand physics back so it behaves like
-        -- any other book here (a frozen book would float if the floor differs by a hair).
-        unfreeze(b)
+        -- It lies where it came to rest for the thrower (same floor here): leave it at rest the
+        -- game's way. Physics here kept it bouncing in place and never let it settle.
+        settle_here(b)
     end
 end
 

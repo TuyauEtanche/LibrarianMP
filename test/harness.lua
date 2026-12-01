@@ -31,7 +31,7 @@ for i = 1, 3 do
         -- shown only while it moves. SetSimulate(true) lets it fall and turn back into the copy.
         copy = true,
         SetActorVisible = function(self, v) self.copy = not v end,
-        SetSimulate = function(self, on) self.sim = on; if on then self.copy = true end end,
+        SetSimulate = function(self, on) self.sim = on end,
         coll = true, SetActorEnableCollision = function(self, c) self.coll = c end,
         K2_GetRootComponent = function() return { SetSimulatePhysics = function() end } end,
     })
@@ -175,8 +175,8 @@ if role == "B" then
     local mx, sum = 0, 0
     for _, d in ipairs(steps) do mx = math.max(mx, d); sum = sum + d end
     local mean = #steps > 0 and sum / #steps or 0
-    print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d physics=%s solid=%s"):format(fall_seen, tostring(books[3].hidden),
-        books[3].loc.X, books[3].loc.Y, books[3].loc.Z, tostring(books[3].sim), tostring(books[3].coll)))
+    print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d physics=%s solid=%s floorcopy=%s"):format(fall_seen, tostring(books[3].hidden),
+        books[3].loc.X, books[3].loc.Y, books[3].loc.Z, tostring(books[3].sim), tostring(books[3].coll), tostring(books[3].copy)))
     print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3)))
 end
 for _, a in ipairs(spawned) do
