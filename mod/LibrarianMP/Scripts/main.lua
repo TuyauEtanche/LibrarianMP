@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.18"
+local VERSION = "0.3.19"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -581,6 +581,14 @@ local function book_state(b)
         tostring(hid), tostring(ground), tostring(sim), tostring(simbp), tostring(coll), tostring(attach), tostring(tick), tostring(tl))
 end
 local function trace_start(pawn)
+    -- Keep the log from growing without end when tracing is always on: start a fresh one past 5 MB.
+    pcall(function()
+        local f = io.open(TRACE_FILE, "r")
+        if f then
+            local size = f:seek("end"); f:close()
+            if size and size > 5 * 1024 * 1024 then os.remove(TRACE_FILE .. ".old"); os.rename(TRACE_FILE, TRACE_FILE .. ".old") end
+        end
+    end)
     trace_f = io.open(TRACE_FILE, "a")
     if not trace_f then log("could not open " .. TRACE_FILE); return end
     S.watch = {}
@@ -1473,7 +1481,14 @@ RegisterKeyBind(Key.F7, { ModifierKey.CONTROL }, function() S.want_dump = true e
 RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function() S.want_status = true end)
 RegisterKeyBind(Key.F9, { ModifierKey.CONTROL }, function() S.want_trace = true end)
 RegisterKeyBind(Key.F10, { ModifierKey.CONTROL }, function() S.want_mark = true end)
-if cfg.trace then S.want_trace = true end
+-- Tracing from the start: "trace": true in config.json, or a file Mods/LibrarianMP/trace-on.txt
+-- (easy to add and delete while testing, without touching the config).
+local function trace_marker()
+    local f = io.open(ROOT .. "/trace-on.txt", "r")
+    if f then f:close(); return true end
+    return false
+end
+if cfg.trace or trace_marker() then S.want_trace = true end
 
 start_bridge()
 -- Late-loaded mod (hot reload): the character may already exist.

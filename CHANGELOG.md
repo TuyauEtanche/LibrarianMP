@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.19
+- Tracing starts by itself when a file `Mods/LibrarianMP/trace-on.txt` exists (as with
+  `"trace": true` in config.json); delete the file to stop. Past 5 MB the trace log is moved to
+  `LibrarianMP-trace.log.old` and a fresh one started.
+
 ## 0.3.18
 - A book another player shelves no longer stays in mid-air where they held it. A trace showed
   the game's shelving call ran here (InsertBook, then MoveToBookCase) but its animation timeline
