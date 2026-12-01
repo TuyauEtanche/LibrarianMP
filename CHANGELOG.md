@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.15
+- No more frozen twin of a book another player throws or carries. The game swaps the book nearest
+  your crosshair for its floor copy on its own; on a book in flight that left the copy hanging in
+  mid-air for a few frames while the real book flew on (seen in a two-game trace). The mod now
+  hooks the game's SetActorVisible and shows such a book again at once.
+- No more small hop when a thrown book lands: when the replayed flight already ended on the
+  thrower's final spot, `snap` just leaves it at rest there and `physics` settles it from 1 unit
+  up instead of lifting it 8 units first.
+
 ## 0.3.14
 - A book another player throws no longer spins wildly between frames. Its rotation was blended
   angle by angle, and when a tumbling book's pitch passed 90 degrees the game flips yaw and roll

@@ -13,6 +13,7 @@ end
 
 -- world: 3 books, one bookcase with 4 slots
 local books = {}
+local hooks = {} -- RegisterHook targets, by function path
 for i = 1, 3 do
     books[i] = obj("BP_GrabbingBook_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_GrabbingBook_C_" .. i, {
         ItemInfo = { AssetIdx = 10, Chapter = i - 1 },
@@ -32,7 +33,12 @@ for i = 1, 3 do
         copy = true,
         -- As traced in the game: SetActorVisible swaps actor and floor copy; SetSimulate(false)
         -- puts the book to rest (physics off, then SetActorVisible(false)).
-        SetActorVisible = function(self, v) self.copy = not v; self.hidden = not v; self.bHidden = not v end,
+        SetActorVisible = function(self, v)
+            self.copy = not v; self.hidden = not v; self.bHidden = not v
+            -- UE4SS runs a blueprint function's hook after the call, as seen in the game's trace.
+            local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:SetActorVisible"]
+            if h then h({ get = function() return self end }, { get = function() return v end }) end
+        end,
         SetSimulate = function(self, on) self.sim = on; self.simf = 0; if not on then self:SetActorVisible(false) end end,
         IsSimulatePhysics = function(self) return self.sim end,
         coll = true, SetActorEnableCollision = function(self, c) self.coll = c end,
@@ -48,7 +54,6 @@ for i = 1, 3 do
         IsSimulatingPhysics = function() return b.sim end,
     })
 end
-local hooks = {}
 local CASE_HOOK = "/Game/Librarian/Gimmick/G01/Blueprint/BP_BookCase.BP_BookCase_C:InsertBook"
 local empty = obj("empty"); empty.__dead = true
 local case = obj("BP_BookCase_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_BookCase_C_7",
@@ -129,6 +134,7 @@ local self_w = { get = function() return pawn end }
 local dt_w = { get = function() return 1 / 30 end }
 local frames = math.floor(secs * 30)
 local fall_z, fall_seen = {}, 0      -- B: heights book 3 is shown at while A's copy falls
+local midair_copy = 0                  -- B: swaps that left book 3's floor copy showing mid-flight
 local steps = {}                     -- B: per-frame movement of A's avatar while A walks
 local prev_av
 for f = 1, frames do
@@ -166,6 +172,8 @@ for f = 1, frames do
     -- The game swaps still books near the crosshair back to their floor copy on its own.
     if f % 15 == 0 then
         for _, bk in ipairs({ books[2], books[3] }) do if not bk.sim then bk:SetActorVisible(false) end end
+        -- A book the other player throws must not leave its floor copy hanging in mid-air.
+        if role == "B" and f >= 262 and f <= 285 and books[3].copy then midair_copy = midair_copy + 1 end
     end
     tickfn(self_w, dt_w)
     if role == "B" then
@@ -197,6 +205,7 @@ if role == "B" then
     local mean = #steps > 0 and sum / #steps or 0
     print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d physics=%s solid=%s floorcopy=%s"):format(fall_seen, tostring(books[3].hidden),
         books[3].loc.X, books[3].loc.Y, books[3].loc.Z, tostring(books[3].sim), tostring(books[3].coll), tostring(books[3].copy)))
+    print(("[harness B] midair floor copies=%d"):format(midair_copy))
     print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3)))
 end
 for _, a in ipairs(spawned) do

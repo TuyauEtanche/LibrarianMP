@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.14"
+local VERSION = "0.3.15"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -798,7 +798,16 @@ local function apply_book(pawn, m)
         -- hair above where it came to rest for the thrower, it settles on whatever lies there here
         -- (other books included) instead of sinking into it. The game puts it to rest itself once
         -- it stops (SetSimulate(false)); land_tick does it after 6 s if the game has not.
-        freeze_and_move(b, { X = loc.X, Y = loc.Y, Z = loc.Z + 8 }, r)
+        -- If the replayed flight already ended there (the usual case), it doesn't need lifting:
+        -- "snap" just leaves it at rest on that spot, "physics" lets it settle from a hair above.
+        local now = book_pose(b)
+        local close = now and math.abs(now.X - loc.X) + math.abs(now.Y - loc.Y) + math.abs(now.Z - loc.Z) < 3
+        if close and cfg.landing == "snap" then
+            freeze_and_move(b, loc, r)
+            settle_here(b)
+            return
+        end
+        freeze_and_move(b, { X = loc.X, Y = loc.Y, Z = loc.Z + (close and 1 or 8) }, r)
         local ok = pcall(function() b:SetSimulate(true) end)
         if ok then S.landing[bname] = { b = b, t = S.clock, loc = loc, r = r } else settle_here(b) end
     end
@@ -1140,6 +1149,8 @@ end
 -- ------------------------------------------------------------------ the tick
 local shelf_hooked, shelf_hook_asked = false, false
 local hook_shelf -- defined with the other hooks below
+local vis_hooked, vis_hook_asked = false, false
+local hook_visible -- defined with the other hooks below
 
 local function tick(pawn, dt)
     S.clock = S.clock + dt
@@ -1243,6 +1254,11 @@ local function tick(pawn, dt)
         ExecuteInGameThread(hook_shelf)
     end
 
+    if not vis_hooked and not vis_hook_asked and (next(S.flying) or next(S.carried)) then
+        vis_hook_asked = true
+        ExecuteInGameThread(hook_visible)
+    end
+
     if S.want_dump then S.want_dump = false; pcall(discovery_dump, pawn) end
     if S.want_status then S.want_status = false; status_report() end
     if trace_f or S.want_trace then pcall(trace_tick, pawn) end
@@ -1263,6 +1279,34 @@ hook_shelf = function()
     end)
     shelf_hooked = ok
     log(ok and "hooked bookcase InsertBook" or ("could not hook InsertBook: " .. tostring(err)))
+end
+
+-- The game swaps the book nearest the crosshair between actor and floor copy on its own
+-- (SetActorVisible). For a book another player throws or carries, that left a frozen floor copy
+-- hanging in mid-air for a few frames while the real book flew on (and bHidden doesn't always
+-- change, so the per-tick check missed it). This hook runs after the game's call and shows the
+-- book again at once.
+local function moved_by_us(name)
+    if S.flying[name] then return true end
+    for _, c in pairs(S.carried) do if c.name == name then return true end end
+    return false
+end
+hook_visible = function()
+    if vis_hooked or not valid(StaticFindObject(BOOK_BP)) then return end
+    local ok, err = pcall(function()
+        RegisterHook(BOOK_BP .. ":SetActorVisible", function(self, bVisible)
+            if S.reshowing then return end
+            local v; pcall(function() v = bVisible:get() end)
+            if v ~= false then return end
+            local b; pcall(function() b = self:get() end)
+            if not valid(b) or not moved_by_us(full_name(b) or "") then return end
+            S.reshowing = true
+            pcall(function() b:SetActorVisible(true) end)
+            S.reshowing = false
+        end)
+    end)
+    vis_hooked = ok
+    log(ok and "hooked book SetActorVisible" or ("could not hook SetActorVisible: " .. tostring(err)))
 end
 
 local tick_hooked = false
