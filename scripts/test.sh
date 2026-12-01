@@ -6,20 +6,20 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 (cd bridge && go test ./...)
 command -v luatex >/dev/null || { echo "luatex not found: skipping the game simulation"; exit 0; }
-T=$(mktemp -d); trap 'pkill -f "$T/" 2>/dev/null; rm -rf "$T"' EXIT
+T=$(mktemp -d); trap 'pkill -f "$T/" 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $T" || rm -rf "$T"' EXIT
 (cd bridge && go build -o "$T/bridge" .); (cd relay && go build -o "$T/relay" .)
 LMP_PASSWORD=pw "$T/relay" -addr 127.0.0.1:17999 > "$T/relay.log" 2>&1 &
 for r in A B; do
   mkdir -p "$T/$r/Mods/LibrarianMP/ipc"
   echo '{"mode":"relay","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t","name":"Player'$r'"}' \
     > "$T/$r/Mods/LibrarianMP/config.json"
-  (cd "$T/$r" && timeout 30 luatex --luaonly "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r 10 > "$T/$r.out" 2>&1 &)
+  (cd "$T/$r" && timeout 34 luatex --luaonly "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r 12 > "$T/$r.out" 2>&1 &)
 done
 sleep 0.6
 for r in A B; do
   (cd "$T/$r" && "$T/bridge" Mods/LibrarianMP/ipc "$(cat Mods/LibrarianMP/ipc/session.txt)" Mods/LibrarianMP/config.json &)
 done
-sleep 11
+sleep 13
 fail=0
 for r in A B; do
   line=$(grep "harness $r\] book2" "$T/$r.out" || true)
@@ -27,4 +27,8 @@ for r in A B; do
   case "$line" in *"slot1=true"*"inserts=2"*) ;; *) fail=1 ;; esac
   grep -q "undefined global" "$T/$r.out" && { grep "undefined global" "$T/$r.out"; fail=1; }
 done
+line=$(grep "harness B\] book3 fall" "$T/B.out" || true); echo "$line"
+case "$line" in *"hidden=false loc=360,0,20"*) n=${line#*frames=}; [ "${n%% *}" -ge 10 ] || fail=1 ;; *) fail=1 ;; esac
+line=$(grep "harness B\] avatar steps" "$T/B.out" || true); echo "$line"
+case "$line" in *"smooth=true"*) ;; *) fail=1 ;; esac
 [ $fail = 0 ] && echo "game simulation: OK" || { echo "game simulation: FAILED"; exit 1; }

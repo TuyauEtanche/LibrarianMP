@@ -3,10 +3,12 @@
 Point the mod at it (config.json: "mode": "relay", servers -> 127.0.0.1:7777, tls false),
 start the game, and a second player named "Ghost" joins your room. Ghost walks in a circle
 around you, and with --books it borrows each book you shelve for a few seconds and puts it
-back in the same slot (so your progress ends where it was).
+back in the same slot (so your progress ends where it was). With --drops, each book you put down
+(not on a shelf) is picked up by Ghost a few seconds later and tossed back toward you, streamed
+frame by frame like a real player's throw, so you can watch it fall.
 
 It is deliberately lenient: it accepts any hello line, logs everything the bridge sends,
-answers pings, and never needs the password. Run:  python ghost_relay.py [--port 7777] [--books]
+answers pings, and never needs the password. Run:  python ghost_relay.py [--port 7777] [--books] [--drops]
 """
 import argparse
 import asyncio
@@ -37,10 +39,12 @@ class Client:
 
 
 class Relay:
-    def __init__(self, books, radius, period):
+    def __init__(self, books, drops, radius, period):
         self.clients = {}
         self.next_id = 3
-        self.books, self.radius, self.period = books, radius, period
+        self.books, self.drops, self.radius, self.period = books, drops, radius, period
+        self.tosses = {}            # book key -> asyncio task of Ghost's pick-up-and-toss
+        self.fly_frames = {}        # book key -> live frames received from the player
         self.t0 = time.monotonic()
         self.borrow = []            # pending (due_time, shelved_msg)
 
@@ -76,9 +80,18 @@ class Relay:
                         log(f"first pose from #{c.id}: map {m.get('map')} at {m.get('x')},{m.get('y')},{m.get('z')}")
                     c.pose = m
                 elif t == "book":
-                    log(f"book from #{c.id}: {json.dumps(m)}")
-                    if self.books and m.get("st") == "shelved" and m.get("case") is not None:
+                    key, st = m.get("key"), m.get("st")
+                    if st == "fly":     # streamed at 15/s while a book falls: count, don't log each
+                        self.fly_frames[key] = self.fly_frames.get(key, 0) + 1
+                    else:
+                        n = self.fly_frames.pop(key, 0)
+                        log(f"book from #{c.id}: {json.dumps(m)}" + (f" (after {n} live fall frames)" if n else ""))
+                    if st != "fly" and key in self.tosses:
+                        self.tosses.pop(key).cancel()       # the player took it back first
+                    if self.books and st == "shelved" and m.get("case") is not None:
                         self.borrow.append((time.monotonic() + 6, dict(m)))
+                    if self.drops and st == "placed" and m.get("x") is not None:
+                        self.tosses[key] = asyncio.get_running_loop().create_task(self.toss(c, dict(m)))
                 elif t in ("quit", "bye", "leave"):
                     log(f"#{c.id} says {t}")
                 else:
@@ -107,7 +120,7 @@ class Relay:
         dx, dy = math.cos(a) * self.radius, math.sin(a) * self.radius
         walk = math.degrees(a) + 90          # tangent of the circle
         r1 = lambda v: round(v, 1)
-        return {"t": "pose", "from": GHOST_ID, "key": f"pose:{GHOST_ID}", "map": anchor["map"],
+        return {"t": "pose", "from": GHOST_ID, "key": f"pose:{GHOST_ID}", "map": anchor["map"], "ts": round(t, 3),
                 "x": r1(anchor["x"] - anchor["tx"] + cx + dx), "y": r1(anchor["y"] - anchor["ty"] + cy + dy),
                 "z": r1(anchor["z"]), "yaw": r1(((walk - 90) + 180) % 360 - 180),
                 "tx": r1(cx + dx), "ty": r1(cy + dy), "tz": r1(anchor["tz"])}
@@ -141,6 +154,46 @@ class Relay:
                 except Exception:
                     pass
 
+    async def toss(self, c, m):
+        """Ghost picks the book up 4 s after you put it down, then 3 s later throws it toward you:
+        a 0.9 s arc from Ghost's hand, spinning, landing where you left it, at 15 frames/s."""
+        key = m["key"]
+        try:
+            await asyncio.sleep(4)
+            base = {"t": "book", "from": GHOST_ID, "key": key}
+            if m.get("obj"): base["obj"] = m["obj"]
+            for o in self.clients.values():
+                o.send(dict(base, st="held"))
+            log(f"{GHOST_NAME} picked up {key} (throws it back in 3 s)")
+            await asyncio.sleep(3)
+            if not c.pose:
+                return
+            g = self.ghost_pose(c.pose)
+            x0, y0, z0 = g["tx"], g["ty"], c.pose["z"] + 110
+            x1, y1, z1 = m["x"], m["y"], m["z"]
+            p1, yw1, r1_ = m.get("p", 0), m.get("yw", 0), m.get("r", 0)
+            frames, dur = 14, 0.9
+            for i in range(frames + 1):
+                u = i / frames
+                spin = (1 - u) * 540                              # 1.5 turns, ending at rest pose
+                f = dict(base, st="fly", ts=round(time.monotonic() - self.t0, 3),
+                         x=round(x0 + (x1 - x0) * u, 1), y=round(y0 + (y1 - y0) * u, 1),
+                         z=round(z0 + (z1 - z0) * u + 480 * u * (1 - u), 1),   # 120 units above the line
+                         p=round(p1, 1), yw=round((yw1 + spin + 180) % 360 - 180, 1),
+                         r=round(((r1_ + spin / 3) + 180) % 360 - 180, 1))
+                for o in self.clients.values():
+                    o.send(f)
+                await asyncio.sleep(dur / frames)
+            await asyncio.sleep(0.8)
+            for o in self.clients.values():
+                o.send(dict(base, st="placed", x=x1, y=y1, z=z1, p=p1, yw=yw1, r=r1_))
+            log(f"{GHOST_NAME} threw {key} back to you ({frames + 1} live frames)")
+        except asyncio.CancelledError:
+            log(f"{GHOST_NAME} lets go of {key}: you picked it up")
+        finally:
+            if self.tosses.get(key) is asyncio.current_task():
+                self.tosses.pop(key, None)
+
     def _return_book(self, m):
         for c in self.clients.values():
             c.send(m)
@@ -152,12 +205,13 @@ async def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=7777)
     ap.add_argument("--books", action="store_true", help="Ghost borrows and returns books you shelve")
+    ap.add_argument("--drops", action="store_true", help="Ghost picks up books you put down and throws them back")
     ap.add_argument("--radius", type=float, default=220.0)
     ap.add_argument("--period", type=float, default=20.0, help="seconds per lap around you")
     a = ap.parse_args()
-    r = Relay(a.books, a.radius, a.period)
+    r = Relay(a.books, a.drops, a.radius, a.period)
     srv = await asyncio.start_server(r.handle, a.host, a.port)
-    log(f"ghost relay listening on {a.host}:{a.port} (books={'on' if a.books else 'off'})")
+    log(f"ghost relay listening on {a.host}:{a.port} (books={'on' if a.books else 'off'}, drops={'on' if a.drops else 'off'})")
     async with srv:
         await asyncio.gather(srv.serve_forever(), r.ghost_loop())
 

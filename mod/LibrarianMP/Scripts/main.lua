@@ -5,6 +5,7 @@
 --   * tells the others when you pick a book up (it disappears from their library) and where it
 --     ends up when you put it down (it moves there in theirs). A book you shelve is shelved in their
 --     game with the bookcase's own InsertBook, so it counts toward their rows and progress too;
+--   * streams a book you drop or throw while it falls, so the others see it fall live;
 --   * Ctrl+F7 writes discovery.txt (the game's book/bookcase classes) for the next version;
 --   * Ctrl+F8 writes the connection status to the UE4SS log.
 --
@@ -13,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.1"
+local VERSION = "0.3.2"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -34,6 +35,8 @@ local DEFAULTS = {
     real_shelving = true,    -- shelve other players' books with the game's own InsertBook (counts progress)
     avatar_anim = true,      -- give avatars the character's animation blueprint (idle pose)
     pose_hz = 15,
+    live_drops = true,       -- stream a dropped book's position while it falls (and show others' falling)
+    interp_delay = 0.15,     -- seconds remote players and falling books are shown behind, to smooth them
     log_messages = false,    -- log every network message (debugging)
 }
 local cfg = {}
@@ -58,6 +61,8 @@ local S = {
     settling = {},       -- book full name -> { key=, t0=, last=, obj_name= }
     book_index = nil, book_index_t = -1e9,
     remote_held = {},    -- key -> peer id holding it
+    just_shelved = {},   -- book full name -> clock when my shelve hook reported it
+    flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
     pending = {},        -- book messages waiting for a world to apply into
     want_dump = false, want_status = false,
     clock = 0,
@@ -92,6 +97,55 @@ local function lerp_yaw(a, b, t)
 end
 
 local function send(m) ipc.send(m) end
+
+-- ------------------------------------------------------------------ interpolation
+-- Remote motion is shown a little in the past (cfg.interp_delay) and interpolated between the
+-- two samples around that moment, so network and file-IPC jitter never shows. Samples carry the
+-- sender's clock ("ts"); the offset to ours is the smallest seen (the fastest delivery), drifting
+-- slowly up so it follows the other clock. The offset in use glides toward that (at most 10%
+-- faster or slower than real time), so one early message never makes the motion jump. A sample
+-- without ts uses its arrival time.
+local function track_new(angles) return { list = {}, off = nil, angles = angles or {} } end
+
+local function track_push(tr, ts, v)
+    if type(ts) ~= "number" then ts = S.clock end
+    local l = tr.list
+    local last = l[#l]
+    if last and ts < last.t - 1 then l = {}; tr.list = l; tr.off, tr.target = nil, nil; last = nil end -- sender restarted
+    if last and ts <= last.t then return end                                          -- duplicate or stale
+    local o = S.clock - ts
+    if not tr.target or o < tr.target then tr.target = o else tr.target = tr.target + (o - tr.target) * 0.02 end
+    if not tr.off or math.abs(tr.target - tr.off) > 0.5 then tr.off = tr.target end
+    -- After a pause in samples (the sender stopped moving), start the new motion from where it
+    -- stood one sample earlier instead of stretching it over the whole pause.
+    if last and ts - last.t > 0.25 then l[#l + 1] = { t = ts - 1 / 15, v = last.v } end
+    l[#l + 1] = { t = ts, v = v }
+    if #l > 64 then table.remove(l, 1) end
+end
+
+--- The value to show now, or nil before the first sample.
+local function track_sample(tr)
+    local l = tr.list
+    if #l == 0 then return nil end
+    local dt = S.clock - (tr.at or S.clock); tr.at = S.clock
+    local d, step = tr.target - tr.off, 0.1 * dt
+    tr.off = tr.off + math.max(-step, math.min(step, d))
+    local rt = S.clock - tr.off - (cfg.interp_delay or 0.15)
+    while #l >= 2 and l[2].t <= rt do table.remove(l, 1) end
+    local a, b = l[1], l[2]
+    if not b or rt <= a.t then return a.v end -- hold the oldest/latest: no guessing past the data
+    local f = (rt - a.t) / (b.t - a.t)
+    local out = {}
+    for k, va in pairs(a.v) do
+        local vb = b.v[k]
+        if type(va) == "number" and type(vb) == "number" then
+            out[k] = tr.angles[k] and lerp_yaw(va, vb, f) or lerp(va, vb, f)
+        else
+            out[k] = vb
+        end
+    end
+    return out
+end
 
 -- ------------------------------------------------------------------ bridge start
 local function start_bridge()
@@ -244,7 +298,7 @@ local function drop_world_cache()
         peer.actor, peer.tag, peer.body_z, peer.spawn_failed = nil, nil, nil, nil
     end
     S.book_index, S.book_index_t = nil, -1e9
-    S.bag, S.settling, S.cases = {}, {}, nil
+    S.bag, S.settling, S.cases, S.flying = {}, {}, nil, {}
 end
 
 local function destroy_avatar(peer)
@@ -403,6 +457,27 @@ local function apply_book(pawn, m)
         log(("book %s: #%s has it too, but it is in your bag; keeping yours"):format(m.key, tostring(m.from)))
         return
     end
+    local bname = full_name(b) or ""
+    local function pose_of(mm) return { X = mm.x, Y = mm.y, Z = mm.z }, { Pitch = mm.p or 0, Yaw = mm.yw or 0, Roll = mm.r or 0 } end
+
+    if m.st == "fly" then
+        -- Someone dropped or threw this book: show it falling. The first frame takes it off any
+        -- shelf here and shows it; the tick moves it along the interpolated path (move_flying).
+        if not (cfg.live_drops and m.x) then return end
+        S.remote_held[m.key] = nil
+        local f = S.flying[bname]
+        if not f or f.b ~= b then
+            detach_here(b)
+            freeze_and_move(b, pose_of(m))
+            set_book_hidden(b, false)
+            f = { b = b, tr = track_new({ P = true, Yw = true, R = true }) }
+            S.flying[bname] = f
+        end
+        f.t = S.clock
+        track_push(f.tr, m.ts, { X = m.x, Y = m.y, Z = m.z, P = m.p or 0, Yw = m.yw or 0, R = m.r or 0 })
+        return
+    end
+    S.flying[bname] = nil -- any other state ends a flight
 
     if m.st == "held" then
         S.remote_held[m.key] = m.from
@@ -439,6 +514,23 @@ local function apply_book(pawn, m)
     end
 end
 
+--- Move the books others are dropping along their interpolated path (every tick).
+local function move_flying()
+    for n, f in pairs(S.flying) do
+        if not valid(f.b) or S.clock - f.t > 10 then
+            S.flying[n] = nil -- the thrower left or the final pose never came: leave it where it is
+        else
+            local v = track_sample(f.tr)
+            if v then
+                pcall(function()
+                    f.b:K2_SetActorLocationAndRotation({ X = v.X, Y = v.Y, Z = v.Z },
+                        { Pitch = v.P, Yaw = v.Yw, Roll = v.R }, false, {}, true)
+                end)
+            end
+        end
+    end
+end
+
 --- Show again the books a player was carrying when they left or the connection dropped.
 local function release_held(pawn, who)
     for k, holder in pairs(S.remote_held) do
@@ -457,7 +549,8 @@ end
 local function send_book(m)
     S.sent_state = S.sent_state or {}
     local sig = table.concat({ m.st, tostring(m.case), tostring(m.idx),
-        m.st == "placed" and tostring(m.x) .. tostring(m.y) or "" }, "|")
+        (m.st == "placed" or m.st == "fly") and table.concat({ tostring(m.x), tostring(m.y), tostring(m.z),
+            tostring(m.p), tostring(m.yw), tostring(m.r) }, ",") or "" }, "|")
     if S.sent_state[m.key] == sig then return end
     S.sent_state[m.key] = sig
     send(m)
@@ -484,6 +577,7 @@ local function on_insert_book(case, idx, b)
     local m = shelved_msg(b, full_name(case), idx)
     if m then
         S.settling[full_name(b)] = nil
+        S.just_shelved[full_name(b)] = S.clock
         send_book(m)
     end
 end
@@ -502,36 +596,54 @@ local function track_my_books(pawn)
         end
     end
     for n, k in pairs(S.bag) do
-        if not now_bag[n] then S.settling[n] = { key = k, t0 = S.clock, last = nil } end
+        -- Shelved straight from the bag: the shelve hook already reported it, nothing falls.
+        local js = S.just_shelved[n]
+        if not now_bag[n] and not (js and S.clock - js < 1) then S.settling[n] = { key = k, t0 = S.clock } end
     end
     S.bag = now_bag
+end
 
+--- Follow the books I just dropped or threw (runs at pose rate): while one moves, stream its pose
+--- ("fly") so the others see it fall; once it rests (or after 6 s), send where it ended up.
+local function follow_drops()
     for n, st in pairs(S.settling) do
-        local age = S.clock - st.t0
-        if age > 0.8 then
-            local b
+        local b = st.b
+        if not valid(b) then
+            b = nil
             for _, c in ipairs(find_books(st.key, false)) do if full_name(c) == n then b = c end end
-            if not b then
-                S.settling[n] = nil
-            else
-                local loc, r
-                pcall(function() loc = v3(b:K2_GetActorLocation()); r = rot(b:K2_GetActorRotation()) end)
-                if loc and r then
-                    local still = st.last and math.abs(loc.X - st.last.X) + math.abs(loc.Y - st.last.Y)
-                        + math.abs(loc.Z - st.last.Z) < 0.5
-                    st.last = loc
-                    if still or age > 6 then
-                        local _, cname, idx = find_case_slot(b)
-                        if cname then
-                            send_book(shelved_msg(b, cname, idx))
-                        else
-                            send_book({ t = "book", key = st.key, st = "placed", obj = n:match("([^%.:]+)$"),
-                                        x = r1(loc.X), y = r1(loc.Y), z = r1(loc.Z),
-                                        p = r1(r.Pitch), yw = r1(r.Yaw), r = r1(r.Roll) })
-                        end
-                        S.settling[n] = nil
+            st.b = b
+        end
+        local loc, r
+        if b then pcall(function() loc = v3(b:K2_GetActorLocation()); r = rot(b:K2_GetActorRotation()) end) end
+        if not (loc and r) then
+            S.settling[n] = nil
+        else
+            local obj = n:match("([^%.:]+)$")
+            local age = S.clock - st.t0
+            local hidden; pcall(function() hidden = b.bHidden end)
+            local sent = st.sent
+            if cfg.live_drops and hidden ~= true and (not sent
+                or math.abs(loc.X - sent.X) + math.abs(loc.Y - sent.Y) + math.abs(loc.Z - sent.Z) > 0.5
+                or math.abs(r.Pitch - sent.P) + math.abs(r.Yaw - sent.Yw) + math.abs(r.Roll - sent.R) > 1) then
+                st.sent = { X = loc.X, Y = loc.Y, Z = loc.Z, P = r.Pitch, Yw = r.Yaw, R = r.Roll }
+                send_book({ t = "book", key = st.key, st = "fly", obj = obj, ts = math.floor(S.clock * 1000 + 0.5) / 1000,
+                            x = r1(loc.X), y = r1(loc.Y), z = r1(loc.Z),
+                            p = r1(r.Pitch), yw = r1(r.Yaw), r = r1(r.Roll) })
+            end
+            -- At rest: under 0.5 units of movement over 0.2 s, checked from 0.8 s after the drop.
+            if S.clock - (st.chk or -1e9) >= 0.2 then
+                local still = st.last and math.abs(loc.X - st.last.X) + math.abs(loc.Y - st.last.Y)
+                    + math.abs(loc.Z - st.last.Z) < 0.5
+                st.last, st.chk = loc, S.clock
+                if (still and age > 0.8) or age > 6 then
+                    local _, cname, idx = find_case_slot(b)
+                    if cname then
+                        send_book(shelved_msg(b, cname, idx))
+                    else
+                        send_book({ t = "book", key = st.key, st = "placed", obj = obj,
+                                    x = r1(loc.X), y = r1(loc.Y), z = r1(loc.Z),
+                                    p = r1(r.Pitch), yw = r1(r.Yaw), r = r1(r.Roll) })
                     end
-                else
                     S.settling[n] = nil
                 end
             end
@@ -585,7 +697,12 @@ local function handle(pawn, m)
         local p = peer(m.from)
         p.map = m.map
         p.pose = m
-        if not p.cur then p.cur = { x = m.x, y = m.y, z = m.z, yaw = m.yaw, tx = m.tx, ty = m.ty, tz = m.tz } end
+        if type(m.x) == "number" and type(m.yaw) == "number" then
+            p.track = p.track or track_new({ yaw = true })
+            track_push(p.track, m.ts, { x = m.x, y = m.y, z = m.z, yaw = m.yaw,
+                                        tx = m.tx or m.x, ty = m.ty or m.y, tz = m.tz or m.z })
+            if not p.cur then p.cur = track_sample(p.track) end
+        end
     elseif t == "book" and m.from then
         if pawn then apply_book(pawn, m) else S.pending[#S.pending + 1] = m end
     end
@@ -721,7 +838,10 @@ local function tick(pawn, dt)
             local l = S.last_sent
             local moved = not l or math.abs(l.x - m.x) + math.abs(l.y - m.y) + math.abs(l.z - m.z) > 1
                 or math.abs(l.yaw - m.yaw) > 1 or S.clock - l.at > 1
-            if moved then m.at = nil; send(m); m.at = S.clock; S.last_sent = m end
+            if moved then
+                m.ts = math.floor(S.clock * 1000 + 0.5) / 1000 -- my clock, so others can space samples evenly
+                send(m); m.at = S.clock; S.last_sent = m
+            end
         end
     end
 
@@ -731,19 +851,15 @@ local function tick(pawn, dt)
         local pc = pawn:GetController()
         cam_yaw = rot(pc.PlayerCameraManager:GetCameraRotation()).Yaw
     end)
-    local k = math.min(1, dt * 12)
     for id, p in pairs(S.peers) do
         local pose = p.pose
-        if pose and pose.map == S.map and world then
+        if pose and pose.map == S.map and world and p.track then
+            p.cur = track_sample(p.track) or p.cur
             if not valid(p.actor) and not p.spawn_failed then
                 make_avatar(pawn, world, p)
                 if not p.actor then p.spawn_failed = true end
             end
             local c = p.cur
-            c.x, c.y, c.z = lerp(c.x, pose.x, k), lerp(c.y, pose.y, k), lerp(c.z, pose.z, k)
-            c.yaw = lerp_yaw(c.yaw, pose.yaw, k)
-            c.tx, c.ty, c.tz = lerp(c.tx or pose.tx, pose.tx, k), lerp(c.ty or pose.ty, pose.ty, k),
-                lerp(c.tz or pose.tz, pose.tz, k)
             if valid(p.actor) then
                 pcall(function()
                     p.actor:K2_SetActorLocationAndRotation({ X = c.x, Y = c.y, Z = c.z + (p.body_z or 0) },
@@ -761,13 +877,20 @@ local function tick(pawn, dt)
         end
     end
 
-    -- My books out (5x per second is plenty).
+    -- My books out: the bag 5x per second is plenty; dropped books at pose rate so the fall is smooth.
     S.book_acc = (S.book_acc or 0) + dt
     if S.my_id and S.book_acc >= 0.2 then
         S.book_acc = 0
         local ok, err = pcall(track_my_books, pawn)
         if not ok then log("book tracking error: " .. tostring(err)) end
     end
+    S.drop_acc = (S.drop_acc or 0) + dt
+    if S.my_id and cfg.sync_books and next(S.settling) and S.drop_acc >= 1 / (cfg.pose_hz or 15) then
+        S.drop_acc = 0
+        local ok, err = pcall(follow_drops)
+        if not ok then log("drop tracking error: " .. tostring(err)) end
+    end
+    if next(S.flying) then pcall(move_flying) end
 
     -- The bookcase blueprint loads with the library map; hook it from outside this tick.
     if not shelf_hooked and not shelf_hook_asked and valid(StaticFindObject(CASE_BP)) then

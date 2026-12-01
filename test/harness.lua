@@ -104,12 +104,21 @@ local function sleep(s) local t = os.clock() + s; while os.clock() < t do end en
 local self_w = { get = function() return pawn end }
 local dt_w = { get = function() return 1 / 30 end }
 local frames = math.floor(secs * 30)
+local fall_z, fall_seen = {}, 0      -- B: heights book 3 is shown at while A's copy falls
+local steps = {}                     -- B: per-frame movement of A's avatar while A walks
+local prev_av
 for f = 1, frames do
     local t = f / 30
     if role == "A" then
         pawn.loc.X = pawn.loc.X + 3          -- A walks
         if f == 60 then bag.Items = { books[2] } end                     -- picks book 2 up
         if f == 120 then bag.Items = {}; case:InsertBook(2, books[2]) end   -- shelves it in slot 3 (idx 2)
+        if f == 240 then bag.Items = { books[3] } end                     -- picks book 3 up
+        if f == 255 then bag.Items = {} end                               -- and throws it:
+        if f >= 255 and f <= 285 then                                     -- 1 s arc, then it rests
+            local u = (f - 255) / 30
+            books[3].loc = { X = 300 + 60 * u, Y = 0, Z = 250 + 100 * u - 330 * u * u }
+        end
     end
     if role == "B" then
         if f == 170 then case:BookDetached(books[2]); bag.Items = { books[2] } end  -- B takes it off the shelf
@@ -117,11 +126,31 @@ for f = 1, frames do
     end
     if f == 200 then print(("[harness %s] t=6.7s book2 hidden=%s slot3=%s"):format(role, tostring(books[2].hidden), tostring(case.PlacingBookInfo[3] == books[2]))) end
     tickfn(self_w, dt_w)
+    if role == "B" then
+        if f >= 250 and f <= 330 and not books[3].hidden then
+            local z = books[3].loc.Z
+            if z > 21 and z < 349 and not fall_z[z] then fall_z[z] = true; fall_seen = fall_seen + 1 end
+        end
+        local av
+        for _, x in ipairs(spawned) do if x.__name:find("TextRenderActor") and not x.__dead then av = x end end
+        if av and av.loc and f >= 45 and f <= 200 then
+            if prev_av then steps[#steps + 1] = math.abs(av.loc.X - prev_av) end
+            prev_av = av.loc.X
+        end
+    end
     if f == 100 then print(("[harness %s] t=%.1fs book2 hidden=%s"):format(role, t, tostring(books[2].hidden))) end
     sleep(1 / 30)
 end
 print(("[harness %s] book2 hidden=%s loc=%d,%d,%d slot1=%s slot3=%s inserts=%d"):format(role, tostring(books[2].hidden),
     books[2].loc.X, books[2].loc.Y, books[2].loc.Z, tostring(case.PlacingBookInfo[1] == books[2]), tostring(case.PlacingBookInfo[3] == books[2]), case.inserts))
+if role == "B" then
+    local mx, sum = 0, 0
+    for _, d in ipairs(steps) do mx = math.max(mx, d); sum = sum + d end
+    local mean = #steps > 0 and sum / #steps or 0
+    print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d"):format(fall_seen, tostring(books[3].hidden),
+        books[3].loc.X, books[3].loc.Y, books[3].loc.Z))
+    print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3)))
+end
 for _, a in ipairs(spawned) do
     if a.loc then print(("[harness %s] %s at %.0f,%.0f,%.0f dead=%s"):format(role, a.__name, a.loc.X, a.loc.Y, a.loc.Z, tostring(a.__dead))) end
 end

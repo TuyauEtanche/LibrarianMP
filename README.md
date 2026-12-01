@@ -51,6 +51,8 @@ For friend packages with your real relay settings, copy `mod/LibrarianMP/config.
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
 | `password`, `room` | relay password and room |
 | `real_shelving` | shelve other players' books with the game's `InsertBook` (counts progress) |
+| `live_drops` | show a dropped or thrown book falling, frame by frame, on the other players' screens (default `true`) |
+| `interp_delay` | seconds other players and falling books are shown behind, so their motion stays smooth (default `0.15`) |
 
 ## Keys in game
 

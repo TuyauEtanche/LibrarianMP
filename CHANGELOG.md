@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.2
+- Dropped and thrown books fall live: while a book you let go of is moving, its position and
+  rotation are streamed at the pose rate (15/s, `"st": "fly"` book messages) and the other players
+  see it fly and land, then settle at the final pose as before. A book shelved straight from the
+  bag sends no fall. `live_drops` turns it off. No relay or bridge protocol change: they forward
+  the new fields as they are.
+- Smooth remote movement: other players (and falling books) are shown 0.15 s in the past
+  (`interp_delay`) and interpolated between the two received samples around that moment, timed by
+  the sender's clock (`ts` in pose messages), instead of chasing the latest position. Network and
+  file-IPC jitter no longer shows; peers on older versions are timed by arrival.
+- Tests: the game simulation also throws a book (the other side must see at least 10 heights of
+  the fall and the exact rest pose) and checks the avatar moves evenly frame to frame.
+- tools/ghost: `--drops` (on in start-ghost.bat): Ghost picks up a book you put down and throws it
+  back toward you, streamed live; Ghost's poses carry `ts`.
+
 ## 0.3.1
 - Fix a frozen duplicate avatar after a world reload: the old avatar and name tag are destroyed
   before the new ones spawn (the world key also changes when the pawn is replaced in the same world).
