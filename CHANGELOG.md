@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3
+- Fix books freezing in mid-air when your own book messages come back to you (two bridges attached
+  to the same game, e.g. the exe and tools/ghost py_bridge.py): while your dropped book is still
+  falling, "fly"/"placed" messages for it are ignored, and book messages carrying your own player
+  id are ignored.
+- tools/ghost/py_bridge.py refuses to start when the mod's own bridge exe is running.
+
 ## 0.3.2
 - Dropped and thrown books fall live: while a book you let go of is moving, its position and
   rotation are streamed at the pose rate (15/s, `"st": "fly"` book messages) and the other players

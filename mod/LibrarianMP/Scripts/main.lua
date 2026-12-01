@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.2"
+local VERSION = "0.3.3"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -458,6 +458,10 @@ local function apply_book(pawn, m)
         return
     end
     local bname = full_name(b) or ""
+    -- While my own dropped book is still falling, my game's physics is the authority. A "fly" or
+    -- "placed" for it can only be an echo of my own messages (two bridges attached at once):
+    -- applying it would freeze my book in mid-air, and I would then report it resting there.
+    if S.settling[bname] and (m.st == "fly" or m.st == "placed") then return end
     local function pose_of(mm) return { X = mm.x, Y = mm.y, Z = mm.z }, { Pitch = mm.p or 0, Yaw = mm.yw or 0, Roll = mm.r or 0 } end
 
     if m.st == "fly" then
@@ -703,7 +707,7 @@ local function handle(pawn, m)
                                         tx = m.tx or m.x, ty = m.ty or m.y, tz = m.tz or m.z })
             if not p.cur then p.cur = track_sample(p.track) end
         end
-    elseif t == "book" and m.from then
+    elseif t == "book" and m.from and m.from ~= S.my_id then
         if pawn then apply_book(pawn, m) else S.pending[#S.pending + 1] = m end
     end
 end
