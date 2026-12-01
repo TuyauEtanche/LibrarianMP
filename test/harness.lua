@@ -33,7 +33,8 @@ for i = 1, 3 do
         -- As traced in the game: SetActorVisible swaps actor and floor copy; SetSimulate(false)
         -- puts the book to rest (physics off, then SetActorVisible(false)).
         SetActorVisible = function(self, v) self.copy = not v; self.hidden = not v; self.bHidden = not v end,
-        SetSimulate = function(self, on) self.sim = on; if not on then self:SetActorVisible(false) end end,
+        SetSimulate = function(self, on) self.sim = on; self.simf = 0; if not on then self:SetActorVisible(false) end end,
+        IsSimulatePhysics = function(self) return self.sim end,
         coll = true, SetActorEnableCollision = function(self, c) self.coll = c end,
         K2_GetRootComponent = function() return { SetSimulatePhysics = function() end } end,
     })
@@ -150,6 +151,17 @@ for f = 1, frames do
         if f == 220 then bag.Items = {}; case:InsertBook(0, books[2]) end          -- and shelves it in slot 1
     end
     if f == 200 then print(("[harness %s] t=6.7s book2 hidden=%s slot3=%s"):format(role, tostring(books[2].hidden), tostring(case.PlacingBookInfo[3] == books[2]))) end
+    -- The game's physics on B (A's throw is scripted): falls to the floor at z 20, and the game puts
+    -- a book that has lain still for a second to rest.
+    if role == "B" then
+        for _, bk in ipairs(books) do
+            if bk.sim then
+                bk.loc = { X = bk.loc.X, Y = bk.loc.Y, Z = math.max(20, bk.loc.Z - 4) }
+                bk.simf = (bk.simf or 0) + 1
+                if bk.simf > 45 then bk:SetSimulate(false) end
+            end
+        end
+    end
     -- The game swaps still books near the crosshair back to their floor copy on its own.
     if f % 15 == 0 then
         for _, bk in ipairs({ books[2], books[3] }) do if not bk.sim then bk:SetActorVisible(false) end end

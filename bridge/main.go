@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	Version     = "0.3.10"
+	Version     = "0.3.11"
 	rotateBytes = 1 << 20
 )
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.11
+- A book another player throws finishes its landing under the game's own physics, as a book you
+  drop does: from just above the spot where it came to rest for the thrower, it settles on top of
+  whatever lies there in your game (other books included) instead of clipping into it. The game
+  puts it to rest itself once it stops; the mod does after 6 s if the game has not. (Physics
+  bounced in place in 0.3.7 only because the book's floor copy was back under it.)
+
 ## 0.3.10
 - Fix a book another player picks up flickering in their hands and vanishing while its floor
   copy stays on the ground. The trace of the game's own calls showed `SetSimulate(false)` puts a

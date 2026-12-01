@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.10"
+local VERSION = "0.3.11"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -64,6 +64,7 @@ local S = {
     book_index = nil, book_index_t = -1e9,
     remote_held = {},    -- key -> peer id holding it
     just_shelved = {},   -- book full name -> clock when my shelve hook reported it
+    landing = {},        -- book full name -> { b=, t= }: others' books finishing their landing under physics
     carried = {},        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
     flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
     pending = {},        -- book messages waiting for a world to apply into
@@ -302,7 +303,7 @@ local function drop_world_cache()
         peer.actor, peer.tag, peer.body_z, peer.spawn_failed = nil, nil, nil, nil
     end
     S.book_index, S.book_index_t = nil, -1e9
-    S.bag, S.settling, S.cases, S.flying, S.carried = {}, {}, nil, {}, {}
+    S.bag, S.settling, S.cases, S.flying, S.carried, S.landing = {}, {}, nil, {}, {}, {}
 end
 
 local function destroy_avatar(peer)
@@ -697,6 +698,7 @@ local function apply_book(pawn, m)
         return
     end
     S.flying[bname] = nil -- any other state ends a flight
+    S.landing[bname] = nil
 
     if m.st == "held" then
         S.remote_held[m.key] = m.from
@@ -742,10 +744,26 @@ local function apply_book(pawn, m)
         set_book_hidden(b, false)
         local loc, r = pose_of(m)
         if near_origin(loc) then return end -- a bad report (older version): leave the book where it is
-        freeze_and_move(b, loc, r)
-        -- It lies where it came to rest for the thrower (same floor here): leave it at rest the
-        -- game's way. Physics here kept it bouncing in place and never let it settle.
-        settle_here(b)
+        -- Finish the landing with the game's own physics, as for a book you drop yourself: from a
+        -- hair above where it came to rest for the thrower, it settles on whatever lies there here
+        -- (other books included) instead of sinking into it. The game puts it to rest itself once
+        -- it stops (SetSimulate(false)); land_tick does it after 6 s if the game has not.
+        freeze_and_move(b, { X = loc.X, Y = loc.Y, Z = loc.Z + 8 }, r)
+        local ok = pcall(function() b:SetSimulate(true) end)
+        if ok then S.landing[bname] = { b = b, t = S.clock } else settle_here(b) end
+    end
+end
+
+--- Books landing under physics: hand them to rest if the game has not within 6 s.
+local function land_tick()
+    for n, l in pairs(S.landing) do
+        local sim; pcall(function() sim = l.b:IsSimulatePhysics() end)
+        if not valid(l.b) or sim == false then
+            S.landing[n] = nil -- the game put it to rest
+        elseif S.clock - l.t > 6 then
+            S.landing[n] = nil
+            settle_here(l.b)
+        end
     end
 end
 
@@ -1158,6 +1176,7 @@ local function tick(pawn, dt)
     end
     if next(S.flying) then pcall(move_flying) end
     if next(S.carried) then pcall(move_carried) end
+    if next(S.landing) then pcall(land_tick) end
 
     -- The bookcase blueprint loads with the library map; hook it from outside this tick.
     if not shelf_hooked and not shelf_hook_asked and valid(StaticFindObject(CASE_BP)) then
