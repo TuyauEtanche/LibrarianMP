@@ -141,9 +141,13 @@ for f = 1, frames do
     local t = f / 30
     if role == "A" then
         pawn.loc.X = pawn.loc.X + 3          -- A walks
-        if f == 60 then bag.Items = { books[2] } end                     -- picks book 2 up
+        -- Like the game: a picked-up book is shown in front of the player and moves with them.
+        for _, bk in ipairs(bag.Items) do
+            bk.aloc = { X = pawn.loc.X + 30, Y = 30, Z = pawn.loc.Z + 25 }; bk.loc = bk.aloc
+        end
+        if f == 60 then bag.Items = { books[2] }; books[2]:SetSimulate(false); books[2]:SetActorVisible(true) end -- picks book 2 up
         if f == 120 then bag.Items = {}; case:InsertBook(2, books[2]) end   -- shelves it in slot 3 (idx 2)
-        if f == 240 then bag.Items = { books[3] } end                     -- picks book 3 up
+        if f == 240 then bag.Items = { books[3] }; books[3]:SetSimulate(false); books[3]:SetActorVisible(true) end -- picks book 3 up
         if f == 255 then bag.Items = {}; books[3]:SetActorVisible(true); books[3].sim = true -- throws it: physics
             books[3].aloc = { X = 300, Y = 0, Z = 250 } end                -- moves the mesh only
         if f == 290 then books[3]:SetSimulate(false) end                  -- at rest: floor copy
@@ -171,7 +175,9 @@ for f = 1, frames do
     end
     -- The game swaps still books near the crosshair back to their floor copy on its own.
     if f % 15 == 0 then
-        for _, bk in ipairs({ books[2], books[3] }) do if not bk.sim then bk:SetActorVisible(false) end end
+        local in_hand = {}
+        for _, bk in ipairs(bag.Items) do in_hand[bk] = true end
+        for _, bk in ipairs({ books[2], books[3] }) do if not bk.sim and not in_hand[bk] then bk:SetActorVisible(false) end end
         -- A book the other player throws must not leave its floor copy hanging in mid-air.
         if role == "B" and f >= 262 and f <= 285 and books[3].copy then midair_copy = midair_copy + 1 end
     end

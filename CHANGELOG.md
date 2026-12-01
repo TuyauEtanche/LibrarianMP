@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.16
+- A book another player carries is shown exactly where it is in their hands: the holder's mod
+  streams its position and rotation while it moves (new book state `carry`, ignored by the
+  relay and hub like any other field). Before, it was placed by a guess in front of the avatar,
+  about 40 units off, so a throw hopped from the guessed spot to the real one.
+- A throw continues the carried path on the same clock, so the book leaves the hand smoothly.
+- Test: the fake game shows a picked-up book in front of the player and leaves it out of the
+  crosshair swap, as the real game does.
+
 ## 0.3.15
 - No more frozen twin of a book another player throws or carries. The game swaps the book nearest
   your crosshair for its floor copy on its own; on a book in flight that left the copy hanging in

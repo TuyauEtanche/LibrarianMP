@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.15"
+local VERSION = "0.3.16"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -727,7 +727,22 @@ local function apply_book(pawn, m)
     -- "placed" for it can only be an echo of my own messages (two bridges attached at once):
     -- applying it would freeze my book in mid-air, and I would then report it resting there.
     if S.settling[bname] and (m.st == "fly" or m.st == "placed") then return end
-    for id, c in pairs(S.carried) do if c.name == bname then S.carried[id] = nil end end
+    -- "carry": where the holder's game shows the book in their hands, streamed while it moves.
+    -- The first one (e.g. after joining) also does what "held" does.
+    if m.st == "carry" then
+        local c = S.carried[m.from]
+        if not (c and c.name == bname) then
+            apply_book(pawn, { t = "book", key = m.key, obj = m.obj, from = m.from, st = "held" })
+            c = S.carried[m.from]
+        end
+        if c and c.name == bname and m.x and not near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then
+            c.tr = c.tr or track_new(nil, { "P", "Yw", "R" })
+            track_push(c.tr, m.ts, { X = m.x, Y = m.y, Z = m.z, P = m.p or 0, Yw = m.yw or 0, R = m.r or 0 })
+        end
+        return
+    end
+    local hand -- the streamed path of this book while it was carried, if any
+    for id, c in pairs(S.carried) do if c.name == bname then hand = c.tr; S.carried[id] = nil end end
     local function pose_of(mm) return { X = mm.x, Y = mm.y, Z = mm.z }, { Pitch = mm.p or 0, Yaw = mm.yw or 0, Roll = mm.r or 0 } end
 
     if m.st == "fly" then
@@ -738,9 +753,17 @@ local function apply_book(pawn, m)
         local f = S.flying[bname]
         if not f or f.b ~= b then
             detach_here(b)
-            freeze_and_move(b, pose_of(m))
+            local tr = track_new(nil, { "P", "Yw", "R" })
+            if hand and #hand.list > 0 then
+                -- Thrown from the hands we were showing: the flight continues the carried path
+                -- (same clock), so it leaves the hand where it was instead of hopping.
+                tr.list, tr.off, tr.target, tr.at = hand.list, hand.off, hand.target, hand.at
+                freeze_and_move(b, nil)
+            else
+                freeze_and_move(b, pose_of(m))
+            end
             set_book_hidden(b, false)
-            f = { b = b, tr = track_new(nil, { "P", "Yw", "R" }) }
+            f = { b = b, tr = tr }
             S.flying[bname] = f
         end
         f.t = S.clock
@@ -859,6 +882,11 @@ local function move_carried()
         local p = S.peers[id]
         if not valid(c.b) then
             S.carried[id] = nil
+        elseif c.tr and #c.tr.list > 0 then
+            -- Streamed from the holder's game: exactly where it is in their hands.
+            local v = track_sample(c.tr)
+            keep_shown(c.b)
+            if v then set_book_pose(c.b, { X = v.X, Y = v.Y, Z = v.Z }, { Pitch = v.P, Yaw = v.Yw, Roll = v.R }) end
         elseif p and p.cur and p.pose and p.pose.map == S.map then
             local face = math.rad((p.cur.yaw or 0) + 90) -- the mesh faces 90 degrees off the actor
             local x, y = (p.cur.tx or p.cur.x), (p.cur.ty or p.cur.y)
@@ -894,7 +922,7 @@ end
 local function send_book(m)
     S.sent_state = S.sent_state or {}
     local sig = table.concat({ m.st, tostring(m.case), tostring(m.idx),
-        (m.st == "placed" or m.st == "fly") and table.concat({ tostring(m.x), tostring(m.y), tostring(m.z),
+        (m.st == "placed" or m.st == "fly" or m.st == "carry") and table.concat({ tostring(m.x), tostring(m.y), tostring(m.z),
             tostring(m.p), tostring(m.yw), tostring(m.r) }, ",") or "" }, "|")
     if S.sent_state[m.key] == sig then return end
     S.sent_state[m.key] = sig
@@ -954,6 +982,32 @@ end
 
 --- Follow the books I just dropped or threw (runs at pose rate): while one moves, stream its pose
 --- ("fly") so the others see it fall; once it rests (or after 6 s), send where it ended up.
+--- Stream where the book in my hands is (runs at pose rate), so others show it exactly there and
+--- a throw leaves from the same spot. Books in the bag but not in hand are hidden: skipped.
+local function follow_carry(pawn)
+    if not cfg.show_carried then return end
+    S.carry_sent = S.carry_sent or {}
+    local seen = {}
+    for _, b in ipairs(bag_items(pawn)) do
+        local n, k = full_name(b), book_key(b)
+        local hidden; pcall(function() hidden = b.bHidden end)
+        if n and k and hidden ~= true then
+            seen[n] = true
+            local loc, r = book_pose(b)
+            local sent = S.carry_sent[n]
+            if loc and r and (not sent
+                or math.abs(loc.X - sent.X) + math.abs(loc.Y - sent.Y) + math.abs(loc.Z - sent.Z) > 0.5
+                or math.abs(r.Pitch - sent.P) + math.abs(r.Yaw - sent.Yw) + math.abs(r.Roll - sent.R) > 1) then
+                S.carry_sent[n] = { X = loc.X, Y = loc.Y, Z = loc.Z, P = r.Pitch, Yw = r.Yaw, R = r.Roll }
+                send_book({ t = "book", key = k, st = "carry", obj = n:match("([^%.:]+)$"),
+                            ts = math.floor(S.clock * 1000 + 0.5) / 1000,
+                            x = r1(loc.X), y = r1(loc.Y), z = r1(loc.Z), p = r1(r.Pitch), yw = r1(r.Yaw), r = r1(r.Roll) })
+            end
+        end
+    end
+    for n in pairs(S.carry_sent) do if not seen[n] then S.carry_sent[n] = nil end end
+end
+
 local function follow_drops()
     for n, st in pairs(S.settling) do
         local b = st.b
@@ -1243,6 +1297,12 @@ local function tick(pawn, dt)
         S.drop_acc = 0
         local ok, err = pcall(follow_drops)
         if not ok then log("drop tracking error: " .. tostring(err)) end
+    end
+    S.carry_acc = (S.carry_acc or 0) + dt
+    if S.my_id and cfg.sync_books and next(S.bag) and S.carry_acc >= 1 / (cfg.pose_hz or 15) then
+        S.carry_acc = 0
+        local ok, err = pcall(follow_carry, pawn)
+        if not ok then log("carry tracking error: " .. tostring(err)) end
     end
     if next(S.flying) then pcall(move_flying) end
     if next(S.carried) then pcall(move_carried) end
