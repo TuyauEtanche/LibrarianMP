@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.7"
+local VERSION = "0.3.8"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -39,6 +39,7 @@ local DEFAULTS = {
     show_carried = true,     -- show the book another player picked up in front of them (else hide it)       -- stream a dropped book's position while it falls (and show others' falling)
     interp_delay = 0.15,     -- seconds remote players and falling books are shown behind, to smooth them
     log_messages = false,    -- log every network message (debugging)
+    trace = false,           -- write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it in game)
 }
 local cfg = {}
 do
@@ -66,7 +67,8 @@ local S = {
     carried = {},        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
     flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
     pending = {},        -- book messages waiting for a world to apply into
-    want_dump = false, want_status = false,
+    want_dump = false, want_status = false, want_trace = false, want_mark = false,
+    watch = {},          -- book full name -> { b=, till= }: books the trace follows
     clock = 0,
 }
 
@@ -471,6 +473,69 @@ local function in_my_bag(pawn, b)
     return false
 end
 
+-- ------------------------------------------------------------------ book trace (Ctrl+F9, mark Ctrl+F10)
+-- Writes LibrarianMP-trace.log next to the game exe: every book message in and out, and 10 times
+-- a second the state of each book involved (actor and mesh position, hidden, on ground, physics,
+-- what the mesh is attached to), for 15 s after its last event.
+local TRACE_FILE = "LibrarianMP-trace.log"
+local trace_f
+local function short(n) return n and (n:match("([^%.:]+)$") or n) or "?" end
+local function trace(line)
+    if trace_f then pcall(function() trace_f:write(("%8.2f "):format(S.clock), line, "\n"); trace_f:flush() end) end
+end
+local function trace_watch(b)
+    if not trace_f or not valid(b) then return end
+    local n = full_name(b)
+    if n then S.watch[n] = { b = b, till = S.clock + 15 } end
+end
+local function fmt3(l) return l and ("%.0f,%.0f,%.0f"):format(l.X, l.Y, l.Z) or "-" end
+local function book_state(b)
+    local aloc, mloc, hid, ground, sim, simbp, attach, coll
+    pcall(function() aloc = v3(b:K2_GetActorLocation()) end)
+    local mesh = book_mesh(b)
+    if mesh then
+        pcall(function() mloc = v3(mesh:K2_GetComponentLocation()) end)
+        pcall(function() sim = mesh:IsSimulatingPhysics(FName("None")) end)
+        pcall(function() attach = short(full_name(mesh:GetAttachParent())) end)
+    end
+    pcall(function() simbp = b:IsSimulatePhysics() end)
+    pcall(function() hid = b.bHidden end)
+    pcall(function() ground = b.IsOnGround end)
+    pcall(function() coll = b:GetActorEnableCollision() end)
+    return ("actor=%s mesh=%s hidden=%s ground=%s sim=%s simBP=%s coll=%s attach=%s"):format(fmt3(aloc), fmt3(mloc),
+        tostring(hid), tostring(ground), tostring(sim), tostring(simbp), tostring(coll), tostring(attach))
+end
+local function trace_start(pawn)
+    trace_f = io.open(TRACE_FILE, "a")
+    if not trace_f then log("could not open " .. TRACE_FILE); return end
+    S.watch = {}
+    trace(("=== trace start, LibrarianMP %s, map %s, me #%s"):format(VERSION, S.map, tostring(S.my_id)))
+    local b = FindFirstOf("BP_GrabbingBook_C")
+    if valid(b) then
+        local root; pcall(function() root = short(full_name(b:K2_GetRootComponent())) end)
+        trace(("sample book %s root=%s mesh=%s"):format(short(full_name(b)), tostring(root), tostring(book_mesh(b) and short(full_name(book_mesh(b))))))
+    end
+    log("trace on: " .. TRACE_FILE)
+end
+local function trace_stop()
+    if trace_f then trace("=== trace stop"); pcall(function() trace_f:close() end) end
+    trace_f = nil; S.watch = {}
+    log("trace off")
+end
+local function trace_tick(pawn)
+    if S.want_trace then S.want_trace = false; if trace_f then trace_stop() else trace_start(pawn) end end
+    if not trace_f then return end
+    if S.want_mark then S.want_mark = false; trace("=== MARK (Ctrl+F10)") end
+    S.trace_acc = (S.trace_acc or 0) + 1
+    if S.clock - (S.trace_t or -1) < 0.1 then return end
+    S.trace_t = S.clock
+    local me; pcall(function() me = v3(pawn:K2_GetActorLocation()) end)
+    for n, w in pairs(S.watch) do
+        if S.clock > w.till or not valid(w.b) then S.watch[n] = nil
+        else trace(("  %s %s me=%s"):format(short(n), book_state(w.b), fmt3(me))) end
+    end
+end
+
 --- Run a game call that would otherwise fire our own hooks and echo the change back.
 local function applying(fn)
     S.applying = true
@@ -515,6 +580,11 @@ local function apply_book(pawn, m)
         return
     end
     local bname = full_name(b) or ""
+    if trace_f then
+        trace(("<- #%s %s %s %s | before: %s"):format(tostring(m.from), m.st, short(bname),
+            m.x and ("%.0f,%.0f,%.0f"):format(m.x, m.y or 0, m.z or 0) or "", book_state(b)))
+        trace_watch(b)
+    end
     -- While my own dropped book is still falling, my game's physics is the authority. A "fly" or
     -- "placed" for it can only be an echo of my own messages (two bridges attached at once):
     -- applying it would freeze my book in mid-air, and I would then report it resting there.
@@ -654,6 +724,10 @@ local function send_book(m)
     if S.sent_state[m.key] == sig then return end
     S.sent_state[m.key] = sig
     send(m)
+    if trace_f then
+        trace(("-> %s %s %s"):format(m.st, short(m.obj), m.x and ("%.0f,%.0f,%.0f"):format(m.x, m.y, m.z) or ""))
+        for _, c in ipairs(find_books(m.key, false)) do if m.obj and (full_name(c) or ""):sub(-#m.obj) == m.obj then trace_watch(c) end end
+    end
 end
 
 local function shelved_msg(b, case_name, idx)
@@ -1004,6 +1078,7 @@ local function tick(pawn, dt)
 
     if S.want_dump then S.want_dump = false; pcall(discovery_dump, pawn) end
     if S.want_status then S.want_status = false; status_report() end
+    if trace_f or S.want_trace then pcall(trace_tick, pawn) end
 end
 
 -- ------------------------------------------------------------------ hooks
@@ -1059,6 +1134,9 @@ end)
 
 RegisterKeyBind(Key.F7, { ModifierKey.CONTROL }, function() S.want_dump = true end)
 RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function() S.want_status = true end)
+RegisterKeyBind(Key.F9, { ModifierKey.CONTROL }, function() S.want_trace = true end)
+RegisterKeyBind(Key.F10, { ModifierKey.CONTROL }, function() S.want_mark = true end)
+if cfg.trace then S.want_trace = true end
 
 start_bridge()
 -- Late-loaded mod (hot reload): the character may already exist.

@@ -57,6 +57,7 @@ For friend packages with your real relay settings, copy `mod/LibrarianMP/config.
 ## Keys in game
 
 - **Ctrl+F8** — connection status to `UE4SS.log`
+- **Ctrl+F9** — start/stop the book trace `LibrarianMP-trace.log` (next to the game exe); **Ctrl+F10** — mark the moment in it
 - **Ctrl+F7** — write `Mods/LibrarianMP/discovery.txt` (class dump for development)
 
 ## Install / uninstall (players)

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.8
+- Book trace for debugging: Ctrl+F9 starts/stops `LibrarianMP-trace.log` next to the game exe
+  (or `"trace": true` in config.json); Ctrl+F10 writes a MARK line. It logs every book message
+  in and out and, 10 times a second, each involved book's actor and mesh position, hidden,
+  on-ground, physics and attachment state.
+
 ## 0.3.7
 - Fix a second, intangible copy of a book staying on the floor while another player carries it,
   and thrown books shooting off when touched: books lying still are drawn by the game as a floor

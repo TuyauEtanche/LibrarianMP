@@ -97,7 +97,7 @@ function RegisterHook(path, fn) hooks[path] = fn end
 function RegisterKeyBind() end
 function RegisterLoadMapPostHook() end
 function ExecuteInGameThread(fn) fn() end
-Key = { F7 = 1, F8 = 2 }; ModifierKey = { CONTROL = 1 }
+Key = { F7 = 1, F8 = 2, F9 = 3, F10 = 4 }; ModifierKey = { CONTROL = 1 }
 function FText(s) return s end
 function FName(s) return s end
 function StaticFindObject(path) return obj(path:match("([^%.]+)$")) end

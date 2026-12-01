@@ -11,7 +11,7 @@ T=$(mktemp -d); trap 'pkill -f "$T/" 2>/dev/null; [ -n "${KEEP:-}" ] && echo "ke
 LMP_PASSWORD=pw "$T/relay" -addr 127.0.0.1:17999 > "$T/relay.log" 2>&1 &
 for r in A B; do
   mkdir -p "$T/$r/Mods/LibrarianMP/ipc"
-  echo '{"mode":"relay","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t","name":"Player'$r'"}' \
+  echo '{"mode":"relay","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t","name":"Player'$r'","trace":true}' \
     > "$T/$r/Mods/LibrarianMP/config.json"
   (cd "$T/$r" && timeout 34 luatex --luaonly "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r 12 > "$T/$r.out" 2>&1 &)
 done
@@ -33,4 +33,6 @@ line=$(grep "harness B\] t=3.3s" "$T/B.out" || true); echo "$line"
 case "$line" in *"hidden=false carried=true floorcopy=false"*) ;; *) fail=1 ;; esac
 line=$(grep "harness B\] avatar steps" "$T/B.out" || true); echo "$line"
 case "$line" in *"smooth=true"*) ;; *) fail=1 ;; esac
+n=$(grep -c "mesh=" "$T/B/LibrarianMP-trace.log" 2>/dev/null || echo 0); echo "trace lines with book state on B: $n"
+[ "$n" -ge 20 ] || fail=1
 [ $fail = 0 ] && echo "game simulation: OK" || { echo "game simulation: FAILED"; exit 1; }
