@@ -10,7 +10,9 @@ README.md for the layout. Things learned the hard way:
 - Register new hooks via `ExecuteInGameThread`, never from inside the tick hook itself.
 - Drop every cached UObject when the world changes (`drop_world_cache`); never call methods on
   objects from a previous world.
-- Wrap UE4SS calls in `pcall`; check `IsValid` before use.
+- Wrap UE4SS calls in `pcall`; check `IsValid` before use. `pcall` does NOT catch a call on a null
+  object (e.g. an empty `FindFirstOf` result): that crashes the game. Hook game functions a few
+  seconds after a level loads, not as it loads (0.3.19 crashed both games that way).
 - Book identity: `ItemInfo.AssetIdx` + `ItemInfo.Chapter` (`book:<aidx>|<chapter>`); actor name
   suffix disambiguates duplicates. Bookcases are level-placed, so their full names match on every
   machine. `PlacingBookInfo` is the slot array (0-based slot index in game calls).
