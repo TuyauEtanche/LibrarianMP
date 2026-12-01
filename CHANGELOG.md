@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.6
+- Fix books another player threw hovering where they landed, and passing through you: a landed
+  book now always becomes a normal loose book again (collision on, physics on), so it settles on
+  your floor and can be bumped and picked up. Same for a book whose flight never finished and for
+  books a player was carrying when they left or the connection dropped (they fall where they are).
+
 ## 0.3.5
 - A book another player picks up is shown carried in front of them, at hand height, instead of
   vanishing (`show_carried`). A book they picked up before it goes into their bag, out of sight.

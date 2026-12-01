@@ -27,11 +27,11 @@ for i = 1, 3 do
             if not self.sim then self.loc = { X = l.X, Y = l.Y, Z = l.Z } end
         end,
         SetActorHiddenInGame = function(self, h) self.hidden = h end,
-        SetActorEnableCollision = function() end,
+        coll = true, SetActorEnableCollision = function(self, c) self.coll = c end,
         K2_GetRootComponent = function() return { SetSimulatePhysics = function() end } end,
     })
     local b = books[i]
-    b.sim = (i == 3) -- book 3 lies loose on the floor, physics on, like most books in the game
+    -- Physics is off until something turns it on: a thrown book must get it back where it lands.
     b.SM_Book_1 = obj("SM_Book_1", {
         K2_GetComponentLocation = function() return b.loc end,
         K2_GetComponentRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end,
@@ -169,8 +169,8 @@ if role == "B" then
     local mx, sum = 0, 0
     for _, d in ipairs(steps) do mx = math.max(mx, d); sum = sum + d end
     local mean = #steps > 0 and sum / #steps or 0
-    print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d physics=%s"):format(fall_seen, tostring(books[3].hidden),
-        books[3].loc.X, books[3].loc.Y, books[3].loc.Z, tostring(books[3].sim)))
+    print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d physics=%s solid=%s"):format(fall_seen, tostring(books[3].hidden),
+        books[3].loc.X, books[3].loc.Y, books[3].loc.Z, tostring(books[3].sim), tostring(books[3].coll)))
     print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3)))
 end
 for _, a in ipairs(spawned) do

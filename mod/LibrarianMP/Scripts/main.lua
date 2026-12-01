@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.5"
+local VERSION = "0.3.6"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -63,8 +63,7 @@ local S = {
     book_index = nil, book_index_t = -1e9,
     remote_held = {},    -- key -> peer id holding it
     just_shelved = {},   -- book full name -> clock when my shelve hook reported it
-    carried = {},
-    had_physics = {},    -- book full name -> true: it simulated physics before we froze it        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
+    carried = {},        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
     flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
     pending = {},        -- book messages waiting for a world to apply into
     want_dump = false, want_status = false,
@@ -302,7 +301,6 @@ local function drop_world_cache()
     end
     S.book_index, S.book_index_t = nil, -1e9
     S.bag, S.settling, S.cases, S.flying, S.carried = {}, {}, nil, {}, {}
-    S.had_physics = {}
 end
 
 local function destroy_avatar(peer)
@@ -434,26 +432,25 @@ local function set_book_pose(b, loc, r)
     if mesh then pcall(function() mesh:K2_SetWorldLocationAndRotation(loc, r, false, {}, true) end) end
 end
 
---- Stop physics on a book and move it. Remembers (S.had_physics, by book name) whether it was
---- simulating before the first freeze, so it can get its physics back when it lands.
+--- Stop physics on a book (while it is carried or flown by someone else) and move it.
 local function freeze_and_move(b, loc, r)
-    local mesh, was = book_mesh(b), false
-    if mesh then
-        -- IsSimulatingPhysics(BoneName): pass NAME_None explicitly, else try the bare call.
-        local ok = pcall(function() was = mesh:IsSimulatingPhysics(FName("None")) == true end)
-        if not ok then pcall(function() was = mesh:IsSimulatingPhysics() == true end) end
-        pcall(function() mesh:SetSimulatePhysics(false) end)
-    end
+    local mesh = book_mesh(b)
+    if mesh then pcall(function() mesh:SetSimulatePhysics(false) end) end
     pcall(function() b:K2_GetRootComponent():SetSimulatePhysics(false) end)
     if loc and not near_origin(loc) then set_book_pose(b, loc, r) end
-    local n = full_name(b)
-    if n and was then S.had_physics[n] = true end
 end
 
---- Give a book its physics back where it now lies, so it rests and can be bumped like any other.
+--- Make a book a normal loose book again where it now is: solid, and under physics, so it
+--- settles on the floor here (even if the floor is a little lower than for the thrower) and can
+--- be bumped and picked up.
 local function unfreeze(b)
+    pcall(function() b:SetActorEnableCollision(true) end)
     local mesh = book_mesh(b)
-    if mesh then pcall(function() mesh:SetSimulatePhysics(true) end) end
+    if mesh then
+        pcall(function() mesh:SetCollisionEnabled(3) end) -- QueryAndPhysics
+        pcall(function() mesh:SetSimulatePhysics(true) end)
+        pcall(function() mesh:WakeRigidBody(FName("None")) end)
+    end
 end
 
 local function in_my_bag(pawn, b)
@@ -550,7 +547,6 @@ local function apply_book(pawn, m)
 
     elseif m.st == "shelved" and m.case and m.idx then
         S.remote_held[m.key] = nil
-        S.had_physics[bname] = nil -- shelved books stay put
         local case = cases_by_name(false)[m.case]
         if not valid(case) then case = cases_by_name(true)[m.case] end
         local here = valid(case) and slot_book(case, m.idx)
@@ -580,7 +576,7 @@ local function apply_book(pawn, m)
         freeze_and_move(b, loc, r)
         -- It lies where it came to rest for the thrower: hand physics back so it behaves like
         -- any other book here (a frozen book would float if the floor differs by a hair).
-        if S.had_physics[bname] then S.had_physics[bname] = nil; unfreeze(b) end
+        unfreeze(b)
     end
 end
 
@@ -588,7 +584,8 @@ end
 local function move_flying()
     for n, f in pairs(S.flying) do
         if not valid(f.b) or S.clock - f.t > 10 then
-            S.flying[n] = nil -- the thrower left or the final pose never came: leave it where it is
+            S.flying[n] = nil -- the thrower left or the final pose never came: let it fall here
+            if valid(f.b) then unfreeze(f.b) end
         else
             local v = track_sample(f.tr)
             if v then
@@ -621,7 +618,7 @@ local function release_held(pawn, who)
     for id, c in pairs(S.carried) do
         if who == nil or id == who then
             S.carried[id] = nil
-            if valid(c.b) then unfreeze(c.b); S.had_physics[c.name] = nil end -- it drops where they stood
+            if valid(c.b) then unfreeze(c.b) end -- it drops where they stood
         end
     end
     for k, holder in pairs(S.remote_held) do
@@ -629,7 +626,7 @@ local function release_held(pawn, who)
             S.remote_held[k] = nil
             if pawn then
                 for _, b in ipairs(find_books(k, false)) do
-                    if not in_my_bag(pawn, b) then set_book_hidden(b, false) end
+                    if not in_my_bag(pawn, b) then set_book_hidden(b, false); unfreeze(b) end
                 end
             end
         end
