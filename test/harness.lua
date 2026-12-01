@@ -155,7 +155,12 @@ for f = 1, frames do
             prev_av = av.loc.X
         end
     end
-    if f == 100 then print(("[harness %s] t=%.1fs book2 hidden=%s"):format(role, t, tostring(books[2].hidden))) end
+    if f == 100 then
+        local tag
+        for _, x in ipairs(spawned) do if x.__name:find("TextRenderActor") and not x.__dead then tag = x end end
+        local near = tag and tag.loc and math.abs(books[2].loc.X - tag.loc.X) < 80 and math.abs(books[2].loc.Y - tag.loc.Y) < 80
+        print(("[harness %s] t=%.1fs book2 hidden=%s carried=%s"):format(role, t, tostring(books[2].hidden), tostring(near)))
+    end
     sleep(1 / 30)
 end
 print(("[harness %s] book2 hidden=%s loc=%d,%d,%d slot1=%s slot3=%s inserts=%d"):format(role, tostring(books[2].hidden),

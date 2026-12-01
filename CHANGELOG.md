@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.5
+- A book another player picks up is shown carried in front of them, at hand height, instead of
+  vanishing (`show_carried`). A book they picked up before it goes into their bag, out of sight.
+  If they leave while carrying it, it drops where they stood.
+- tools/ghost: Ghost throws the book toward you, landing on the floor two thirds of the way to
+  you, instead of back onto the exact spot you left it.
+
 ## 0.3.4
 - Fix dropped books reported (and shown to others) floating at hand height: physics moves only a
   dropped book's mesh (`SM_Book_1`), the actor stays where it left your hand. Book positions are

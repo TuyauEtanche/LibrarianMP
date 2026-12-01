@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.4"
+local VERSION = "0.3.5"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -35,7 +35,8 @@ local DEFAULTS = {
     real_shelving = true,    -- shelve other players' books with the game's own InsertBook (counts progress)
     avatar_anim = true,      -- give avatars the character's animation blueprint (idle pose)
     pose_hz = 15,
-    live_drops = true,       -- stream a dropped book's position while it falls (and show others' falling)
+    live_drops = true,
+    show_carried = true,     -- show the book another player picked up in front of them (else hide it)       -- stream a dropped book's position while it falls (and show others' falling)
     interp_delay = 0.15,     -- seconds remote players and falling books are shown behind, to smooth them
     log_messages = false,    -- log every network message (debugging)
 }
@@ -62,6 +63,8 @@ local S = {
     book_index = nil, book_index_t = -1e9,
     remote_held = {},    -- key -> peer id holding it
     just_shelved = {},   -- book full name -> clock when my shelve hook reported it
+    carried = {},
+    had_physics = {},    -- book full name -> true: it simulated physics before we froze it        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
     flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
     pending = {},        -- book messages waiting for a world to apply into
     want_dump = false, want_status = false,
@@ -298,7 +301,8 @@ local function drop_world_cache()
         peer.actor, peer.tag, peer.body_z, peer.spawn_failed = nil, nil, nil, nil
     end
     S.book_index, S.book_index_t = nil, -1e9
-    S.bag, S.settling, S.cases, S.flying = {}, {}, nil, {}
+    S.bag, S.settling, S.cases, S.flying, S.carried = {}, {}, nil, {}, {}
+    S.had_physics = {}
 end
 
 local function destroy_avatar(peer)
@@ -430,7 +434,8 @@ local function set_book_pose(b, loc, r)
     if mesh then pcall(function() mesh:K2_SetWorldLocationAndRotation(loc, r, false, {}, true) end) end
 end
 
---- Stop physics on a book and move it; returns whether its mesh was simulating before.
+--- Stop physics on a book and move it. Remembers (S.had_physics, by book name) whether it was
+--- simulating before the first freeze, so it can get its physics back when it lands.
 local function freeze_and_move(b, loc, r)
     local mesh, was = book_mesh(b), false
     if mesh then
@@ -441,7 +446,8 @@ local function freeze_and_move(b, loc, r)
     end
     pcall(function() b:K2_GetRootComponent():SetSimulatePhysics(false) end)
     if loc and not near_origin(loc) then set_book_pose(b, loc, r) end
-    return was
+    local n = full_name(b)
+    if n and was then S.had_physics[n] = true end
 end
 
 --- Give a book its physics back where it now lies, so it rests and can be bumped like any other.
@@ -504,6 +510,7 @@ local function apply_book(pawn, m)
     -- "placed" for it can only be an echo of my own messages (two bridges attached at once):
     -- applying it would freeze my book in mid-air, and I would then report it resting there.
     if S.settling[bname] and (m.st == "fly" or m.st == "placed") then return end
+    for id, c in pairs(S.carried) do if c.name == bname then S.carried[id] = nil end end
     local function pose_of(mm) return { X = mm.x, Y = mm.y, Z = mm.z }, { Pitch = mm.p or 0, Yaw = mm.yw or 0, Roll = mm.r or 0 } end
 
     if m.st == "fly" then
@@ -514,25 +521,36 @@ local function apply_book(pawn, m)
         local f = S.flying[bname]
         if not f or f.b ~= b then
             detach_here(b)
-            local was = freeze_and_move(b, pose_of(m))
+            freeze_and_move(b, pose_of(m))
             set_book_hidden(b, false)
-            f = { b = b, was_sim = was, tr = track_new({ P = true, Yw = true, R = true }) }
+            f = { b = b, tr = track_new({ P = true, Yw = true, R = true }) }
             S.flying[bname] = f
         end
         f.t = S.clock
         track_push(f.tr, m.ts, { X = m.x, Y = m.y, Z = m.z, P = m.p or 0, Yw = m.yw or 0, R = m.r or 0 })
         return
     end
-    local flight = S.flying[bname]
     S.flying[bname] = nil -- any other state ends a flight
 
     if m.st == "held" then
         S.remote_held[m.key] = m.from
         detach_here(b)
-        set_book_hidden(b, true)
+        -- The book they picked up is carried in front of them (move_carried); a book they picked
+        -- up before it goes into their bag, out of sight.
+        local prev = S.carried[m.from]
+        if prev and prev.name ~= bname and valid(prev.b) then set_book_hidden(prev.b, true) end
+        if cfg.show_carried then
+            freeze_and_move(b, nil)
+            set_book_hidden(b, false)
+            pcall(function() b:SetActorEnableCollision(false) end)
+            S.carried[m.from] = { b = b, name = bname }
+        else
+            set_book_hidden(b, true)
+        end
 
     elseif m.st == "shelved" and m.case and m.idx then
         S.remote_held[m.key] = nil
+        S.had_physics[bname] = nil -- shelved books stay put
         local case = cases_by_name(false)[m.case]
         if not valid(case) then case = cases_by_name(true)[m.case] end
         local here = valid(case) and slot_book(case, m.idx)
@@ -559,10 +577,10 @@ local function apply_book(pawn, m)
         set_book_hidden(b, false)
         local loc, r = pose_of(m)
         if near_origin(loc) then return end -- a bad report (older version): leave the book where it is
-        local was = freeze_and_move(b, loc, r)
+        freeze_and_move(b, loc, r)
         -- It lies where it came to rest for the thrower: hand physics back so it behaves like
         -- any other book here (a frozen book would float if the floor differs by a hair).
-        if was or (flight and flight.was_sim) then unfreeze(b) end
+        if S.had_physics[bname] then S.had_physics[bname] = nil; unfreeze(b) end
     end
 end
 
@@ -582,8 +600,30 @@ local function move_flying()
     end
 end
 
+--- Keep each book another player is carrying in front of their avatar, at hand height (every tick).
+local function move_carried()
+    for id, c in pairs(S.carried) do
+        local p = S.peers[id]
+        if not valid(c.b) then
+            S.carried[id] = nil
+        elseif p and p.cur and p.pose and p.pose.map == S.map then
+            local face = math.rad((p.cur.yaw or 0) + 90) -- the mesh faces 90 degrees off the actor
+            local x, y = (p.cur.tx or p.cur.x), (p.cur.ty or p.cur.y)
+            local z = (p.cur.tz or p.cur.z) - 105 + 15     -- tag is 105 above the actor centre
+            set_book_pose(c.b, { X = x + math.cos(face) * 45, Y = y + math.sin(face) * 45, Z = z },
+                { Pitch = 0, Yaw = (p.cur.yaw or 0) + 180, Roll = 0 })
+        end
+    end
+end
+
 --- Show again the books a player was carrying when they left or the connection dropped.
 local function release_held(pawn, who)
+    for id, c in pairs(S.carried) do
+        if who == nil or id == who then
+            S.carried[id] = nil
+            if valid(c.b) then unfreeze(c.b); S.had_physics[c.name] = nil end -- it drops where they stood
+        end
+    end
     for k, holder in pairs(S.remote_held) do
         if who == nil or holder == who then
             S.remote_held[k] = nil
@@ -945,6 +985,7 @@ local function tick(pawn, dt)
         if not ok then log("drop tracking error: " .. tostring(err)) end
     end
     if next(S.flying) then pcall(move_flying) end
+    if next(S.carried) then pcall(move_carried) end
 
     -- The bookcase blueprint loads with the library map; hook it from outside this tick.
     if not shelf_hooked and not shelf_hook_asked and valid(StaticFindObject(CASE_BP)) then

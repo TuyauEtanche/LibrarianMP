@@ -155,8 +155,10 @@ class Relay:
                     pass
 
     async def toss(self, c, m):
-        """Ghost picks the book up 4 s after you put it down, then 3 s later throws it toward you:
-        a 0.9 s arc from Ghost's hand, spinning, landing where you left it, at 15 frames/s."""
+        """Ghost picks the book up 4 s after you put it down (you see it carried in front of Ghost),
+        then 3 s later throws it toward you: a 0.9 s spinning arc from Ghost's hand, landing on the
+        floor two thirds of the way to you, at 15 frames/s. The floor height is the one the book
+        rested at when you dropped it."""
         key = m["key"]
         try:
             await asyncio.sleep(4)
@@ -170,7 +172,8 @@ class Relay:
                 return                                        # no anchor, or a bad (origin) landing spot
             g = self.ghost_pose(c.pose)
             x0, y0, z0 = g["tx"], g["ty"], c.pose["z"] + 110
-            x1, y1, z1 = m["x"], m["y"], m["z"]
+            px, py = c.pose["tx"], c.pose["ty"]
+            x1, y1, z1 = x0 + (px - x0) * 0.66, y0 + (py - y0) * 0.66, m["z"]
             p1, yw1, r1_ = m.get("p", 0), m.get("yw", 0), m.get("r", 0)
             frames, dur = 14, 0.9
             for i in range(frames + 1):
@@ -186,7 +189,7 @@ class Relay:
                 await asyncio.sleep(dur / frames)
             await asyncio.sleep(0.8)
             for o in self.clients.values():
-                o.send(dict(base, st="placed", x=x1, y=y1, z=z1, p=p1, yw=yw1, r=r1_))
+                o.send(dict(base, st="placed", x=round(x1, 1), y=round(y1, 1), z=z1, p=p1, yw=yw1, r=r1_))
             log(f"{GHOST_NAME} threw {key} back to you ({frames + 1} live frames)")
         except asyncio.CancelledError:
             log(f"{GHOST_NAME} lets go of {key}: you picked it up")
