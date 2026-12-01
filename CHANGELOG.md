@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.22
+- Fix: a book another player shelved could look stuck just short of the shelf. The game swapped
+  it for its floor copy mid-slide (crosshair), and resting it afterwards didn't move that copy,
+  because the game only moves it when the book is shown. The book is now shown again at once if
+  the game swaps it during the slide, and shown before it is rested in the slot.
+- Test: the fake game's SetSimulate(false) leaves the floor copy alone when the book is already
+  drawn as its copy, as the game does; the check after a remote shelving includes the copy.
+
 ## 0.3.21
 - Fix (0.3.18): a book another player shelved could end up in the middle of the map. Restarting
   the game's shelving timeline for a book not grabbed here flies it to the map origin (its start

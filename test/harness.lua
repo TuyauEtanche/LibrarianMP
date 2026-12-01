@@ -34,12 +34,13 @@ for i = 1, 3 do
         -- As traced in the game: SetActorVisible swaps actor and floor copy; SetSimulate(false)
         -- puts the book to rest (physics off, then SetActorVisible(false)).
         SetActorVisible = function(self, v)
+            if not v and not self.copy then self.copyloc = { X = self.loc.X, Y = self.loc.Y, Z = self.loc.Z } end
             self.copy = not v; self.hidden = not v; self.bHidden = not v
             -- UE4SS runs a blueprint function's hook after the call, as seen in the game's trace.
             local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:SetActorVisible"]
             if h then h({ get = function() return self end }, { get = function() return v end }) end
         end,
-        SetSimulate = function(self, on) self.sim = on; self.simf = 0; if not on then self:SetActorVisible(false) end end,
+        SetSimulate = function(self, on) self.sim = on; self.simf = 0; if not on and not self.copy then self:SetActorVisible(false) end end,
         IsSimulatePhysics = function(self) return self.sim end,
         coll = true, SetActorEnableCollision = function(self, c) self.coll = c end,
         K2_GetRootComponent = function() return { SetSimulatePhysics = function() end } end,
@@ -146,6 +147,7 @@ local self_w = { get = function() return pawn end }
 local dt_w = { get = function() return 1 / 30 end }
 local frames = math.floor(secs * 30)
 local fall_z, fall_seen = {}, 0      -- B: heights book 3 is shown at while A's copy falls
+local midslide_swap = false
 local midair_copy = 0                  -- B: swaps that left book 3's floor copy showing mid-flight
 local steps = {}                     -- B: per-frame movement of A's avatar while A walks
 local prev_av
@@ -169,7 +171,17 @@ for f = 1, frames do
         end
     end
     if role == "B" then
-        if f == 168 then print(("[harness B] shelved by A: book2 loc=%d,%d,%d"):format(books[2].loc.X, books[2].loc.Y, books[2].loc.Z)) end
+        -- The game swaps the book near the crosshair for its floor copy, here once mid-slide.
+        if not midslide_swap and f > 120 and f < 166 and books[2].loc.X > 420 and books[2].loc.X < 880 then
+            -- As traced: this swap shows the floor copy but leaves bHidden false.
+            midslide_swap = true; local bk = books[2]
+            bk.copyloc = { X = bk.loc.X, Y = bk.loc.Y, Z = bk.loc.Z }; bk.copy = true
+            local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:SetActorVisible"]
+            if h then h({ get = function() return bk end }, { get = function() return false end }) end
+        end
+        if f == 168 then print(("[harness B] shelved by A: book2 loc=%d,%d,%d copy=%s swapped=%s"):format(books[2].loc.X, books[2].loc.Y, books[2].loc.Z,
+            books[2].copy and books[2].copyloc and ("%.0f,%.0f,%.0f"):format(books[2].copyloc.X, books[2].copyloc.Y, books[2].copyloc.Z) or "none",
+            tostring(midslide_swap))) end
         if f == 170 then case:BookDetached(books[2]); books[2].grabbed = true; bag.Items = { books[2] } end  -- B takes it off the shelf
         if f == 220 then bag.Items = {}; case:InsertBook(0, books[2]) end          -- and shelves it in slot 1
     end
@@ -190,6 +202,7 @@ for f = 1, frames do
     if f % 15 == 0 then
         local in_hand = {}
         for _, bk in ipairs(bag.Items) do in_hand[bk] = true end
+        if role == "B" and f > 120 and f < 166 then in_hand[books[2]] = true end -- leave A's shelving to the one swap below
         for _, bk in ipairs({ books[2], books[3] }) do if not bk.sim and not in_hand[bk] then bk:SetActorVisible(false) end end
         -- A book the other player throws must not leave its floor copy hanging in mid-air.
         if role == "B" and f >= 262 and f <= 285 and books[3].copy then midair_copy = midair_copy + 1 end

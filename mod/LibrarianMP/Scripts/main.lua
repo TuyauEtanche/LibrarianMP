@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.21"
+local VERSION = "0.3.22"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -889,7 +889,11 @@ local function shelve_tick()
             keep_shown(b)
             if u >= 1 then
                 S.shelving[n] = nil
-                pcall(function() b:SetSimulate(false) end) -- at rest in the slot, as the game ends it
+                -- At rest in the slot, as the game ends it. Show it first: SetSimulate(false) only
+                -- moves the floor copy when the book is shown, and the game may have swapped it
+                -- for its copy mid-slide (the copy then stayed short of the shelf).
+                pcall(function() b:SetActorVisible(true) end)
+                pcall(function() b:SetSimulate(false) end)
                 trace("shelving done by the mod: " .. short(n))
             end
         else
@@ -1430,6 +1434,8 @@ end
 -- book again at once.
 local function moved_by_us(name)
     if S.flying[name] then return true end
+    local sh = S.shelving[name]
+    if sh and sh.anim then return true end
     for _, c in pairs(S.carried) do if c.name == name then return true end end
     return false
 end
