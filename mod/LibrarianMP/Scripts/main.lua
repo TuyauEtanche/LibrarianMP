@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.6"
+local VERSION = "0.3.7"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -432,24 +432,36 @@ local function set_book_pose(b, loc, r)
     if mesh then pcall(function() mesh:K2_SetWorldLocationAndRotation(loc, r, false, {}, true) end) end
 end
 
---- Stop physics on a book (while it is carried or flown by someone else) and move it.
+-- Books lying still are drawn by the game as instances of BP_HISM_Manager (a cheap floor copy);
+-- the book actor itself is only shown while it moves. The book's own SetActorVisible and
+-- SetSimulate switch between the two and handle physics; using them keeps both in step.
+
+--- Take a book over so we can move it (someone else carries or throws it): show the actor, hide
+--- its floor copy, stop its physics. Then move it if a pose is given.
 local function freeze_and_move(b, loc, r)
-    local mesh = book_mesh(b)
-    if mesh then pcall(function() mesh:SetSimulatePhysics(false) end) end
-    pcall(function() b:K2_GetRootComponent():SetSimulatePhysics(false) end)
+    pcall(function() b:SetActorVisible(true) end)
+    local ok = pcall(function() b:SetSimulate(false) end)
+    if not ok then
+        local mesh = book_mesh(b)
+        if mesh then pcall(function() mesh:SetSimulatePhysics(false) end) end
+    end
     if loc and not near_origin(loc) then set_book_pose(b, loc, r) end
 end
 
 --- Make a book a normal loose book again where it now is: solid, and under physics, so it
 --- settles on the floor here (even if the floor is a little lower than for the thrower) and can
 --- be bumped and picked up.
+--- (The game's SetSimulate also lets the book turn back into its floor copy once it rests.)
 local function unfreeze(b)
+    pcall(function() b:SetActorHiddenInGame(false) end)
     pcall(function() b:SetActorEnableCollision(true) end)
-    local mesh = book_mesh(b)
-    if mesh then
-        pcall(function() mesh:SetCollisionEnabled(3) end) -- QueryAndPhysics
-        pcall(function() mesh:SetSimulatePhysics(true) end)
-        pcall(function() mesh:WakeRigidBody(FName("None")) end)
+    local ok = pcall(function() b:SetSimulate(true) end)
+    if not ok then
+        local mesh = book_mesh(b)
+        if mesh then
+            pcall(function() mesh:SetCollisionEnabled(3) end) -- QueryAndPhysics
+            pcall(function() mesh:SetSimulatePhysics(true) end)
+        end
     end
 end
 
@@ -536,8 +548,8 @@ local function apply_book(pawn, m)
         -- up before it goes into their bag, out of sight.
         local prev = S.carried[m.from]
         if prev and prev.name ~= bname and valid(prev.b) then set_book_hidden(prev.b, true) end
+        freeze_and_move(b, nil) -- also hides the floor copy, carried or not
         if cfg.show_carried then
-            freeze_and_move(b, nil)
             set_book_hidden(b, false)
             pcall(function() b:SetActorEnableCollision(false) end)
             S.carried[m.from] = { b = b, name = bname }

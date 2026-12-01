@@ -27,6 +27,11 @@ for i = 1, 3 do
             if not self.sim then self.loc = { X = l.X, Y = l.Y, Z = l.Z } end
         end,
         SetActorHiddenInGame = function(self, h) self.hidden = h end,
+        -- The game's own switch: a still book is drawn as a floor copy (copy=true); the actor is
+        -- shown only while it moves. SetSimulate(true) lets it fall and turn back into the copy.
+        copy = true,
+        SetActorVisible = function(self, v) self.copy = not v end,
+        SetSimulate = function(self, on) self.sim = on; if on then self.copy = true end end,
         coll = true, SetActorEnableCollision = function(self, c) self.coll = c end,
         K2_GetRootComponent = function() return { SetSimulatePhysics = function() end } end,
     })
@@ -159,7 +164,8 @@ for f = 1, frames do
         local tag
         for _, x in ipairs(spawned) do if x.__name:find("TextRenderActor") and not x.__dead then tag = x end end
         local near = tag and tag.loc and math.abs(books[2].loc.X - tag.loc.X) < 80 and math.abs(books[2].loc.Y - tag.loc.Y) < 80
-        print(("[harness %s] t=%.1fs book2 hidden=%s carried=%s"):format(role, t, tostring(books[2].hidden), tostring(near)))
+        print(("[harness %s] t=%.1fs book2 hidden=%s carried=%s floorcopy=%s"):format(role, t, tostring(books[2].hidden),
+            tostring(near), tostring(books[2].copy)))
     end
     sleep(1 / 30)
 end

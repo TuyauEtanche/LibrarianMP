@@ -30,7 +30,7 @@ done
 line=$(grep "harness B\] book3 fall" "$T/B.out" || true); echo "$line"
 case "$line" in *"hidden=false loc=360,0,20 physics=true solid=true"*) n=${line#*frames=}; [ "${n%% *}" -ge 10 ] || fail=1 ;; *) fail=1 ;; esac
 line=$(grep "harness B\] t=3.3s" "$T/B.out" || true); echo "$line"
-case "$line" in *"hidden=false carried=true"*) ;; *) fail=1 ;; esac
+case "$line" in *"hidden=false carried=true floorcopy=false"*) ;; *) fail=1 ;; esac
 line=$(grep "harness B\] avatar steps" "$T/B.out" || true); echo "$line"
 case "$line" in *"smooth=true"*) ;; *) fail=1 ;; esac
 [ $fail = 0 ] && echo "game simulation: OK" || { echo "game simulation: FAILED"; exit 1; }

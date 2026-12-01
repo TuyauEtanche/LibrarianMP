@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.7
+- Fix a second, intangible copy of a book staying on the floor while another player carries it,
+  and thrown books shooting off when touched: books lying still are drawn by the game as a floor
+  copy (BP_HISM_Manager instances), and the book actor is shown only while it moves. Books another
+  player handles now go through the book's own `SetActorVisible` and `SetSimulate` (as the game
+  does), which hide the floor copy while we move the book and hand it back to the game's physics
+  when it lands; the raw mesh calls remain only as a fallback.
+
 ## 0.3.6
 - Fix books another player threw hovering where they landed, and passing through you: a landed
   book now always becomes a normal loose book again (collision on, physics on), so it settles on
