@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.14
+- A book another player throws no longer spins wildly between frames. Its rotation was blended
+  angle by angle, and when a tumbling book's pitch passed 90 degrees the game flips yaw and roll
+  by 180, so the blend swung it half a turn and back. Rotations are now blended as quaternions.
+
 ## 0.3.13
 - The bridge keeps its own version, bumped only when the bridge itself changes (its code is
   unchanged since 0.3.1). The mod now launches `LibrarianMP-Bridge-0.3.10.exe`, so mod-only

@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.13"
+local VERSION = "0.3.14"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -109,6 +109,44 @@ end
 
 local function send(m) ipc.send(m) end
 
+-- A tumbling book's rotation can't be interpolated angle by angle: when its pitch passes 90 degrees
+-- the game flips yaw and roll by 180, and blending those separately spins the book wildly between
+-- two samples. Blend the rotations as quaternions instead (same conventions as UE's FRotator/FQuat).
+local D2R, R2D = math.pi / 180, 180 / math.pi
+local function rot_to_quat(p, y, r)
+    local sp, cp = math.sin(p * D2R / 2), math.cos(p * D2R / 2)
+    local sy, cy = math.sin(y * D2R / 2), math.cos(y * D2R / 2)
+    local sr, cr = math.sin(r * D2R / 2), math.cos(r * D2R / 2)
+    return { cr * sp * sy - sr * cp * cy, -cr * sp * cy - sr * cp * sy,
+             cr * cp * sy - sr * sp * cy, cr * cp * cy + sr * sp * sy }
+end
+local function norm180(a) return (a + 180) % 360 - 180 end
+local function quat_to_rot(q)
+    local x, y, z, w = q[1], q[2], q[3], q[4]
+    local s = z * x - w * y
+    local yaw = math.atan(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)) * R2D
+    if s < -0.4999995 then return -90, yaw, norm180(-yaw - 2 * math.atan(x, w) * R2D) end
+    if s > 0.4999995 then return 90, yaw, norm180(yaw - 2 * math.atan(x, w) * R2D) end
+    return math.asin(2 * s) * R2D, yaw, math.atan(-2 * (w * x + y * z), 1 - 2 * (x * x + y * y)) * R2D
+end
+--- Rotation between two FRotator-like {p, y, r} triples, t in 0..1, along the shortest arc.
+local function slerp_rot(pa, ya, ra, pb, yb, rb, t)
+    local a, b = rot_to_quat(pa, ya, ra), rot_to_quat(pb, yb, rb)
+    local d = a[1] * b[1] + a[2] * b[2] + a[3] * b[3] + a[4] * b[4]
+    if d < 0 then d = -d; b = { -b[1], -b[2], -b[3], -b[4] } end
+    local ka, kb
+    if d > 0.9995 then
+        ka, kb = 1 - t, t
+    else
+        local th = math.acos(d); local sn = math.sin(th)
+        ka, kb = math.sin((1 - t) * th) / sn, math.sin(t * th) / sn
+    end
+    local q = { a[1] * ka + b[1] * kb, a[2] * ka + b[2] * kb, a[3] * ka + b[3] * kb, a[4] * ka + b[4] * kb }
+    local n = math.sqrt(q[1] ^ 2 + q[2] ^ 2 + q[3] ^ 2 + q[4] ^ 2)
+    for i = 1, 4 do q[i] = q[i] / n end
+    return quat_to_rot(q)
+end
+
 -- ------------------------------------------------------------------ interpolation
 -- Remote motion is shown a little in the past (cfg.interp_delay) and interpolated between the
 -- two samples around that moment, so network and file-IPC jitter never shows. Samples carry the
@@ -116,7 +154,9 @@ local function send(m) ipc.send(m) end
 -- slowly up so it follows the other clock. The offset in use glides toward that (at most 10%
 -- faster or slower than real time), so one early message never makes the motion jump. A sample
 -- without ts uses its arrival time.
-local function track_new(angles) return { list = {}, off = nil, angles = angles or {} } end
+--- angles: keys blended as headings (wrapping at 180). rot: {pitch, yaw, roll} keys blended as one
+--- 3D rotation (slerp_rot).
+local function track_new(angles, rot) return { list = {}, off = nil, angles = angles or {}, rot = rot } end
 
 local function track_push(tr, ts, v)
     if type(ts) ~= "number" then ts = S.clock end
@@ -154,6 +194,10 @@ local function track_sample(tr)
         else
             out[k] = vb
         end
+    end
+    local q = tr.rot
+    if q then
+        out[q[1]], out[q[2]], out[q[3]] = slerp_rot(a.v[q[1]], a.v[q[2]], a.v[q[3]], b.v[q[1]], b.v[q[2]], b.v[q[3]], f)
     end
     return out
 end
@@ -696,7 +740,7 @@ local function apply_book(pawn, m)
             detach_here(b)
             freeze_and_move(b, pose_of(m))
             set_book_hidden(b, false)
-            f = { b = b, tr = track_new({ P = true, Yw = true, R = true }) }
+            f = { b = b, tr = track_new(nil, { "P", "Yw", "R" }) }
             S.flying[bname] = f
         end
         f.t = S.clock
