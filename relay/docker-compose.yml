@@ -1,0 +1,10 @@
+services:
+  librarian-mp-relay:
+    build: .
+    container_name: librarian-mp-relay
+    restart: unless-stopped
+    ports:
+      - "7777:7777"
+    environment:
+      # Set in .env (see .env.example). Every player's config.json needs the same password.
+      LMP_PASSWORD: "${LMP_PASSWORD:?set LMP_PASSWORD in .env}"

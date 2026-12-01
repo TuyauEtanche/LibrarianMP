@@ -1,0 +1,13 @@
+# Built files
+build/
+dist/
+*.exe
+/relay/relay
+# Your real relay address/password for friend packages, and the relay's secrets
+local/
+relay/.env
+# Runtime files
+*.log
+mod/LibrarianMP/ipc/*.jsonl
+mod/LibrarianMP/ipc/session.txt
+mod/LibrarianMP/discovery.txt

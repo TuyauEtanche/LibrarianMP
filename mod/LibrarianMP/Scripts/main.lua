@@ -1,0 +1,781 @@
+-- LibrarianMP — online co-op for Librarian: Tidy Up the Arcane Library! (UE4SS Lua mod)
+--
+-- Every player runs their own copy of the game, loaded from the SAME save. This mod:
+--   * sends your position to the other players and shows each of them as an avatar with a name tag;
+--   * tells the others when you pick a book up (it disappears from their library) and where it
+--     ends up when you put it down (it moves there in theirs). A book you shelve is shelved in their
+--     game with the bookcase's own InsertBook, so it counts toward their rows and progress too;
+--   * Ctrl+F7 writes discovery.txt (the game's book/bookcase classes) for the next version;
+--   * Ctrl+F8 writes the connection status to the UE4SS log.
+--
+-- Networking is done by LibrarianMP-Bridge.exe, which this mod starts; the two talk through files
+-- in Mods/LibrarianMP/ipc. By default it uses Steam peer-to-peer (friends join whoever is hosting,
+-- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
+-- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
+
+local VERSION = "0.3.0"
+local MOD = "LibrarianMP"
+
+local json = require("json")
+local ipc = require("ipc")
+
+local ROOT = "Mods/LibrarianMP"
+local CHAR_BP = "/Game/Librarian/Blueprints/Character/BP_LibrarianCharacter.BP_LibrarianCharacter_C"
+local CASE_BP = "/Game/Librarian/Gimmick/G01/Blueprint/BP_BookCase.BP_BookCase_C"
+
+local function log(msg) print(("[%s] %s\n"):format(MOD, tostring(msg))) end
+
+-- ------------------------------------------------------------------ config
+local DEFAULTS = {
+    server = "", tls = false, password = "", room = "library", name = "",
+    mode = "steam",          -- "steam": Steam peer-to-peer, relay servers as fallback; "relay": relay only
+    servers = nil,           -- list of { server = "host:port", tls = bool }, tried in order
+    sync_books = true,       -- send/apply book pick-ups and put-downs
+    real_shelving = true,    -- shelve other players' books with the game's own InsertBook (counts progress)
+    avatar_anim = true,      -- give avatars the character's animation blueprint (idle pose)
+    pose_hz = 15,
+    log_messages = false,    -- log every network message (debugging)
+}
+local cfg = {}
+do
+    local f = io.open(ROOT .. "/config.json", "r")
+    local raw = f and f:read("a"); if f then f:close() end
+    local parsed = raw and json.decode(raw) or nil
+    for k, v in pairs(DEFAULTS) do cfg[k] = v end
+    if type(parsed) == "table" then for k, v in pairs(parsed) do cfg[k] = v end end
+    if not parsed then log("config.json missing or unreadable: using defaults") end
+    if type(cfg.name) ~= "string" or cfg.name:match("^%s*$") then cfg.name = os.getenv("USERNAME") or "Librarian" end
+end
+
+-- ------------------------------------------------------------------ state
+local S = {
+    net = "starting", net_msg = "", my_id = nil,
+    peers = {},          -- id -> { name=, pose=, cur=, actor=, tag=, map=, last=os.clock() }
+    world_key = nil,     -- changes when a new world loads: every cached object is dropped then
+    map = "",
+    last_pose_t = 0, last_sent = nil,
+    bag = {},            -- book full name -> key, books in my bag last check
+    settling = {},       -- book full name -> { key=, t0=, last=, obj_name= }
+    book_index = nil, book_index_t = -1e9,
+    remote_held = {},    -- key -> peer id holding it
+    pending = {},        -- book messages waiting for a world to apply into
+    want_dump = false, want_status = false,
+    clock = 0,
+}
+
+-- ------------------------------------------------------------------ helpers
+local function v3(v)
+    if not v then return nil end
+    local x, y, z
+    pcall(function() x, y, z = v.X, v.Y, v.Z end)
+    if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then return nil end
+    return { X = x, Y = y, Z = z }
+end
+local function rot(r)
+    local p, y, ro
+    pcall(function() p, y, ro = r.Pitch, r.Yaw, r.Roll end)
+    if type(y) ~= "number" then return nil end
+    return { Pitch = p or 0, Yaw = y, Roll = ro or 0 }
+end
+local function valid(o)
+    local ok, v = pcall(function() return o ~= nil and o:IsValid() end)
+    return ok and v
+end
+local function full_name(o)
+    local n; pcall(function() n = o:GetFullName() end); return n
+end
+local function r1(x) return math.floor(x * 10 + 0.5) / 10 end
+local function lerp(a, b, t) return a + (b - a) * t end
+local function lerp_yaw(a, b, t)
+    local d = (b - a + 540) % 360 - 180
+    return a + d * t
+end
+
+local function send(m) ipc.send(m) end
+
+-- ------------------------------------------------------------------ bridge start
+local function start_bridge()
+    math.randomseed(os.time())
+    local session = ("%d-%06d"):format(os.time(), math.random(0, 999999))
+    local ok, err = ipc.init(ROOT .. "/ipc", session)
+    if not ok then log("IPC init failed: " .. tostring(err)); S.net = "error"; return end
+    if cfg.mode == "relay" and (cfg.server or "") == "" and type(cfg.servers) ~= "table" then
+        S.net, S.net_msg = "error", "set \"servers\" in Mods/LibrarianMP/config.json"
+        log(S.net_msg); return
+    end
+    -- Versioned name: a running game keeps the old exe locked, so updates never need to overwrite it.
+    local exe = (ROOT .. "/bridge/LibrarianMP-Bridge-" .. VERSION .. ".exe"):gsub("/", "\\")
+    local cmd = ('start "" "%s" "%s" "%s" "%s"'):format(exe, (ROOT .. "/ipc"):gsub("/", "\\"), session,
+        (ROOT .. "/config.json"):gsub("/", "\\"))
+    local launched = pcall(function() os.execute(cmd) end)
+    local list = {}
+    for _, e in ipairs(type(cfg.servers) == "table" and cfg.servers or {}) do list[#list + 1] = tostring(e.server) end
+    if #list == 0 then list[1] = tostring(cfg.server) end
+    log(("v%s: bridge %s (session %s, mode %s, relay %s, room %s, name %s)")
+        :format(VERSION, launched and "started" or "FAILED to start", session, tostring(cfg.mode),
+            table.concat(list, ", "), cfg.room, cfg.name))
+end
+
+-- ------------------------------------------------------------------ spawning
+local GS_cached
+local function GS()
+    if not valid(GS_cached) then GS_cached = StaticFindObject("/Script/Engine.Default__GameplayStatics") end
+    return GS_cached
+end
+
+local IDENT_Q = { X = 0, Y = 0, Z = 0, W = 1 }
+
+local function spawn(world, class_path, loc)
+    local cls = StaticFindObject(class_path)
+    if not valid(cls) then return nil end
+    local actor
+    -- UWorld:SpawnActor is UE4SS's helper; the deferred GameplayStatics route is the fallback.
+    pcall(function() actor = world:SpawnActor(cls, loc, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
+    if not valid(actor) then
+        pcall(function()
+            local tf = { Translation = loc, Rotation = IDENT_Q, Scale3D = { X = 1, Y = 1, Z = 1 } }
+            actor = GS():BeginDeferredActorSpawnFromClass(world, cls, tf, 1, nil, 1)
+            if valid(actor) then GS():FinishSpawningActor(actor, tf, 1) end
+        end)
+    end
+    if valid(actor) then return actor end
+    return nil
+end
+
+local function make_avatar(pawn, world, peer)
+    local loc = peer.cur and { X = peer.cur.x, Y = peer.cur.y, Z = peer.cur.z } or { X = 0, Y = 0, Z = 0 }
+    local a = spawn(world, "/Script/Engine.SkeletalMeshActor", loc)
+    if a then
+        pcall(function() a:SetActorEnableCollision(false) end)
+        local comp; pcall(function() comp = a.SkeletalMeshComponent end)
+        local my_mesh; pcall(function() my_mesh = pawn.Mesh end)
+        local asset
+        pcall(function() asset = my_mesh.SkeletalMeshAsset end)
+        if not valid(asset) then pcall(function() asset = my_mesh:GetSkeletalMeshAsset() end) end
+        if not valid(asset) then pcall(function() asset = my_mesh.SkeletalMesh end) end
+        local set = false
+        if valid(comp) and valid(asset) then
+            set = pcall(function() comp:SetSkeletalMeshAsset(asset) end)
+            if not set then set = pcall(function() comp:SetSkeletalMesh(asset, false) end) end
+            if cfg.avatar_anim then
+                pcall(function()
+                    local ac = my_mesh.AnimClass
+                    if valid(ac) then comp:SetAnimInstanceClass(ac) end
+                end)
+            end
+        end
+        log(("avatar for %s spawned (mesh %s)"):format(peer.name, set and "copied" or "NOT set"))
+    else
+        log("could not spawn an avatar for " .. tostring(peer.name))
+    end
+    peer.actor = a
+
+    local t = spawn(world, "/Script/Engine.TextRenderActor", loc)
+    if t then
+        pcall(function()
+            local tr = t.TextRender
+            tr:K2_SetText(FText(peer.name))
+            tr:SetHorizontalAlignment(1)
+            tr:SetWorldSize(22)
+            tr:SetTextRenderColor({ R = 255, G = 225, B = 140, A = 255 })
+        end)
+        pcall(function() t:SetActorEnableCollision(false) end)
+    end
+    peer.tag = t
+end
+
+local function drop_world_cache()
+    for _, peer in pairs(S.peers) do peer.actor, peer.tag = nil, nil end
+    S.book_index, S.book_index_t = nil, -1e9
+    S.bag, S.settling, S.cases = {}, {}, nil
+end
+
+local function destroy_avatar(peer)
+    if valid(peer.actor) then pcall(function() peer.actor:K2_DestroyActor() end) end
+    if valid(peer.tag) then pcall(function() peer.tag:K2_DestroyActor() end) end
+    peer.actor, peer.tag = nil, nil
+end
+
+-- ------------------------------------------------------------------ books
+local function book_key(book)
+    local aidx, ch
+    pcall(function()
+        local info = book.ItemInfo
+        aidx, ch = tonumber(info.AssetIdx), tonumber(info.Chapter)
+    end)
+    if aidx == nil or ch == nil then return nil end
+    return ("book:%d|%d"):format(aidx, ch)
+end
+
+--- key -> list of book actors, rebuilt at most every 5 s on a miss.
+local function find_books(key, allow_rebuild)
+    if (not S.book_index) or (allow_rebuild and S.clock - S.book_index_t > 5) then
+        S.book_index, S.book_index_t = {}, S.clock
+        local all = FindAllOf("BP_GrabbingBook_C") or {}
+        for _, b in pairs(all) do
+            local k = valid(b) and book_key(b)
+            if k then
+                local l = S.book_index[k]; if not l then l = {}; S.book_index[k] = l end
+                l[#l + 1] = b
+            end
+        end
+    end
+    local l = S.book_index[key]
+    if l then
+        local out = {}
+        for _, b in ipairs(l) do if valid(b) then out[#out + 1] = b end end
+        if #out > 0 or not allow_rebuild then return out end
+    end
+    if allow_rebuild and S.clock - S.book_index_t > 5 then return find_books(key, false) end
+    return {}
+end
+
+local function bag_items(pawn)
+    local list = {}
+    pcall(function()
+        local items = pawn.ItemBagComponent.Items
+        local n = #items
+        for i = 1, math.min(n, 64) do
+            local b = items[i]
+            pcall(function() if b.get then b = b:get() end end)
+            if valid(b) then list[#list + 1] = b end
+        end
+    end)
+    return list
+end
+
+--- Every bookcase by full name, rebuilt once per world (bookcases are placed in the level, so
+--- their names match on every player's machine).
+local function cases_by_name(rebuild)
+    if S.cases and not rebuild then return S.cases end
+    S.cases = {}
+    pcall(function()
+        for _, c in pairs(FindAllOf("BookCaseBase") or {}) do
+            local n = valid(c) and full_name(c)
+            if n then S.cases[n] = c end
+        end
+    end)
+    return S.cases
+end
+
+--- Which bookcase slot holds this book, if any: case object, its full name, and the 0-based slot.
+local function find_case_slot(book)
+    local name = full_name(book)
+    local fc, fn, fi
+    for cname, c in pairs(cases_by_name(false)) do
+        if valid(c) then
+            pcall(function()
+                local pbi = c.PlacingBookInfo
+                for i = 1, #pbi do
+                    local b = pbi[i]
+                    if valid(b) and full_name(b) == name then fc, fn, fi = c, cname, i - 1; return end
+                end
+            end)
+            if fc then break end
+        end
+    end
+    return fc, fn, fi
+end
+
+local function slot_book(case, idx)
+    local b
+    pcall(function() b = case.PlacingBookInfo[idx + 1] end)
+    if valid(b) then return b end
+    return nil
+end
+
+local function set_book_hidden(b, hidden)
+    pcall(function() b:SetActorHiddenInGame(hidden) end)
+    pcall(function() b:SetActorEnableCollision(not hidden) end)
+end
+
+local function freeze_and_move(b, loc, r)
+    pcall(function()
+        local root = b:K2_GetRootComponent()
+        pcall(function() root:SetSimulatePhysics(false) end)
+    end)
+    pcall(function() b:K2_SetActorLocationAndRotation(loc, r, false, {}, true) end)
+end
+
+local function in_my_bag(pawn, b)
+    local n = full_name(b)
+    for _, it in ipairs(bag_items(pawn)) do if full_name(it) == n then return true end end
+    return false
+end
+
+--- Run a game call that would otherwise fire our own hooks and echo the change back.
+local function applying(fn)
+    S.applying = true
+    local ok, err = pcall(fn)
+    S.applying = false
+    return ok, err
+end
+
+--- Take a book off whatever shelf holds it here, the way the game does when a player grabs it.
+local function detach_here(b)
+    local case, cname, idx = find_case_slot(b)
+    if not case then return false end
+    local ok = applying(function() case:BookDetached(b) end)
+    -- If the game's own detach did not clear the slot, clear it directly.
+    if slot_book(case, idx) and full_name(slot_book(case, idx)) == full_name(b) then
+        applying(function() case:SetPlacingBookInfo(idx, nil) end)
+    end
+    return ok
+end
+
+local function pick_book(m)
+    local books = find_books(m.key, true)
+    if #books == 0 then return nil end
+    if m.obj then
+        for _, c in ipairs(books) do
+            local n = full_name(c) or ""
+            if n:sub(-#m.obj) == m.obj then return c end
+        end
+    end
+    return books[1]
+end
+
+local function apply_book(pawn, m)
+    if not cfg.sync_books then return end
+    local b = pick_book(m)
+    if not b then
+        log(("book %s from #%s: no such book here (different save?)"):format(m.key, tostring(m.from)))
+        return
+    end
+    if in_my_bag(pawn, b) then
+        log(("book %s: #%s has it too, but it is in your bag; keeping yours"):format(m.key, tostring(m.from)))
+        return
+    end
+
+    if m.st == "held" then
+        S.remote_held[m.key] = m.from
+        detach_here(b)
+        set_book_hidden(b, true)
+
+    elseif m.st == "shelved" and m.case and m.idx then
+        S.remote_held[m.key] = nil
+        local case = cases_by_name(false)[m.case]
+        if not valid(case) then case = cases_by_name(true)[m.case] end
+        local here = valid(case) and slot_book(case, m.idx)
+        if here and full_name(here) == full_name(b) then set_book_hidden(b, false); return end
+        set_book_hidden(b, false)
+        local inserted = false
+        if valid(case) and cfg.real_shelving and not here then
+            detach_here(b)
+            -- Start the flight from the shelf's front so it doesn't cross the library.
+            if m.x then freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 }) end
+            local ok, err = applying(function() case:InsertBook(m.idx, b) end)
+            inserted = ok
+            if not ok then log("InsertBook failed: " .. tostring(err)) end
+        end
+        if not inserted and m.x then
+            freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 })
+            log(("book %s shelved by #%s: shown in place, not counted here (%s)"):format(m.key, tostring(m.from),
+                not valid(case) and "bookcase not found" or (here and "that slot is taken here" or "shelving call failed")))
+        end
+
+    elseif m.st == "placed" and m.x then
+        S.remote_held[m.key] = nil
+        detach_here(b)
+        freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 })
+        set_book_hidden(b, false)
+    end
+end
+
+--- Show again the books a player was carrying when they left or the connection dropped.
+local function release_held(pawn, who)
+    for k, holder in pairs(S.remote_held) do
+        if who == nil or holder == who then
+            S.remote_held[k] = nil
+            if pawn then
+                for _, b in ipairs(find_books(k, false)) do
+                    if not in_my_bag(pawn, b) then set_book_hidden(b, false) end
+                end
+            end
+        end
+    end
+end
+
+--- Send a book's state, skipping exact repeats (the shelve hook and the settle check both report).
+local function send_book(m)
+    S.sent_state = S.sent_state or {}
+    local sig = table.concat({ m.st, tostring(m.case), tostring(m.idx),
+        m.st == "placed" and tostring(m.x) .. tostring(m.y) or "" }, "|")
+    if S.sent_state[m.key] == sig then return end
+    S.sent_state[m.key] = sig
+    send(m)
+end
+
+local function shelved_msg(b, case_name, idx)
+    local k = book_key(b)
+    if not k then return nil end
+    local m = { t = "book", key = k, st = "shelved", obj = (full_name(b) or ""):match("([^%.:]+)$"),
+                case = case_name, idx = idx }
+    pcall(function()
+        local loc, r = v3(b:K2_GetActorLocation()), rot(b:K2_GetActorRotation())
+        if loc and r then
+            m.x, m.y, m.z, m.p, m.yw, m.r = r1(loc.X), r1(loc.Y), r1(loc.Z), r1(r.Pitch), r1(r.Yaw), r1(r.Roll)
+        end
+    end)
+    return m
+end
+
+--- Hook target: the local player (or their skill) shelving a book.
+local function on_insert_book(case, idx, b)
+    if S.applying or not S.my_id or not cfg.sync_books then return end
+    if not (valid(case) and valid(b)) then return end
+    local m = shelved_msg(b, full_name(case), idx)
+    if m then
+        S.settling[full_name(b)] = nil
+        send_book(m)
+    end
+end
+
+local function track_my_books(pawn)
+    if not cfg.sync_books then return end
+    local now_bag = {}
+    for _, b in ipairs(bag_items(pawn)) do
+        local n, k = full_name(b), book_key(b)
+        if n and k then
+            now_bag[n] = k
+            if not S.bag[n] then
+                S.settling[n] = nil
+                send_book({ t = "book", key = k, st = "held", obj = n:match("([^%.:]+)$") })
+            end
+        end
+    end
+    for n, k in pairs(S.bag) do
+        if not now_bag[n] then S.settling[n] = { key = k, t0 = S.clock, last = nil } end
+    end
+    S.bag = now_bag
+
+    for n, st in pairs(S.settling) do
+        local age = S.clock - st.t0
+        if age > 0.8 then
+            local b
+            for _, c in ipairs(find_books(st.key, false)) do if full_name(c) == n then b = c end end
+            if not b then
+                S.settling[n] = nil
+            else
+                local loc, r
+                pcall(function() loc = v3(b:K2_GetActorLocation()); r = rot(b:K2_GetActorRotation()) end)
+                if loc and r then
+                    local still = st.last and math.abs(loc.X - st.last.X) + math.abs(loc.Y - st.last.Y)
+                        + math.abs(loc.Z - st.last.Z) < 0.5
+                    st.last = loc
+                    if still or age > 6 then
+                        local _, cname, idx = find_case_slot(b)
+                        if cname then
+                            send_book(shelved_msg(b, cname, idx))
+                        else
+                            send_book({ t = "book", key = st.key, st = "placed", obj = n:match("([^%.:]+)$"),
+                                        x = r1(loc.X), y = r1(loc.Y), z = r1(loc.Z),
+                                        p = r1(r.Pitch), yw = r1(r.Yaw), r = r1(r.Roll) })
+                        end
+                        S.settling[n] = nil
+                    end
+                else
+                    S.settling[n] = nil
+                end
+            end
+        end
+    end
+end
+
+-- ------------------------------------------------------------------ messages
+local function peer(id, name)
+    local p = S.peers[id]
+    if not p then
+        p = { name = name or ("Player " .. tostring(id)) }
+        S.peers[id] = p
+    elseif name then
+        p.name = name
+    end
+    return p
+end
+
+local function handle(pawn, m)
+    if cfg.log_messages then log("<- " .. json.encode(m)) end
+    local t = m.t
+    if t == "net" then
+        S.net, S.net_msg = m.state, m.msg or ""
+        log(("network: %s %s"):format(S.net, S.net_msg))
+        if m.state == "disconnected" then
+            for _, p in pairs(S.peers) do destroy_avatar(p) end
+            S.peers, S.my_id = {}, nil
+            release_held(pawn, nil)
+        end
+    elseif t == "welcome" then
+        S.my_id, S.net = m.id, "connected"
+        S.last_sent = nil
+        for _, p in ipairs(m.peers or {}) do peer(p.id, p.name) end
+        log(("connected as #%s, %d other player(s) in the room"):format(tostring(m.id), #(m.peers or {})))
+        -- Re-announce what I am carrying so a fresh relay knows.
+        S.bag, S.sent_state = {}, {}
+    elseif t == "error" then
+        S.net, S.net_msg = "error", m.msg or ""
+        log("relay refused: " .. tostring(m.msg))
+    elseif t == "join" then
+        peer(m.id, m.name)
+        log(tostring(m.name) .. " joined")
+    elseif t == "leave" then
+        local p = S.peers[m.id]
+        if p then destroy_avatar(p) end
+        S.peers[m.id] = nil
+        release_held(pawn, m.id)
+        log(tostring(m.name) .. " left")
+    elseif t == "pose" and m.from then
+        local p = peer(m.from)
+        p.map = m.map
+        p.pose = m
+        if not p.cur then p.cur = { x = m.x, y = m.y, z = m.z, yaw = m.yaw, tx = m.tx, ty = m.ty, tz = m.tz } end
+    elseif t == "book" and m.from then
+        if pawn then apply_book(pawn, m) else S.pending[#S.pending + 1] = m end
+    end
+end
+
+-- ------------------------------------------------------------------ discovery dump (Ctrl+F7)
+local function dump_class(out, cls, label)
+    if not valid(cls) then out[#out + 1] = "## " .. label .. ": not found"; return end
+    out[#out + 1] = "## " .. label .. "  (" .. tostring(full_name(cls)) .. ")"
+    local c, depth = cls, 0
+    while valid(c) and depth < 6 do
+        local cname = "?"; pcall(function() cname = c:GetFName():ToString() end)
+        if cname == "Actor" or cname == "Object" or cname == "ActorComponent" or cname == "Pawn" then break end
+        out[#out + 1] = "  [" .. cname .. "]"
+        pcall(function()
+            c:ForEachProperty(function(prop)
+                local pn, pc = "?", "?"
+                pcall(function() pn = prop:GetFName():ToString() end)
+                pcall(function() pc = prop:GetClass():GetFName():ToString() end)
+                out[#out + 1] = "    prop " .. pn .. " : " .. pc
+            end)
+        end)
+        pcall(function()
+            c:ForEachFunction(function(fn)
+                local fname = "?"; pcall(function() fname = fn:GetFName():ToString() end)
+                local params = {}
+                pcall(function()
+                    fn:ForEachProperty(function(prop)
+                        local pn, pc = "?", "?"
+                        pcall(function() pn = prop:GetFName():ToString() end)
+                        pcall(function() pc = prop:GetClass():GetFName():ToString() end)
+                        params[#params + 1] = pn .. ":" .. pc
+                    end)
+                end)
+                out[#out + 1] = "    func " .. fname .. "(" .. table.concat(params, ", ") .. ")"
+            end)
+        end)
+        local sup; pcall(function() sup = c:GetSuperStruct() end)
+        c = sup; depth = depth + 1
+    end
+end
+
+local function discovery_dump(pawn)
+    local out = { "LibrarianMP " .. VERSION .. " discovery dump " .. os.date() }
+    local function inst_class(name)
+        local o = FindFirstOf(name); local c
+        if valid(o) then pcall(function() c = o:GetClass() end) end
+        return c
+    end
+    local targets = {
+        { "/Script/Librarian.BookCaseBase", "BookCaseBase" },
+        { "/Script/Librarian.GameManager", "GameManager" },
+        { "/Script/Librarian.ItemBagComponent", "ItemBagComponent" },
+        { "/Script/Librarian.LibrarianCharacter", "LibrarianCharacter" },
+        { "/Script/Librarian.LibrarianGameMode", "LibrarianGameMode" },
+        { "/Script/Librarian.LibrarianPlayerInfo", "LibrarianPlayerInfo" },
+    }
+    for _, t in ipairs(targets) do dump_class(out, StaticFindObject(t[1]), t[2]) end
+    for _, n in ipairs({ "BP_GrabbingBook_C", "BP_BookCase_C", "BP_HISM_Manager_C" }) do
+        dump_class(out, inst_class(n), n)
+    end
+    -- One live bookcase and one book, with values.
+    pcall(function()
+        local c = FindFirstOf("BP_BookCase_C")
+        if valid(c) then
+            local pbi, rs = c.PlacingBookInfo, c.RowStatus
+            out[#out + 1] = ("## sample case %s: PlacingBookInfo=%d RowStatus=%d")
+                :format(tostring(full_name(c)), #pbi, #rs)
+        end
+    end)
+    pcall(function()
+        local b = FindFirstOf("BP_GrabbingBook_C")
+        if valid(b) then
+            out[#out + 1] = ("## sample book %s key=%s"):format(tostring(full_name(b)), tostring(book_key(b)))
+        end
+    end)
+    local f = io.open(ROOT .. "/discovery.txt", "w")
+    if f then f:write(table.concat(out, "\n")); f:close() end
+    log(("discovery dump written to %s/discovery.txt (%d lines)"):format(ROOT, #out))
+end
+
+local function status_report()
+    local names = {}
+    for id, p in pairs(S.peers) do
+        names[#names + 1] = ("#%s %s%s"):format(tostring(id), tostring(p.name),
+            (p.map and p.map ~= S.map) and " (other map)" or "")
+    end
+    log(("status v%s: %s %s | me #%s | map %s | peers: %s"):format(VERSION, S.net, S.net_msg,
+        tostring(S.my_id), S.map, #names > 0 and table.concat(names, ", ") or "none"))
+end
+
+-- ------------------------------------------------------------------ the tick
+local shelf_hooked, shelf_hook_asked = false, false
+local hook_shelf -- defined with the other hooks below
+
+local function tick(pawn, dt)
+    S.clock = S.clock + dt
+
+    local world; pcall(function() world = pawn:GetWorld() end)
+    local wkey = (full_name(world) or "?") .. "@" .. tostring(full_name(pawn))
+    if wkey ~= S.world_key then
+        S.world_key = wkey
+        drop_world_cache()
+        local m = full_name(world) or "?"
+        S.map = m:match("([^%.]+)$") or m
+        log("world: " .. S.map)
+    end
+
+    -- Network in.
+    for _, m in ipairs(ipc.poll()) do
+        local ok, err = pcall(handle, pawn, m)
+        if not ok then log("message error: " .. tostring(err)) end
+    end
+    if #S.pending > 0 then
+        local p = S.pending; S.pending = {}
+        for _, m in ipairs(p) do pcall(apply_book, pawn, m) end
+    end
+
+    -- My pose out.
+    if S.my_id and S.clock - S.last_pose_t >= 1 / (cfg.pose_hz or 15) then
+        S.last_pose_t = S.clock
+        local mesh_loc, mesh_rot, act_loc
+        pcall(function()
+            local mesh = pawn.Mesh
+            mesh_loc = v3(mesh:K2_GetComponentLocation())
+            mesh_rot = rot(mesh:K2_GetComponentRotation())
+            act_loc = v3(pawn:K2_GetActorLocation())
+        end)
+        if mesh_loc and mesh_rot and act_loc then
+            local m = { t = "pose", key = "pose:" .. tostring(S.my_id), own = true, map = S.map,
+                        x = r1(mesh_loc.X), y = r1(mesh_loc.Y), z = r1(mesh_loc.Z), yaw = r1(mesh_rot.Yaw),
+                        tx = r1(act_loc.X), ty = r1(act_loc.Y), tz = r1(act_loc.Z + 105) }
+            local l = S.last_sent
+            local moved = not l or math.abs(l.x - m.x) + math.abs(l.y - m.y) + math.abs(l.z - m.z) > 1
+                or math.abs(l.yaw - m.yaw) > 1 or S.clock - l.at > 1
+            if moved then m.at = nil; send(m); m.at = S.clock; S.last_sent = m end
+        end
+    end
+
+    -- Avatars.
+    local cam_yaw
+    pcall(function()
+        local pc = pawn:GetController()
+        cam_yaw = rot(pc.PlayerCameraManager:GetCameraRotation()).Yaw
+    end)
+    local k = math.min(1, dt * 12)
+    for id, p in pairs(S.peers) do
+        local pose = p.pose
+        if pose and pose.map == S.map and world then
+            if not valid(p.actor) and not p.spawn_failed then
+                make_avatar(pawn, world, p)
+                if not p.actor then p.spawn_failed = true end
+            end
+            local c = p.cur
+            c.x, c.y, c.z = lerp(c.x, pose.x, k), lerp(c.y, pose.y, k), lerp(c.z, pose.z, k)
+            c.yaw = lerp_yaw(c.yaw, pose.yaw, k)
+            c.tx, c.ty, c.tz = lerp(c.tx or pose.tx, pose.tx, k), lerp(c.ty or pose.ty, pose.ty, k),
+                lerp(c.tz or pose.tz, pose.tz, k)
+            if valid(p.actor) then
+                pcall(function()
+                    p.actor:K2_SetActorLocationAndRotation({ X = c.x, Y = c.y, Z = c.z },
+                        { Pitch = 0, Yaw = c.yaw, Roll = 0 }, false, {}, true)
+                end)
+            end
+            if valid(p.tag) then
+                pcall(function()
+                    p.tag:K2_SetActorLocationAndRotation({ X = c.tx, Y = c.ty, Z = c.tz },
+                        { Pitch = 0, Yaw = (cam_yaw or 0) + 180, Roll = 0 }, false, {}, true)
+                end)
+            end
+        elseif valid(p.actor) or valid(p.tag) then
+            destroy_avatar(p) -- they went to another map
+        end
+    end
+
+    -- My books out (5x per second is plenty).
+    S.book_acc = (S.book_acc or 0) + dt
+    if S.my_id and S.book_acc >= 0.2 then
+        S.book_acc = 0
+        local ok, err = pcall(track_my_books, pawn)
+        if not ok then log("book tracking error: " .. tostring(err)) end
+    end
+
+    -- The bookcase blueprint loads with the library map; hook it from outside this tick.
+    if not shelf_hooked and not shelf_hook_asked and valid(StaticFindObject(CASE_BP)) then
+        shelf_hook_asked = true
+        ExecuteInGameThread(hook_shelf)
+    end
+
+    if S.want_dump then S.want_dump = false; pcall(discovery_dump, pawn) end
+    if S.want_status then S.want_status = false; status_report() end
+end
+
+-- ------------------------------------------------------------------ hooks
+hook_shelf = function()
+    if shelf_hooked or not valid(StaticFindObject(CASE_BP)) then return end
+    local ok, err = pcall(function()
+        RegisterHook(CASE_BP .. ":InsertBook", function(self, BookPlaceIdx, PlacingBook)
+            local case, idx, b
+            pcall(function() case = self:get() end)
+            pcall(function() idx = BookPlaceIdx:get() end)
+            pcall(function() b = PlacingBook:get() end)
+            local ok2, e2 = pcall(on_insert_book, case, idx, b)
+            if not ok2 then log("shelve hook error: " .. tostring(e2)) end
+        end)
+    end)
+    shelf_hooked = ok
+    log(ok and "hooked bookcase InsertBook" or ("could not hook InsertBook: " .. tostring(err)))
+end
+
+local tick_hooked = false
+local function hook_tick()
+    if tick_hooked then return end
+    if not valid(StaticFindObject(CHAR_BP)) then return end
+    local ok, err = pcall(function()
+        RegisterHook(CHAR_BP .. ":ReceiveTick", function(self, DeltaSeconds)
+            local pawn, dt
+            pcall(function() pawn = self:get() end)
+            pcall(function() dt = DeltaSeconds:get() end)
+            if not valid(pawn) then S.world_key = nil; return end
+            local ok2, e2 = pcall(tick, pawn, (type(dt) == "number" and dt > 0) and dt or 1 / 60)
+            if not ok2 then
+                S.tick_errors = (S.tick_errors or 0) + 1
+                if S.tick_errors <= 20 then log("tick error: " .. tostring(e2)) end
+            end
+        end)
+    end)
+    tick_hooked = ok
+    log(ok and "hooked the character tick" or ("could not hook the character tick: " .. tostring(err)))
+end
+
+-- The character blueprint only exists once a level with the player has loaded. ClientRestart
+-- fires on every possession; the hook itself is registered from the game thread.
+RegisterHook("/Script/Engine.PlayerController:ClientRestart", function()
+    if tick_hooked then return end
+    ExecuteInGameThread(hook_tick)
+end)
+pcall(function()
+    RegisterLoadMapPostHook(function()
+        if tick_hooked then return end
+        ExecuteInGameThread(hook_tick)
+    end)
+end)
+
+RegisterKeyBind(Key.F7, { ModifierKey.CONTROL }, function() S.want_dump = true end)
+RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function() S.want_status = true end)
+
+start_bridge()
+-- Late-loaded mod (hot reload): the character may already exist.
+pcall(function() if valid(FindFirstOf("BP_LibrarianCharacter_C")) then ExecuteInGameThread(hook_tick) end end)

@@ -1,0 +1,63 @@
+# LibrarianMP
+
+Online co-op for **Librarian: Tidy Up the Arcane Library!** (Steam app 4197610, Unreal Engine 5.5),
+as a UE4SS 3.0.1 Lua mod plus a small companion program.
+
+Every player runs their own game from the same save. Players see each other as avatars with name
+tags; a book one player picks up disappears for everyone, and a book one player shelves is shelved
+in everyone's game with the bookcase's own `InsertBook`, so it counts toward everyone's progress.
+
+## How it fits together
+
+```
+game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  LibrarianMP-Bridge.exe  <-- network -->  other players
+```
+
+- **mod/LibrarianMP/Scripts** — the Lua mod. Hooks the character tick (all game-object work happens
+  there, on the game thread), sends poses and book events, applies other players' events.
+- **bridge/** — Go, Windows exe, no cgo. UE4SS Lua has no sockets, so the mod and the bridge talk
+  through append-only JSON-lines files. Network modes:
+  - **steam** (default): loads the game's own `steam_api64.dll`, joins a Steam friend who is hosting
+    (friends-only lobby) or hosts itself; traffic over `ISteamNetworkingMessages`. The host's bridge
+    runs the room (`hub.go`).
+  - **relay** (fallback, or `"mode": "relay"`): TCP/TLS to the relay server.
+- **relay/** — optional Go relay server with Docker files.
+- **package/** — templates for the friend install zip (readme, uninstaller, UE4SS settings).
+- **test/** — `harness.lua`, a fake UE4SS/game environment for running the mod outside the game.
+- **docs/game-classes.txt** — reflection dump of the game's book/bookcase classes (Ctrl+F7 in game).
+
+## Build
+
+Needs Go 1.22+ (cross-compiles the Windows exe from any OS) and `zip`.
+
+```sh
+scripts/build.sh                          # bridge exe into mod/LibrarianMP/bridge, relay into build/
+scripts/build.sh --ue4ss <ue4ss-folder>   # also dist/LibrarianMP-<version>-Install.zip
+scripts/test.sh                           # Go tests + two simulated games (needs luatex)
+```
+
+For friend packages with your real relay settings, copy `mod/LibrarianMP/config.json` to
+`local/friend-config.json` and fill in `servers` and `password`. `local/` is gitignored.
+
+## Config (`Mods/LibrarianMP/config.json`)
+
+| key | meaning |
+|---|---|
+| `mode` | `steam` (default, relay as fallback) or `relay` |
+| `steam_host` | `auto` (join a friend's session, else host), `host`, or `join` |
+| `name` | name tag; empty = Steam name (or Windows user name in relay mode) |
+| `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
+| `password`, `room` | relay password and room |
+| `real_shelving` | shelve other players' books with the game's `InsertBook` (counts progress) |
+
+## Keys in game
+
+- **Ctrl+F8** — connection status to `UE4SS.log`
+- **Ctrl+F7** — write `Mods/LibrarianMP/discovery.txt` (class dump for development)
+
+## Install / uninstall (players)
+
+Extract the install zip into the game folder; run `Uninstall LibrarianMP.bat` there to remove it.
+See `package/LibrarianMP - README.txt`.
+
+UE4SS is MIT-licensed (its license ships in the zip as `UE4SS-LICENSE.txt`).

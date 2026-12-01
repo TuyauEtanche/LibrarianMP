@@ -1,0 +1,964 @@
+LibrarianMP 0.1.0 discovery dump Mon Nov 30 18:48:06 2026
+## BookCaseBase  (Class /Script/Librarian.BookCaseBase)
+  [BookCaseBase]
+    prop BookOrderIdx : IntProperty
+    prop ConnectingBookCase : ArrayProperty
+    prop ReturnBookTime : FloatProperty
+    func SetPlacingBookInfo(idx:IntProperty, book:ObjectProperty)
+    func ReturnBookToCase(BookPlaceIdx:IntProperty, PlacingBook:ObjectProperty, pop:BoolProperty)
+    func Init(columnNum:IntProperty, rowNum:IntProperty)
+    func GetRowNumArray(ReturnValue:ArrayProperty)
+    func GetPlacingBookInfo(ReturnValue:ArrayProperty)
+    func GetCurrentRowNum(PlaceIdx:IntProperty, ColumnIndex:IntProperty, startColumnNum:IntProperty)
+    func GetCorrectState(ReturnValue:ArrayProperty)
+    func GetCorrectColumnArray(ReturnValue:ArrayProperty)
+    func GetCorrectColumn(Asset:IntProperty, ReturnValue:ArrayProperty)
+    func FindMatchColumnIdx(AssetIdx:IntProperty, columnBookNumArray:ArrayProperty, caseCellState:ArrayProperty, ReturnValue:IntProperty)
+    func BackToCorrectPlace(Array:ArrayProperty, delayTimer:FloatProperty, pop:BoolProperty)
+  [InteractObjectBase]
+    prop Scene : ObjectProperty
+    prop MeshGroup : ObjectProperty
+    prop OutlineMeshGroup : ObjectProperty
+    prop NonOutlineMeshGroup : ObjectProperty
+    prop UniqueIDName : NameProperty
+    prop ActionText : TextProperty
+    prop Dialogue : ArrayProperty
+    prop Meshes : ArrayProperty
+    prop ObjectType : EnumProperty
+    prop FadeInTime : FloatProperty
+    prop IsInteracting : BoolProperty
+    func ToggleMeshEffectBP(IsSelected:BoolProperty)
+    func GetSpawnTransform(ReturnValue:StructProperty)
+    func GetLocalBounds(MinBound:StructProperty, MaxBound:StructProperty)
+    func ConstructBP()
+## GameManager  (Class /Script/Librarian.GameManager)
+  [GameManager]
+    prop InsertedBookNum : IntProperty
+    prop CurrentFinishedRowNum : IntProperty
+    prop MaxFinishedRowNum : IntProperty
+    prop TotalPlayTime : FloatProperty
+    prop TotalUseSkillTime : IntProperty
+    prop IsCountingGameTime : BoolProperty
+    prop InsertBookNumToSave : IntProperty
+    prop GameClear : BoolProperty
+    prop TutorialShownState : MapProperty
+    prop ShowingTutorialList : ArrayProperty
+    prop OnFinishRowChanged : MulticastInlineDelegateProperty
+    prop OnBookCaseNumChanged : MulticastInlineDelegateProperty
+    prop OnFinishNewRow : MulticastInlineDelegateProperty
+    func StartNewGame()
+    func SetIsCountingTime(isCounting:BoolProperty)
+    func RowUnfinished()
+    func RowFinished()
+    func IsFinishGame(ReturnValue:BoolProperty)
+    func IsCountToClear(ReturnValue:BoolProperty)
+    func HideAllTutorial()
+    func GetAllBookActorWithIndex(AssetIdx:IntProperty, ReturnValue:ArrayProperty)
+    func GameStart()
+    func EndGame()
+    func BookTaken()
+    func BookInserted()
+## ItemBagComponent  (Class /Script/Librarian.ItemBagComponent)
+  [ItemBagComponent]
+    prop MaxBagItemLevel : ArrayProperty
+    prop Items : ArrayProperty
+    prop CollectItems : MapProperty
+    prop OnGrabbingItemNumChanged : MulticastInlineDelegateProperty
+    prop OnMaxBagItemNumChanged : MulticastInlineDelegateProperty
+    prop OnBagItemOrderChanged : MulticastInlineDelegateProperty
+    prop OnBagItemOrderStateChanged : MulticastInlineDelegateProperty
+    prop OnTopItem : ObjectProperty
+    func StopOnTopEffect()
+    func PickUpGameItem(NewItem:ObjectProperty)
+    func GetBagLevel(ReturnValue:IntProperty)
+    func DropGameItem(dropItem:ObjectProperty)
+  [SceneComponent]
+    prop PhysicsVolume : WeakObjectProperty
+    prop AttachParent : ObjectProperty
+    prop AttachSocketName : NameProperty
+    prop AttachChildren : ArrayProperty
+    prop ClientAttachedChildren : ArrayProperty
+    prop RelativeLocation : StructProperty
+    prop RelativeRotation : StructProperty
+    prop RelativeScale3D : StructProperty
+    prop ComponentVelocity : StructProperty
+    prop bComponentToWorldUpdated : BoolProperty
+    prop bAbsoluteLocation : BoolProperty
+    prop bAbsoluteRotation : BoolProperty
+    prop bAbsoluteScale : BoolProperty
+    prop bVisible : BoolProperty
+    prop bShouldBeAttached : BoolProperty
+    prop bShouldSnapLocationWhenAttached : BoolProperty
+    prop bShouldSnapRotationWhenAttached : BoolProperty
+    prop bShouldSnapScaleWhenAttached : BoolProperty
+    prop bShouldUpdatePhysicsVolume : BoolProperty
+    prop bHiddenInGame : BoolProperty
+    prop bBoundsChangeTriggersStreamingDataRebuild : BoolProperty
+    prop bUseAttachParentBound : BoolProperty
+    prop bComputeFastLocalBounds : BoolProperty
+    prop bComputeBoundsOnceForGame : BoolProperty
+    prop bComputedBoundsOnceForGame : BoolProperty
+    prop bIsNotRenderAttachmentRoot : BoolProperty
+    prop Mobility : ByteProperty
+    prop DetailMode : ByteProperty
+    prop PhysicsVolumeChangedDelegate : MulticastSparseDelegateProperty
+    func ToggleVisibility(bPropagateToChildren:BoolProperty)
+    func SetWorldScale3D(NewScale:StructProperty)
+    func SetVisibility(bNewVisibility:BoolProperty, bPropagateToChildren:BoolProperty)
+    func SetShouldUpdatePhysicsVolume(bInShouldUpdatePhysicsVolume:BoolProperty)
+    func SetRelativeScale3D(NewScale3D:StructProperty)
+    func SetMobility(NewMobility:ByteProperty)
+    func SetHiddenInGame(NewHidden:BoolProperty, bPropagateToChildren:BoolProperty)
+    func SetAbsolute(bNewAbsoluteLocation:BoolProperty, bNewAbsoluteRotation:BoolProperty, bNewAbsoluteScale:BoolProperty)
+    func ResetRelativeTransform()
+    func OnRep_Visibility(OldValue:BoolProperty)
+    func OnRep_Transform()
+    func OnRep_AttachSocketName()
+    func OnRep_AttachParent()
+    func OnRep_AttachChildren()
+    func K2_SetWorldTransform(NewTransform:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_SetWorldRotation(NewRotation:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_SetWorldLocationAndRotation(NewLocation:StructProperty, NewRotation:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_SetWorldLocation(NewLocation:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_SetRelativeTransform(NewTransform:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_SetRelativeRotation(NewRotation:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_SetRelativeLocationAndRotation(NewLocation:StructProperty, NewRotation:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_SetRelativeLocation(NewLocation:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_GetComponentToWorld(ReturnValue:StructProperty)
+    func K2_GetComponentScale(ReturnValue:StructProperty)
+    func K2_GetComponentRotation(ReturnValue:StructProperty)
+    func K2_GetComponentLocation(ReturnValue:StructProperty)
+    func K2_DetachFromComponent(LocationRule:EnumProperty, RotationRule:EnumProperty, ScaleRule:EnumProperty, bCallModify:BoolProperty)
+    func K2_AttachToComponent(Parent:ObjectProperty, SocketName:NameProperty, LocationRule:EnumProperty, RotationRule:EnumProperty, ScaleRule:EnumProperty, bWeldSimulatedBodies:BoolProperty, ReturnValue:BoolProperty)
+    func K2_AttachTo(InParent:ObjectProperty, InSocketName:NameProperty, AttachType:ByteProperty, bWeldSimulatedBodies:BoolProperty, ReturnValue:BoolProperty)
+    func K2_AddWorldTransformKeepScale(DeltaTransform:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_AddWorldTransform(DeltaTransform:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_AddWorldRotation(DeltaRotation:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_AddWorldOffset(DeltaLocation:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_AddRelativeRotation(DeltaRotation:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_AddRelativeLocation(DeltaLocation:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_AddLocalTransform(DeltaTransform:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_AddLocalRotation(DeltaRotation:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func K2_AddLocalOffset(DeltaLocation:StructProperty, bSweep:BoolProperty, SweepHitResult:StructProperty, bTeleport:BoolProperty)
+    func IsVisible(ReturnValue:BoolProperty)
+    func IsSimulatingPhysics(BoneName:NameProperty, ReturnValue:BoolProperty)
+    func IsAnySimulatingPhysics(ReturnValue:BoolProperty)
+    func GetUpVector(ReturnValue:StructProperty)
+    func GetSocketTransform(InSocketName:NameProperty, TransformSpace:ByteProperty, ReturnValue:StructProperty)
+    func GetSocketRotation(InSocketName:NameProperty, ReturnValue:StructProperty)
+    func GetSocketQuaternion(InSocketName:NameProperty, ReturnValue:StructProperty)
+    func GetSocketLocation(InSocketName:NameProperty, ReturnValue:StructProperty)
+    func GetShouldUpdatePhysicsVolume(ReturnValue:BoolProperty)
+    func GetRightVector(ReturnValue:StructProperty)
+    func GetRelativeTransform(ReturnValue:StructProperty)
+    func GetPhysicsVolume(ReturnValue:ObjectProperty)
+    func GetParentComponents(Parents:ArrayProperty)
+    func GetNumChildrenComponents(ReturnValue:IntProperty)
+    func GetForwardVector(ReturnValue:StructProperty)
+    func GetComponentVelocity(ReturnValue:StructProperty)
+    func GetChildrenComponents(bIncludeAllDescendants:BoolProperty, Children:ArrayProperty)
+    func GetChildComponent(ChildIndex:IntProperty, ReturnValue:ObjectProperty)
+    func GetAttachSocketName(ReturnValue:NameProperty)
+    func GetAttachParent(ReturnValue:ObjectProperty)
+    func GetAllSocketNames(ReturnValue:ArrayProperty)
+    func DoesSocketExist(InSocketName:NameProperty, ReturnValue:BoolProperty)
+    func DetachFromParent(bMaintainWorldPosition:BoolProperty, bCallModify:BoolProperty)
+## LibrarianCharacter  (Class /Script/Librarian.LibrarianCharacter)
+  [LibrarianCharacter]
+    prop Mesh1P : ObjectProperty
+    prop FirstPersonCameraComponent : ObjectProperty
+    prop ObjectSensorComponent : ObjectProperty
+    prop ItemBagComponent : ObjectProperty
+    prop DialogueControllerComponent : ObjectProperty
+    prop PostProcessComponent : ObjectProperty
+    prop DefaultMappingContext : ObjectProperty
+    prop JumpAction : ObjectProperty
+    prop MoveAction : ObjectProperty
+    prop ActiveAction : ObjectProperty
+    prop FinishAction : ObjectProperty
+    prop ProneAction : ObjectProperty
+    prop RunAction : ObjectProperty
+    prop Ability1Action : ObjectProperty
+    prop Ability2Action : ObjectProperty
+    prop Ability3Action : ObjectProperty
+    prop Ability4Action : ObjectProperty
+    prop Ability5Action : ObjectProperty
+    prop SortAction : ObjectProperty
+    prop AutoShelveAction : ObjectProperty
+    prop ShowMatchBookCaseAction : ObjectProperty
+    prop ShowSameTypeAction : ObjectProperty
+    prop CancelAction : ObjectProperty
+    prop OrderOffsetUpAction : ObjectProperty
+    prop OrderOffsetDownAction : ObjectProperty
+    prop ToggleBookListAction : ObjectProperty
+    prop ToggleAbilityListAction : ObjectProperty
+    prop ZoomAction : ObjectProperty
+    prop GrabSameTypeBookAction : ObjectProperty
+    prop ReturnAllBookAction : ObjectProperty
+    prop PauseMenuAction : ObjectProperty
+    prop InspectMoveAction : ObjectProperty
+    prop InspectRotateAction : ObjectProperty
+    prop InspectZoomInAction : ObjectProperty
+    prop InspectZoomOutAction : ObjectProperty
+    prop InspectResetAction : ObjectProperty
+    prop MoveInfos : ArrayProperty
+    prop SkillInfo : MapProperty
+    prop SkillSlotOrder : ArrayProperty
+    prop SkillLevelUpRowNum : ArrayProperty
+    prop EnableUpgradeNum : IntProperty
+    prop DebugUpgradeNum : IntProperty
+    prop OnShowBookList : MulticastInlineDelegateProperty
+    prop OnHideBookList : MulticastInlineDelegateProperty
+    prop IsPauseGame : BoolProperty
+    prop FinalSkillEachDelayTime : FloatProperty
+    prop MaxHP : IntProperty
+    prop LeftHP : IntProperty
+    prop IsAutoShelving : BoolProperty
+    prop LookAction : ObjectProperty
+    func UpgradePlayerBP(UpgradeAbility:EnumProperty, levelNum:IntProperty)
+    func UpgradePlayer(UpgradeAbility:EnumProperty)
+    func TryExecuteSkillBySlot(SlotIndex:IntProperty)
+    func TogglePauseMenu()
+    func ToggleAbilityList()
+    func Teleport()
+    func ShowSkillLevelUp()
+    func SetPauseMenuVisible(isShow:BoolProperty)
+    func OrderChange(AssetIdx:IntProperty, IsOn:BoolProperty)
+    func OnLevelUp()
+    func MajorSkillUsed()
+    func IsSkillActivated(skillIdx:EnumProperty, ReturnValue:BoolProperty)
+    func Impulse()
+    func HideSameTypeBook()
+    func HaveInteractingObject(ReturnValue:BoolProperty)
+    func Gravity()
+    func GrabSameTypeBook()
+    func GetShowingSameTypeIdx(ReturnValue:IntProperty)
+    func GetMesh1P(ReturnValue:ObjectProperty)
+    func GetGrabItemPositionComp(ReturnValue:ObjectProperty)
+    func GetCurrMoveInfo(ReturnValue:StructProperty)
+    func FinishRow(finishedRow:IntProperty)
+    func FinalSkillUsed()
+    func AutoShelve()
+    func ActiveByActor(Item:ObjectProperty)
+    func Active()
+  [GeneralCharacterBase]
+    prop CurrentPhysicalMaterial : ObjectProperty
+    prop IsMale : BoolProperty
+    prop PlayFootStepSound : BoolProperty
+    prop FootStepVolume : FloatProperty
+    prop InputSet : EnumProperty
+    prop UIOffsetLeftAction : ObjectProperty
+    prop UIOffsetRightAction : ObjectProperty
+    prop UIOffsetUpAction : ObjectProperty
+    prop UIOffsetDownAction : ObjectProperty
+    prop UIConfirmAction : ObjectProperty
+    prop UIMenuOffsetLAction : ObjectProperty
+    prop UIMenuOffsetRAction : ObjectProperty
+    prop UICancelAction : ObjectProperty
+    prop UIListScrollAction : ObjectProperty
+    prop UIResetAction : ObjectProperty
+    func UI_Cancel()
+    func SetCurrentPhysics(IsActive:BoolProperty)
+    func GetPhysicalMaterial(ReturnValue:ObjectProperty)
+    func ChangeInputMappingContent(newInputSet:EnumProperty)
+  [Character]
+    prop Mesh : ObjectProperty
+    prop CharacterMovement : ObjectProperty
+    prop CapsuleComponent : ObjectProperty
+    prop BasedMovement : StructProperty
+    prop ReplicatedBasedMovement : StructProperty
+    prop ReplicatedServerLastTransformUpdateTimeStamp : FloatProperty
+    prop ReplayLastTransformUpdateTimeStamp : FloatProperty
+    prop BaseRotationOffset : StructProperty
+    prop BaseTranslationOffset : StructProperty
+    prop ReplicatedGravityDirection : StructProperty
+    prop AnimRootMotionTranslationScale : FloatProperty
+    prop CrouchedEyeHeight : FloatProperty
+    prop bInBaseReplication : BoolProperty
+    prop bIsCrouched : BoolProperty
+    prop bProxyIsJumpForceApplied : BoolProperty
+    prop bPressedJump : BoolProperty
+    prop bClientUpdating : BoolProperty
+    prop bClientWasFalling : BoolProperty
+    prop bClientResimulateRootMotion : BoolProperty
+    prop bClientResimulateRootMotionSources : BoolProperty
+    prop bSimGravityDisabled : BoolProperty
+    prop bClientCheckEncroachmentOnNetUpdate : BoolProperty
+    prop bServerMoveIgnoreRootMotion : BoolProperty
+    prop bWasJumping : BoolProperty
+    prop ReplicatedMovementMode : ByteProperty
+    prop JumpKeyHoldTime : FloatProperty
+    prop JumpForceTimeRemaining : FloatProperty
+    prop ProxyJumpForceStartedTime : FloatProperty
+    prop JumpMaxHoldTime : FloatProperty
+    prop JumpMaxCount : IntProperty
+    prop JumpCurrentCount : IntProperty
+    prop JumpCurrentCountPreJump : IntProperty
+    prop OnReachedJumpApex : MulticastInlineDelegateProperty
+    prop LandedDelegate : MulticastInlineDelegateProperty
+    prop MovementModeChangedDelegate : MulticastInlineDelegateProperty
+    prop OnCharacterMovementUpdated : MulticastInlineDelegateProperty
+    prop SavedRootMotion : StructProperty
+    prop ClientRootMotionParams : StructProperty
+    prop RootMotionRepMoves : ArrayProperty
+    prop RepRootMotion : StructProperty
+    func UnCrouch(bClientSimulation:BoolProperty)
+    func StopJumping()
+    func StopAnimMontage(AnimMontage:ObjectProperty)
+    func ServerMovePacked(PackedBits:StructProperty)
+    func ServerMoveOld(OldTimeStamp:FloatProperty, OldAccel:StructProperty, OldMoveFlags:ByteProperty)
+    func ServerMoveNoBase(Timestamp:FloatProperty, InAccel:StructProperty, ClientLoc:StructProperty, CompressedMoveFlags:ByteProperty, ClientRoll:ByteProperty, View:UInt32Property, ClientMovementMode:ByteProperty)
+    func ServerMoveDualNoBase(TimeStamp0:FloatProperty, InAccel0:StructProperty, PendingFlags:ByteProperty, View0:UInt32Property, Timestamp:FloatProperty, InAccel:StructProperty, ClientLoc:StructProperty, NewFlags:ByteProperty, ClientRoll:ByteProperty, View:UInt32Property, ClientMovementMode:ByteProperty)
+    func ServerMoveDualHybridRootMotion(TimeStamp0:FloatProperty, InAccel0:StructProperty, PendingFlags:ByteProperty, View0:UInt32Property, Timestamp:FloatProperty, InAccel:StructProperty, ClientLoc:StructProperty, NewFlags:ByteProperty, ClientRoll:ByteProperty, View:UInt32Property, ClientMovementBase:ObjectProperty, ClientBaseBoneName:NameProperty, ClientMovementMode:ByteProperty)
+    func ServerMoveDual(TimeStamp0:FloatProperty, InAccel0:StructProperty, PendingFlags:ByteProperty, View0:UInt32Property, Timestamp:FloatProperty, InAccel:StructProperty, ClientLoc:StructProperty, NewFlags:ByteProperty, ClientRoll:ByteProperty, View:UInt32Property, ClientMovementBase:ObjectProperty, ClientBaseBoneName:NameProperty, ClientMovementMode:ByteProperty)
+    func ServerMove(Timestamp:FloatProperty, InAccel:StructProperty, ClientLoc:StructProperty, CompressedMoveFlags:ByteProperty, ClientRoll:ByteProperty, View:UInt32Property, ClientMovementBase:ObjectProperty, ClientBaseBoneName:NameProperty, ClientMovementMode:ByteProperty)
+    func RootMotionDebugClientPrintOnScreen(InString:StrProperty)
+    func PlayAnimMontage(AnimMontage:ObjectProperty, InPlayRate:FloatProperty, StartSectionName:NameProperty, ReturnValue:FloatProperty)
+    func OnWalkingOffLedge(PreviousFloorImpactNormal:StructProperty, PreviousFloorContactNormal:StructProperty, PreviousLocation:StructProperty, TimeDelta:FloatProperty)
+    func OnRep_RootMotion()
+    func OnRep_ReplicatedBasedMovement()
+    func OnRep_ReplayLastTransformUpdateTimeStamp()
+    func OnRep_IsCrouched()
+    func OnLaunched(LaunchVelocity:StructProperty, bXYOverride:BoolProperty, bZOverride:BoolProperty)
+    func OnLanded(Hit:StructProperty)
+    func OnJumped()
+    func LaunchCharacter(LaunchVelocity:StructProperty, bXYOverride:BoolProperty, bZOverride:BoolProperty)
+    func K2_UpdateCustomMovement(DeltaTime:FloatProperty)
+    func K2_OnStartCrouch(HalfHeightAdjust:FloatProperty, ScaledHalfHeightAdjust:FloatProperty)
+    func K2_OnMovementModeChanged(PrevMovementMode:ByteProperty, NewMovementMode:ByteProperty, PrevCustomMode:ByteProperty, NewCustomMode:ByteProperty)
+    func K2_OnEndCrouch(HalfHeightAdjust:FloatProperty, ScaledHalfHeightAdjust:FloatProperty)
+    func Jump()
+    func IsPlayingRootMotion(ReturnValue:BoolProperty)
+    func IsPlayingNetworkedRootMotionMontage(ReturnValue:BoolProperty)
+    func IsJumpProvidingForce(ReturnValue:BoolProperty)
+    func HasAnyRootMotion(ReturnValue:BoolProperty)
+    func GetCurrentMontage(ReturnValue:ObjectProperty)
+    func GetBaseTranslationOffset(ReturnValue:StructProperty)
+    func GetBaseRotationOffsetRotator(ReturnValue:StructProperty)
+    func GetAnimRootMotionTranslationScale(ReturnValue:FloatProperty)
+    func Crouch(bClientSimulation:BoolProperty)
+    func ClientVeryShortAdjustPosition(Timestamp:FloatProperty, NewLoc:StructProperty, NewBase:ObjectProperty, NewBaseBoneName:NameProperty, bHasBase:BoolProperty, bBaseRelativePosition:BoolProperty, ServerMovementMode:ByteProperty)
+    func ClientMoveResponsePacked(PackedBits:StructProperty)
+    func ClientCheatWalk()
+    func ClientCheatGhost()
+    func ClientCheatFly()
+    func ClientAdjustRootMotionSourcePosition(Timestamp:FloatProperty, ServerRootMotion:StructProperty, bHasAnimRootMotion:BoolProperty, ServerMontageTrackPosition:FloatProperty, ServerLoc:StructProperty, ServerRotation:StructProperty, ServerVelZ:FloatProperty, ServerBase:ObjectProperty, ServerBoneName:NameProperty, bHasBase:BoolProperty, bBaseRelativePosition:BoolProperty, ServerMovementMode:ByteProperty)
+    func ClientAdjustRootMotionPosition(Timestamp:FloatProperty, ServerMontageTrackPosition:FloatProperty, ServerLoc:StructProperty, ServerRotation:StructProperty, ServerVelZ:FloatProperty, ServerBase:ObjectProperty, ServerBoneName:NameProperty, bHasBase:BoolProperty, bBaseRelativePosition:BoolProperty, ServerMovementMode:ByteProperty)
+    func ClientAdjustPosition(Timestamp:FloatProperty, NewLoc:StructProperty, NewVel:StructProperty, NewBase:ObjectProperty, NewBaseBoneName:NameProperty, bHasBase:BoolProperty, bBaseRelativePosition:BoolProperty, ServerMovementMode:ByteProperty)
+    func ClientAckGoodMove(Timestamp:FloatProperty)
+    func CanJumpInternal(ReturnValue:BoolProperty)
+    func CanJump(ReturnValue:BoolProperty)
+    func CanCrouch(ReturnValue:BoolProperty)
+    func CacheInitialMeshOffset(MeshRelativeLocation:StructProperty, MeshRelativeRotation:StructProperty)
+## LibrarianGameMode  (Class /Script/Librarian.LibrarianGameMode)
+  [LibrarianGameMode]
+    prop PlayerPawnClass : ClassProperty
+    prop PlayerPawn : ObjectProperty
+    prop GameManager : ObjectProperty
+    prop SpawnTable : ObjectProperty
+    func UpdateDataTable(newData:ArrayProperty)
+    func StartBGM()
+    func ShowTutorialMessage(tutorialType:EnumProperty)
+    func ShowStopGameTutorialMessageBP(tutorialType:EnumProperty)
+    func ShowStopGameTutorialMessage(tutorialType:EnumProperty)
+    func ShowNotification(Text:TextProperty, Duration:FloatProperty)
+    func OnEndLoadData()
+    func NewRowFinished(Num:IntProperty)
+    func HideTutorialMessageBP(tutorialType:EnumProperty)
+    func HideTutorialMessage(tutorialType:EnumProperty)
+    func GetPlayerPawnClass(ReturnValue:ClassProperty)
+    func GetCurrentBGMIdx(ReturnValue:IntProperty)
+    func EndGame()
+    func AddTutorialMessage(tutorialType:EnumProperty)
+  [LoadingGameMode]
+    prop Scene : ObjectProperty
+    prop BGMComponent : ObjectProperty
+    prop LoadingLevel : ObjectProperty
+  [GameMode]
+    prop MatchState : NameProperty
+    prop bDelayedStart : BoolProperty
+    prop NumSpectators : IntProperty
+    prop NumPlayers : IntProperty
+    prop NumBots : IntProperty
+    prop MinRespawnDelay : FloatProperty
+    prop NumTravellingPlayers : IntProperty
+    prop EngineMessageClass : ClassProperty
+    prop InactivePlayerArray : ArrayProperty
+    prop InactivePlayerStateLifeSpan : FloatProperty
+    prop MaxInactivePlayers : IntProperty
+    prop bHandleDedicatedServerReplays : BoolProperty
+    func StartMatch()
+    func Say(Msg:StrProperty)
+    func RestartGame()
+    func ReadyToStartMatch(ReturnValue:BoolProperty)
+    func ReadyToEndMatch(ReturnValue:BoolProperty)
+    func K2_OnSetMatchState(NewState:NameProperty)
+    func IsMatchInProgress(ReturnValue:BoolProperty)
+    func GetMatchState(ReturnValue:NameProperty)
+    func EndMatch()
+    func AbortMatch()
+  [GameModeBase]
+    prop OptionsString : StrProperty
+    prop GameSessionClass : ClassProperty
+    prop GameStateClass : ClassProperty
+    prop PlayerControllerClass : ClassProperty
+    prop PlayerStateClass : ClassProperty
+    prop HUDClass : ClassProperty
+    prop DefaultPawnClass : ClassProperty
+    prop SpectatorClass : ClassProperty
+    prop ReplaySpectatorPlayerControllerClass : ClassProperty
+    prop ServerStatReplicatorClass : ClassProperty
+    prop GameSession : ObjectProperty
+    prop GameState : ObjectProperty
+    prop ServerStatReplicator : ObjectProperty
+    prop DefaultPlayerName : TextProperty
+    prop bUseSeamlessTravel : BoolProperty
+    prop bStartPlayersAsSpectators : BoolProperty
+    prop bPauseable : BoolProperty
+    prop GameNetDriverReplicationSystem : EnumProperty
+    func StartPlay()
+    func SpawnDefaultPawnFor(NewPlayer:ObjectProperty, StartSpot:ObjectProperty, ReturnValue:ObjectProperty)
+    func SpawnDefaultPawnAtTransform(NewPlayer:ObjectProperty, SpawnTransform:StructProperty, ReturnValue:ObjectProperty)
+    func ShouldReset(ActorToReset:ObjectProperty, ReturnValue:BoolProperty)
+    func ReturnToMainMenuHost()
+    func RestartPlayerAtTransform(NewPlayer:ObjectProperty, SpawnTransform:StructProperty)
+    func RestartPlayerAtPlayerStart(NewPlayer:ObjectProperty, StartSpot:ObjectProperty)
+    func RestartPlayer(NewPlayer:ObjectProperty)
+    func ResetLevel()
+    func PlayerCanRestart(Player:ObjectProperty, ReturnValue:BoolProperty)
+    func MustSpectate(NewPlayerController:ObjectProperty, ReturnValue:BoolProperty)
+    func K2_PostLogin(NewPlayer:ObjectProperty)
+    func K2_OnSwapPlayerControllers(OldPC:ObjectProperty, NewPC:ObjectProperty)
+    func K2_OnRestartPlayer(NewPlayer:ObjectProperty)
+    func K2_OnLogout(ExitingController:ObjectProperty)
+    func K2_OnChangeName(Other:ObjectProperty, NewName:StrProperty, bNameChange:BoolProperty)
+    func K2_FindPlayerStart(Player:ObjectProperty, IncomingName:StrProperty, ReturnValue:ObjectProperty)
+    func InitStartSpot(StartSpot:ObjectProperty, NewPlayer:ObjectProperty)
+    func InitializeHUDForPlayer(NewPlayer:ObjectProperty)
+    func HasMatchStarted(ReturnValue:BoolProperty)
+    func HasMatchEnded(ReturnValue:BoolProperty)
+    func HandleStartingNewPlayer(NewPlayer:ObjectProperty)
+    func GetNumSpectators(ReturnValue:IntProperty)
+    func GetNumPlayers(ReturnValue:IntProperty)
+    func GetDefaultPawnClassForController(InController:ObjectProperty, ReturnValue:ClassProperty)
+    func FindPlayerStart(Player:ObjectProperty, IncomingName:StrProperty, ReturnValue:ObjectProperty)
+    func ChoosePlayerStart(Player:ObjectProperty, ReturnValue:ObjectProperty)
+    func ChangeName(Controller:ObjectProperty, NewName:StrProperty, bNameChange:BoolProperty)
+    func CanSpectate(Viewer:ObjectProperty, ViewTarget:ObjectProperty, ReturnValue:BoolProperty)
+  [Info]
+## LibrarianPlayerInfo  (Class /Script/Librarian.LibrarianPlayerInfo)
+  [LibrarianPlayerInfo]
+    prop Text_MaxBookNum : ObjectProperty
+    prop Text_CurrentBookNum : ObjectProperty
+    prop Text_MaxRowNum : ObjectProperty
+    prop Text_FinishRowNum : ObjectProperty
+    prop Text_HandingMaxNum : ObjectProperty
+    prop Text_HandingBookNum : ObjectProperty
+    prop Text_LookingItem : ObjectProperty
+    func SetHandingMaxNum(maxBookNum:IntProperty)
+    func SetHandingBookNum(bookNum:IntProperty)
+    func SetFinishRowNum(finishRowNum:IntProperty)
+    func SetCurrentBookNum(currentBookNum:IntProperty)
+    func LookingItemChanged(Item:ObjectProperty)
+    func InitInfo()
+  [BasicWidget]
+    prop ParentWidget : ObjectProperty
+    prop MenuList : ArrayProperty
+    prop SelectMenuIdx : IntProperty
+    prop OptionList : ArrayProperty
+    prop SelectOptionIdx : IntProperty
+    prop OptionLRList : ArrayProperty
+    prop SelectOptionLRIdx : IntProperty
+    func SelectOptionBPLR(oldIdx:IntProperty, newIdx:IntProperty)
+    func SelectOptionBP(oldIdx:IntProperty, newIdx:IntProperty)
+    func SelectMenuBP(oldIdx:IntProperty, newIdx:IntProperty)
+    func ResetOption()
+    func OnFocused()
+    func OnControllerChanged(IsGamePad:BoolProperty)
+    func ListScroll(Delta:FloatProperty)
+    func LevelLoaded()
+    func LanguageChanged(newLanguage:EnumProperty)
+    func ControllerChanged(IsGamePad:BoolProperty)
+    func ConfirmOption()
+    func ChangeButtonState(Button:ObjectProperty, isSelect:BoolProperty)
+    func CancelOption()
+  [UserWidget]
+    prop ColorAndOpacity : StructProperty
+    prop ColorAndOpacityDelegate : DelegateProperty
+    prop ForegroundColor : StructProperty
+    prop ForegroundColorDelegate : DelegateProperty
+    prop OnVisibilityChanged : MulticastInlineDelegateProperty
+    prop Padding : StructProperty
+    prop Priority : IntProperty
+    prop bIsFocusable : BoolProperty
+    prop bStopAction : BoolProperty
+    prop bAutomaticallyRegisterInputOnConstruction : BoolProperty
+    prop QueuedWidgetAnimationTransitions : ArrayProperty
+    prop ActiveSequencePlayers : ArrayProperty
+    prop AnimationTickManager : ObjectProperty
+    prop StoppedSequencePlayers : ArrayProperty
+    prop NamedSlotBindings : ArrayProperty
+    prop Extensions : ArrayProperty
+    prop WidgetTree : ObjectProperty
+    prop bHasScriptImplementedTick : BoolProperty
+    prop bHasScriptImplementedPaint : BoolProperty
+    prop TickFrequency : EnumProperty
+    prop DesiredFocusWidget : StructProperty
+    prop InputComponent : ObjectProperty
+    prop AnimationCallbacks : ArrayProperty
+    func UnregisterInputComponent()
+    func UnbindFromAnimationStarted(Animation:ObjectProperty, Delegate:DelegateProperty)
+    func UnbindFromAnimationFinished(Animation:ObjectProperty, Delegate:DelegateProperty)
+    func UnbindAllFromAnimationStarted(Animation:ObjectProperty)
+    func UnbindAllFromAnimationFinished(Animation:ObjectProperty)
+    func Tick(MyGeometry:StructProperty, InDeltaTime:FloatProperty)
+    func StopListeningForInputAction(ActionName:NameProperty, EventType:ByteProperty)
+    func StopListeningForAllInputActions()
+    func StopAnimationsAndLatentActions()
+    func StopAnimation(InAnimation:ObjectProperty)
+    func StopAllAnimations()
+    func SetPositionInViewport(position:StructProperty, bRemoveDPIScale:BoolProperty)
+    func SetPlaybackSpeed(InAnimation:ObjectProperty, PlaybackSpeed:FloatProperty)
+    func SetPadding(InPadding:StructProperty)
+    func SetOwningPlayer(LocalPlayerController:ObjectProperty)
+    func SetNumLoopsToPlay(InAnimation:ObjectProperty, NumLoopsToPlay:IntProperty)
+    func SetInputActionPriority(NewPriority:IntProperty)
+    func SetInputActionBlocking(bShouldBlock:BoolProperty)
+    func SetForegroundColor(InForegroundColor:StructProperty)
+    func SetDesiredSizeInViewport(Size:StructProperty)
+    func SetColorAndOpacity(InColorAndOpacity:StructProperty)
+    func SetAnimationCurrentTime(InAnimation:ObjectProperty, InTime:FloatProperty)
+    func SetAnchorsInViewport(Anchors:StructProperty)
+    func SetAlignmentInViewport(Alignment:StructProperty)
+    func ReverseAnimation(InAnimation:ObjectProperty)
+    func RemoveFromViewport()
+    func RemoveExtensions(InExtensionType:ClassProperty)
+    func RemoveExtension(InExtension:ObjectProperty)
+    func RegisterInputComponent()
+    func QueueStopAnimation(InAnimation:ObjectProperty)
+    func QueueStopAllAnimations()
+    func QueuePlayAnimationTimeRange(InAnimation:ObjectProperty, StartAtTime:FloatProperty, EndAtTime:FloatProperty, NumLoopsToPlay:IntProperty, PlayMode:ByteProperty, PlaybackSpeed:FloatProperty, bRestoreState:BoolProperty)
+    func QueuePlayAnimationReverse(InAnimation:ObjectProperty, PlaybackSpeed:FloatProperty, bRestoreState:BoolProperty)
+    func QueuePlayAnimationForward(InAnimation:ObjectProperty, PlaybackSpeed:FloatProperty, bRestoreState:BoolProperty)
+    func QueuePlayAnimation(InAnimation:ObjectProperty, StartAtTime:FloatProperty, NumLoopsToPlay:IntProperty, PlayMode:ByteProperty, PlaybackSpeed:FloatProperty, bRestoreState:BoolProperty)
+    func QueuePauseAnimation(InAnimation:ObjectProperty, ReturnValue:FloatProperty)
+    func PreConstruct(IsDesignTime:BoolProperty)
+    func PlaySound(SoundToPlay:ObjectProperty)
+    func PlayAnimationTimeRange(InAnimation:ObjectProperty, StartAtTime:FloatProperty, EndAtTime:FloatProperty, NumLoopsToPlay:IntProperty, PlayMode:ByteProperty, PlaybackSpeed:FloatProperty, bRestoreState:BoolProperty, ReturnValue:ObjectProperty)
+    func PlayAnimationReverse(InAnimation:ObjectProperty, PlaybackSpeed:FloatProperty, bRestoreState:BoolProperty, ReturnValue:ObjectProperty)
+    func PlayAnimationForward(InAnimation:ObjectProperty, PlaybackSpeed:FloatProperty, bRestoreState:BoolProperty, ReturnValue:ObjectProperty)
+    func PlayAnimation(InAnimation:ObjectProperty, StartAtTime:FloatProperty, NumLoopsToPlay:IntProperty, PlayMode:ByteProperty, PlaybackSpeed:FloatProperty, bRestoreState:BoolProperty, ReturnValue:ObjectProperty)
+    func PauseAnimation(InAnimation:ObjectProperty, ReturnValue:FloatProperty)
+    func OnTouchStarted(MyGeometry:StructProperty, InTouchEvent:StructProperty, ReturnValue:StructProperty)
+    func OnTouchMoved(MyGeometry:StructProperty, InTouchEvent:StructProperty, ReturnValue:StructProperty)
+    func OnTouchGesture(MyGeometry:StructProperty, GestureEvent:StructProperty, ReturnValue:StructProperty)
+    func OnTouchForceChanged(MyGeometry:StructProperty, InTouchEvent:StructProperty, ReturnValue:StructProperty)
+    func OnTouchEnded(MyGeometry:StructProperty, InTouchEvent:StructProperty, ReturnValue:StructProperty)
+    func OnRemovedFromFocusPath(InFocusEvent:StructProperty)
+    func OnPreviewMouseButtonDown(MyGeometry:StructProperty, MouseEvent:StructProperty, ReturnValue:StructProperty)
+    func OnPreviewKeyDown(MyGeometry:StructProperty, InKeyEvent:StructProperty, ReturnValue:StructProperty)
+    func OnPaint(Context:StructProperty)
+    func OnMouseWheel(MyGeometry:StructProperty, MouseEvent:StructProperty, ReturnValue:StructProperty)
+    func OnMouseMove(MyGeometry:StructProperty, MouseEvent:StructProperty, ReturnValue:StructProperty)
+    func OnMouseLeave(MouseEvent:StructProperty)
+    func OnMouseEnter(MyGeometry:StructProperty, MouseEvent:StructProperty)
+    func OnMouseCaptureLost()
+    func OnMouseButtonUp(MyGeometry:StructProperty, MouseEvent:StructProperty, ReturnValue:StructProperty)
+    func OnMouseButtonDown(MyGeometry:StructProperty, MouseEvent:StructProperty, ReturnValue:StructProperty)
+    func OnMouseButtonDoubleClick(InMyGeometry:StructProperty, InMouseEvent:StructProperty, ReturnValue:StructProperty)
+    func OnMotionDetected(MyGeometry:StructProperty, InMotionEvent:StructProperty, ReturnValue:StructProperty)
+    func OnKeyUp(MyGeometry:StructProperty, InKeyEvent:StructProperty, ReturnValue:StructProperty)
+    func OnKeyDown(MyGeometry:StructProperty, InKeyEvent:StructProperty, ReturnValue:StructProperty)
+    func OnKeyChar(MyGeometry:StructProperty, InCharacterEvent:StructProperty, ReturnValue:StructProperty)
+    func OnInitialized()
+    func OnFocusReceived(MyGeometry:StructProperty, InFocusEvent:StructProperty, ReturnValue:StructProperty)
+    func OnFocusLost(InFocusEvent:StructProperty)
+    func OnDrop(MyGeometry:StructProperty, PointerEvent:StructProperty, Operation:ObjectProperty, ReturnValue:BoolProperty)
+    func OnDragOver(MyGeometry:StructProperty, PointerEvent:StructProperty, Operation:ObjectProperty, ReturnValue:BoolProperty)
+    func OnDragLeave(PointerEvent:StructProperty, Operation:ObjectProperty)
+    func OnDragEnter(MyGeometry:StructProperty, PointerEvent:StructProperty, Operation:ObjectProperty)
+    func OnDragDetected(MyGeometry:StructProperty, PointerEvent:StructProperty, Operation:ObjectProperty)
+    func OnDragCancelled(PointerEvent:StructProperty, Operation:ObjectProperty)
+    func OnAnimationStarted(Animation:ObjectProperty)
+    func OnAnimationFinished(Animation:ObjectProperty)
+    func OnAnalogValueChanged(MyGeometry:StructProperty, InAnalogInputEvent:StructProperty, ReturnValue:StructProperty)
+    func OnAddedToFocusPath(InFocusEvent:StructProperty)
+    func ListenForInputAction(ActionName:NameProperty, EventType:ByteProperty, bConsume:BoolProperty, Callback:DelegateProperty)
+    func IsPlayingAnimation(ReturnValue:BoolProperty)
+    func IsListeningForInputAction(ActionName:NameProperty, ReturnValue:BoolProperty)
+    func IsInteractable(ReturnValue:BoolProperty)
+    func IsAnyAnimationPlaying(ReturnValue:BoolProperty)
+    func IsAnimationPlayingForward(InAnimation:ObjectProperty, ReturnValue:BoolProperty)
+    func IsAnimationPlaying(InAnimation:ObjectProperty, ReturnValue:BoolProperty)
+    func GetOwningPlayerPawn(ReturnValue:ObjectProperty)
+    func GetOwningPlayerCameraManager(ReturnValue:ObjectProperty)
+    func GetIsVisible(ReturnValue:BoolProperty)
+    func GetExtensions(ExtensionType:ClassProperty, ReturnValue:ArrayProperty)
+    func GetExtension(ExtensionType:ClassProperty, ReturnValue:ObjectProperty)
+    func GetAnimationCurrentTime(InAnimation:ObjectProperty, ReturnValue:FloatProperty)
+    func GetAnchorsInViewport(ReturnValue:StructProperty)
+    func GetAlignmentInViewport(ReturnValue:StructProperty)
+    func FlushAnimations()
+    func Destruct()
+    func Construct()
+    func CancelLatentActions()
+    func BindToAnimationStarted(Animation:ObjectProperty, Delegate:DelegateProperty)
+    func BindToAnimationFinished(Animation:ObjectProperty, Delegate:DelegateProperty)
+    func BindToAnimationEvent(Animation:ObjectProperty, Delegate:DelegateProperty, AnimationEvent:EnumProperty, UserTag:NameProperty)
+    func AddToViewport(ZOrder:IntProperty)
+    func AddToPlayerScreen(ZOrder:IntProperty, ReturnValue:BoolProperty)
+    func AddExtension(InExtensionType:ClassProperty, ReturnValue:ObjectProperty)
+  [Widget]
+    prop Slot : ObjectProperty
+    prop bIsEnabledDelegate : DelegateProperty
+    prop ToolTipTextDelegate : DelegateProperty
+    prop ToolTipText : TextProperty
+    prop ToolTipWidget : ObjectProperty
+    prop ToolTipWidgetDelegate : DelegateProperty
+    prop VisibilityDelegate : DelegateProperty
+    prop RenderTransform : StructProperty
+    prop RenderTransformPivot : StructProperty
+    prop FlowDirectionPreference : EnumProperty
+    prop bIsVariable : BoolProperty
+    prop bCreatedByConstructionScript : BoolProperty
+    prop bIsEnabled : BoolProperty
+    prop bOverride_Cursor : BoolProperty
+    prop bIsVolatile : BoolProperty
+    prop Cursor : ByteProperty
+    prop Clipping : EnumProperty
+    prop Visibility : EnumProperty
+    prop PixelSnapping : EnumProperty
+    prop RenderOpacity : FloatProperty
+    prop AccessibleWidgetData : ObjectProperty
+    prop Navigation : ObjectProperty
+    prop NativeBindings : ArrayProperty
+    func SetVisibility(InVisibility:EnumProperty)
+    func SetUserFocus(PlayerController:ObjectProperty)
+    func SetToolTipText(InToolTipText:TextProperty)
+    func SetToolTip(Widget:ObjectProperty)
+    func SetRenderTranslation(Translation:StructProperty)
+    func SetRenderTransformPivot(Pivot:StructProperty)
+    func SetRenderTransformAngle(Angle:FloatProperty)
+    func SetRenderTransform(InTransform:StructProperty)
+    func SetRenderShear(Shear:StructProperty)
+    func SetRenderScale(Scale:StructProperty)
+    func SetRenderOpacity(InOpacity:FloatProperty)
+    func SetNavigationRuleExplicit(Direction:EnumProperty, InWidget:ObjectProperty)
+    func SetNavigationRuleCustomBoundary(Direction:EnumProperty, InCustomDelegate:DelegateProperty)
+    func SetNavigationRuleCustom(Direction:EnumProperty, InCustomDelegate:DelegateProperty)
+    func SetNavigationRuleBase(Direction:EnumProperty, Rule:EnumProperty)
+    func SetNavigationRule(Direction:EnumProperty, Rule:EnumProperty, WidgetToFocus:NameProperty)
+    func SetKeyboardFocus()
+    func SetIsEnabled(bInIsEnabled:BoolProperty)
+    func SetFocus()
+    func SetCursor(InCursor:ByteProperty)
+    func SetClipping(InClipping:EnumProperty)
+    func SetAllNavigationRules(Rule:EnumProperty, WidgetToFocus:NameProperty)
+    func ResetCursor()
+    func RemoveFromParent()
+    func OnReply__DelegateSignature(ReturnValue:StructProperty)
+    func OnPointerEvent__DelegateSignature(MyGeometry:StructProperty, MouseEvent:StructProperty, ReturnValue:StructProperty)
+    func K2_RemoveFieldValueChangedDelegate(FieldId:StructProperty, Delegate:DelegateProperty)
+    func K2_BroadcastFieldValueChanged(FieldId:StructProperty)
+    func K2_AddFieldValueChangedDelegate(FieldId:StructProperty, Delegate:DelegateProperty)
+    func IsVisible(ReturnValue:BoolProperty)
+    func IsRendered(ReturnValue:BoolProperty)
+    func IsInViewport(ReturnValue:BoolProperty)
+    func IsHovered(ReturnValue:BoolProperty)
+    func InvalidateLayoutAndVolatility()
+    func HasUserFocusedDescendants(PlayerController:ObjectProperty, ReturnValue:BoolProperty)
+    func HasUserFocus(PlayerController:ObjectProperty, ReturnValue:BoolProperty)
+    func HasMouseCaptureByUser(UserIndex:IntProperty, PointerIndex:IntProperty, ReturnValue:BoolProperty)
+    func HasMouseCapture(ReturnValue:BoolProperty)
+    func HasKeyboardFocus(ReturnValue:BoolProperty)
+    func HasFocusedDescendants(ReturnValue:BoolProperty)
+    func HasAnyUserFocus(ReturnValue:BoolProperty)
+    func GetWidget__DelegateSignature(ReturnValue:ObjectProperty)
+    func GetVisibility(ReturnValue:EnumProperty)
+    func GetTickSpaceGeometry(ReturnValue:StructProperty)
+    func GetText__DelegateSignature(ReturnValue:TextProperty)
+    func GetSlateVisibility__DelegateSignature(ReturnValue:EnumProperty)
+    func GetSlateColor__DelegateSignature(ReturnValue:StructProperty)
+    func GetSlateBrush__DelegateSignature(ReturnValue:StructProperty)
+    func GetRenderTransformAngle(ReturnValue:FloatProperty)
+    func GetRenderOpacity(ReturnValue:FloatProperty)
+    func GetParent(ReturnValue:ObjectProperty)
+    func GetPaintSpaceGeometry(ReturnValue:StructProperty)
+    func GetOwningPlayer(ReturnValue:ObjectProperty)
+    func GetOwningLocalPlayer(ReturnValue:ObjectProperty)
+    func GetMouseCursor__DelegateSignature(ReturnValue:ByteProperty)
+    func GetLinearColor__DelegateSignature(ReturnValue:StructProperty)
+    func GetIsEnabled(ReturnValue:BoolProperty)
+    func GetInt32__DelegateSignature(ReturnValue:IntProperty)
+    func GetGameInstance(ReturnValue:ObjectProperty)
+    func GetFloat__DelegateSignature(ReturnValue:FloatProperty)
+    func GetDesiredSize(ReturnValue:StructProperty)
+    func GetClipping(ReturnValue:EnumProperty)
+    func GetCheckBoxState__DelegateSignature(ReturnValue:EnumProperty)
+    func GetCachedGeometry(ReturnValue:StructProperty)
+    func GetBool__DelegateSignature(ReturnValue:BoolProperty)
+    func GetAccessibleText(ReturnValue:TextProperty)
+    func GetAccessibleSummaryText(ReturnValue:TextProperty)
+    func GenerateWidgetForString__DelegateSignature(Item:StrProperty, ReturnValue:ObjectProperty)
+    func GenerateWidgetForObject__DelegateSignature(Item:ObjectProperty, ReturnValue:ObjectProperty)
+    func ForceVolatile(bForce:BoolProperty)
+    func ForceLayoutPrepass()
+  [Visual]
+## BP_GrabbingBook_C  (BlueprintGeneratedClass /Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C)
+  [BP_GrabbingBook_C]
+    prop UberGraphFrame : StructProperty
+    prop SM_Book_1 : ObjectProperty
+    prop Scene1 : ObjectProperty
+    prop NS_MagicTrail_01 : ObjectProperty
+    prop GoToPath_Alpha_48533E454F9A782F82059089723E3E23 : FloatProperty
+    prop GoToPath__Direction_48533E454F9A782F82059089723E3E23 : ByteProperty
+    prop GoToPath : ObjectProperty
+    prop FadeEffect_ScaleAlpha_98707DB84ACCB25B026484A3F89C7AB1 : FloatProperty
+    prop FadeEffect_FadeAlpha_98707DB84ACCB25B026484A3F89C7AB1 : FloatProperty
+    prop FadeEffect__Direction_98707DB84ACCB25B026484A3F89C7AB1 : ByteProperty
+    prop FadeEffect : ObjectProperty
+    prop ToCenterPoint_LerpAlpha_E2F6C6A54E5477B668A17CBB81C1F01A : FloatProperty
+    prop ToCenterPoint__Direction_E2F6C6A54E5477B668A17CBB81C1F01A : ByteProperty
+    prop ToCenterPoint : ObjectProperty
+    prop RotateFromCenter_rotateAlpha_F3A245A64C43D3233DDE6980DEDFD085 : FloatProperty
+    prop RotateFromCenter__Direction_F3A245A64C43D3233DDE6980DEDFD085 : ByteProperty
+    prop RotateFromCenter : ObjectProperty
+    prop CorrectEffect_Success__011AA8744164D2DF4B0833A10B884697 : FloatProperty
+    prop CorrectEffect__Direction_011AA8744164D2DF4B0833A10B884697 : ByteProperty
+    prop CorrectEffect : ObjectProperty
+    prop BezierCurveMove_Alpha_5F27E5184F38A7C3B6A5A683F1FFBCE0 : FloatProperty
+    prop BezierCurveMove__Direction_5F27E5184F38A7C3B6A5A683F1FFBCE0 : ByteProperty
+    prop BezierCurveMove : ObjectProperty
+    prop ToBookCase_Alpha_3E8239254E602E765E9E559522529307 : FloatProperty
+    prop ToBookCase__Direction_3E8239254E602E765E9E559522529307 : ByteProperty
+    prop ToBookCase : ObjectProperty
+    prop BookMatInst : ObjectProperty
+    prop BookNumMatInst : ObjectProperty
+    prop BookTitleMatInst : ObjectProperty
+    prop MovingCount : IntProperty
+    prop StopCount : IntProperty
+    prop isPreview : BoolProperty
+    prop HighLightMaterial : ObjectProperty
+    prop BezierCurveOffset : DoubleProperty
+    prop NeedPlayCorrectEffect : BoolProperty
+    prop IsOnGround : BoolProperty
+    prop Radius : DoubleProperty
+    prop Is Abs Correct : BoolProperty
+    prop MoveSpacePlayRate : DoubleProperty
+    prop Rotate Comp : ObjectProperty
+    prop Axis : StructProperty
+    prop MoveToPlayerAlpha : DoubleProperty
+    prop RotateAngle : DoubleProperty
+    prop Teleporting : BoolProperty
+    prop HISMController : ObjectProperty
+    prop MovingPath : ObjectProperty
+    prop StartLength : DoubleProperty
+    prop BookDonePlace : MulticastInlineDelegateProperty
+    prop MovingIndex : IntProperty
+    func GetRotateInFrontTransform(AngleDeg:FloatProperty, PreLocation:StructProperty, ReturnValue:StructProperty, CallFunc_Conv_DoubleToVector_ReturnValue:StructProperty, CallFunc_Normal_ReturnValue:StructProperty, CallFunc_GetOwner_ReturnValue:ObjectProperty, CallFunc_GetForwardVector_ReturnValue:StructProperty, CallFunc_K2_GetActorLocation_ReturnValue:StructProperty, CallFunc_Multiply_VectorVector_ReturnValue:StructProperty, CallFunc_MakeVector_ReturnValue:StructProperty, CallFunc_RotateAngleAxis_ReturnValue:StructProperty, CallFunc_Normal_ReturnValue_1:StructProperty, CallFunc_Add_VectorVector_ReturnValue:StructProperty, CallFunc_Add_VectorVector_ReturnValue_1:StructProperty, CallFunc_Subtract_VectorVector_ReturnValue:StructProperty, CallFunc_Normal_ReturnValue_2:StructProperty, CallFunc_Cross_VectorVector_ReturnValue:StructProperty, CallFunc_Cross_VectorVector_ReturnValue_1:StructProperty, CallFunc_MakeRotationFromAxes_ReturnValue:StructProperty, CallFunc_MakeTransform_ReturnValue:StructProperty)
+    func TickRotateInFrontOfPlayer(DeltaSeconds:DoubleProperty, CallFunc_K2_GetActorLocation_ReturnValue:StructProperty, CallFunc_Multiply_DoubleDouble_ReturnValue:DoubleProperty, CallFunc_GetOwner_ReturnValue:ObjectProperty, CallFunc_GetRotateInFrontTransform_ReturnValue:StructProperty, CallFunc_K2_GetActorLocation_ReturnValue_1:StructProperty, CallFunc_BreakTransform_Location:StructProperty, CallFunc_BreakTransform_Rotation:StructProperty, CallFunc_BreakTransform_Scale:StructProperty, CallFunc_GetForwardVector_ReturnValue:StructProperty, CallFunc_MakeVector_ReturnValue:StructProperty, CallFunc_Normal_ReturnValue:StructProperty, CallFunc_RotateAngleAxis_ReturnValue:StructProperty, CallFunc_IsValid_ReturnValue:BoolProperty, CallFunc_K2_GetActorLocation_ReturnValue_2:StructProperty, CallFunc_K2_GetActorRotation_ReturnValue:StructProperty, CallFunc_VInterpTo_ReturnValue:StructProperty, CallFunc_RInterpTo_ReturnValue:StructProperty, CallFunc_K2_SetActorLocationAndRotation_SweepHitResult:StructProperty, CallFunc_K2_SetActorLocationAndRotation_ReturnValue:BoolProperty, CallFunc_Add_DoubleDouble_ReturnValue:DoubleProperty, CallFunc_Percent_FloatFloat_ReturnValue:DoubleProperty, CallFunc_Add_DoubleDouble_ReturnValue_1:DoubleProperty, CallFunc_Less_DoubleDouble_ReturnValue:BoolProperty, CallFunc_FMin_ReturnValue:DoubleProperty, CallFunc_Conv_DoubleToVector_ReturnValue:StructProperty, CallFunc_Multiply_VectorVector_ReturnValue:StructProperty, CallFunc_IsValid_ReturnValue_1:BoolProperty, CallFunc_Add_VectorVector_ReturnValue:StructProperty, CallFunc_Add_VectorVector_ReturnValue_1:StructProperty, CallFunc_GetRotateInFrontTransform_ReturnValue_1:StructProperty, CallFunc_TLerp_ReturnValue:StructProperty, CallFunc_K2_SetActorTransform_SweepHitResult:StructProperty, CallFunc_K2_SetActorTransform_ReturnValue:BoolProperty, CallFunc_RInterpTo_DeltaTime_ImplicitCast:FloatProperty, CallFunc_VInterpTo_DeltaTime_ImplicitCast:FloatProperty, CallFunc_GetRotateInFrontTransform_AngleDeg_ImplicitCast:FloatProperty, CallFunc_TLerp_Alpha_ImplicitCast:FloatProperty)
+    func IsSimulatePhysics(ReturnValue:BoolProperty, CallFunc_IsSimulatingPhysics_ReturnValue:BoolProperty)
+    func GetRotatAxisLocation(AngleDeg:FloatProperty, ReturnValue:StructProperty, CallFunc_Add_DoubleDouble_ReturnValue:DoubleProperty, CallFunc_Multiply_DoubleDouble_ReturnValue:DoubleProperty, CallFunc_DegSin_ReturnValue:DoubleProperty, CallFunc_MapRangeClamped_ReturnValue:DoubleProperty, CallFunc_Multiply_DoubleDouble_ReturnValue_1:DoubleProperty, CallFunc_MakeVector_ReturnValue:StructProperty, CallFunc_RotateAngleAxis_ReturnValue:StructProperty, CallFunc_Add_DoubleDouble_B_ImplicitCast:DoubleProperty)
+    func CanBeGrab(ReturnValue:BoolProperty, CallFunc_IsValid_ReturnValue:BoolProperty, CallFunc_IsValid_ReturnValue_1:BoolProperty, CallFunc_BooleanOR_ReturnValue:BoolProperty, CallFunc_Not_PreBool_ReturnValue:BoolProperty)
+    func UserConstructionScript(CallFunc_CreateDynamicMaterialInstance_ReturnValue:ObjectProperty, CallFunc_CreateDynamicMaterialInstance_ReturnValue_1:ObjectProperty, CallFunc_CreateDynamicMaterialInstance_ReturnValue_2:ObjectProperty, CallFunc_CreateDynamicMaterialInstance_ReturnValue_3:ObjectProperty, CallFunc_GetLocalBounds_Min:StructProperty, CallFunc_GetLocalBounds_Max:StructProperty, CallFunc_BreakVector_X:DoubleProperty, CallFunc_BreakVector_Y:DoubleProperty, CallFunc_BreakVector_Z:DoubleProperty, CallFunc_Multiply_DoubleDouble_ReturnValue:DoubleProperty, K2Node_VariableSet_Height_ImplicitCast:FloatProperty)
+    func ToBookCase__FinishedFunc()
+    func ToBookCase__UpdateFunc()
+    func BezierCurveMove__FinishedFunc()
+    func BezierCurveMove__UpdateFunc()
+    func CorrectEffect__FinishedFunc()
+    func CorrectEffect__UpdateFunc()
+    func RotateFromCenter__FinishedFunc()
+    func RotateFromCenter__UpdateFunc()
+    func ToCenterPoint__FinishedFunc()
+    func ToCenterPoint__UpdateFunc()
+    func FadeEffect__FinishedFunc()
+    func FadeEffect__UpdateFunc()
+    func GoToPath__FinishedFunc()
+    func GoToPath__UpdateFunc()
+    func ReceiveBeginPlay()
+    func ReceiveTick(DeltaSeconds:FloatProperty)
+    func SetSimulate(IsSimulate:BoolProperty)
+    func MoveToBookCase(TargetTransform:StructProperty, AttchedActor:ObjectProperty)
+    func DetachActor()
+    func GrabFromPlayer()
+    func OnOrderChange(isTop:BoolProperty)
+    func SetNewMesh(NewMesh:ObjectProperty)
+    func Cancel()
+    func ToggleSameTypeEffect(IsOn:BoolProperty)
+    func MoveToCaseWithSkill(TargetTransform:StructProperty, AttachedActor:ObjectProperty, BezierPointOffset:DoubleProperty, isPop:BoolProperty)
+    func Correct(IsAbsCorrect:BoolProperty)
+    func RefreshInfo()
+    func ReceiveHit(MyComp:ObjectProperty, Other:ObjectProperty, OtherComp:ObjectProperty, bSelfMoved:BoolProperty, HitLocation:StructProperty, HitNormal:StructProperty, NormalImpulse:StructProperty, Hit:StructProperty)
+    func MoveToSpaceArea(Index:IntProperty)
+    func RotateInHand(RotateComp:ObjectProperty)
+    func StopRotateInHand()
+    func AddImpulse(Collision:ObjectProperty)
+    func TeleportEffect(NewTransform:StructProperty)
+    func SetActorVisible(IsVisible:BoolProperty)
+    func ToggleMeshEffectBP(IsSelected:BoolProperty)
+    func SpawnBehindPlayer(idx:IntProperty)
+    func SetBookInfo(Info:StructProperty)
+    func HoldCancel(isReachGround:BoolProperty)
+    func ExecuteUbergraph_BP_GrabbingBook(EntryPoint:IntProperty, Temp_bool_Variable:BoolProperty, Temp_byte_Variable:ByteProperty, Temp_byte_Variable_1:ByteProperty, CallFunc_Conv_DoubleToVector_ReturnValue:StructProperty, CallFunc_MapRangeClamped_ReturnValue:DoubleProperty, CallFunc_MakeTransform_ReturnValue:StructProperty, CallFunc_K2_SetActorTransform_SweepHitResult:StructProperty, CallFunc_K2_SetActorTransform_ReturnValue:BoolProperty, CallFunc_GetTitleMaterial_titleTexture:ObjectProperty, CallFunc_MakeTransform_ReturnValue_1:StructProperty, K2Node_Event_DeltaSeconds:FloatProperty, K2Node_Event_IsSimulate:BoolProperty, CallFunc_K2_GetComponentToWorld_ReturnValue:StructProperty, CallFunc_BreakTransform_Location:StructProperty, CallFunc_BreakTransform_Rotation:StructProperty, CallFunc_BreakTransform_Scale:StructProperty, CallFunc_K2_SetRelativeTransform_SweepHitResult:StructProperty, CallFunc_MakeTransform_ReturnValue_2:StructProperty, CallFunc_K2_SetActorTransform_SweepHitResult_1:StructProperty, CallFunc_K2_SetActorTransform_ReturnValue_1:BoolProperty, CallFunc_K2_AttachToComponent_ReturnValue:BoolProperty, CallFunc_GetTransform_ReturnValue:StructProperty, CallFunc_BreakTransform_Location_1:StructProperty, CallFunc_BreakTransform_Rotation_1:StructProperty, CallFunc_BreakTransform_Scale_1:StructProperty, CallFunc_K2_ProjectPointToNavigation_ProjectedLocation:StructProperty, CallFunc_K2_ProjectPointToNavigation_ReturnValue:BoolProperty, CallFunc_GetComponentVelocity_ReturnValue:StructProperty, CallFunc_VSize_ReturnValue:DoubleProperty, CallFunc_IsSimulatingPhysics_ReturnValue:BoolProperty, CallFunc_EqualEqual_DoubleDouble_ReturnValue:BoolProperty, K2Node_CustomEvent_TargetTransform_1:StructProperty, K2Node_CustomEvent_AttchedActor:ObjectProperty, CallFunc_IsValid_ReturnValue:BoolProperty, CallFunc_GetTransform_ReturnValue_1:StructProperty, CallFunc_TLerp_ReturnValue:StructProperty, CallFunc_K2_SetActorTransform_SweepHitResult_2:StructProperty, CallFunc_K2_SetActorTransform_ReturnValue_2:BoolProperty, CallFunc_GetTransform_ReturnValue_2:StructProperty, K2Node_DynamicCast_AsBP_Book_Case:ObjectProperty, K2Node_DynamicCast_bSuccess:BoolProperty, Temp_int_Loop_Counter_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, CallFunc_Lerp_ReturnValue:DoubleProperty, K2Node_Event_isTop:BoolProperty, CallFunc_GetAllActorsOfClass_OutActors:ArrayProperty, CallFunc_Array_Length_ReturnValue:IntProperty, K2Node_CustomEvent_NewMesh:ObjectProperty, CallFunc_IsSkillActivated_ReturnValue:BoolProperty, CallFunc_CreateDynamicMaterialInstance_ReturnValue:ObjectProperty, CallFunc_CreateDynamicMaterialInstance_ReturnValue_1:ObjectProperty, Temp_int_Array_Index_Variable:IntProperty, CallFunc_GetMaterials_ReturnValue:ArrayProperty, CallFunc_GetMaterial_ReturnValue:ObjectProperty, CallFunc_Array_Length_ReturnValue_1:IntProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty, CallFunc_SetStaticMesh_ReturnValue:BoolProperty, CallFunc_Conv_DoubleToVector_ReturnValue_1:StructProperty, CallFunc_NotEqual_ObjectObject_ReturnValue:BoolProperty, CallFunc_K2_SetActorTransform_SweepHitResult_3:StructProperty, CallFunc_K2_SetActorTransform_ReturnValue_3:BoolProperty, CallFunc_GetPlayerController_ReturnValue:ObjectProperty, CallFunc_Conv_DoubleToVector_ReturnValue_2:StructProperty, CallFunc_GetControlRotation_ReturnValue:StructProperty, CallFunc_GetPlayerPawn_ReturnValue:ObjectProperty, CallFunc_Conv_RotatorToVector_ReturnValue:StructProperty, K2Node_DynamicCast_AsGeneral_Character_Base:ObjectProperty, K2Node_DynamicCast_bSuccess_1:BoolProperty, CallFunc_BreakVector_X:DoubleProperty, CallFunc_BreakVector_Y:DoubleProperty, CallFunc_BreakVector_Z:DoubleProperty, CallFunc_GetActorForwardVector_ReturnValue:StructProperty, CallFunc_Add_DoubleDouble_ReturnValue:DoubleProperty, CallFunc_GetTransform_ReturnValue_3:StructProperty, CallFunc_MakeVector_ReturnValue:StructProperty, CallFunc_BreakTransform_Location_2:StructProperty, CallFunc_BreakTransform_Rotation_2:StructProperty, CallFunc_BreakTransform_Scale_2:StructProperty, CallFunc_GetVelocity_ReturnValue:StructProperty, Temp_real_Variable:DoubleProperty, Temp_real_Variable_1:DoubleProperty, Temp_bool_Variable_1:BoolProperty, CallFunc_Greater_IntInt_ReturnValue:BoolProperty, CallFunc_Add_IntInt_ReturnValue_1:IntProperty, Temp_int_Array_Index_Variable_1:IntProperty, CallFunc_Add_IntInt_ReturnValue_2:IntProperty, CallFunc_Array_Get_Item:ObjectProperty, CallFunc_IsValid_ReturnValue_1:BoolProperty, CallFunc_IsCorrectBookCase_ReturnValue:BoolProperty, CallFunc_GetGameInstanceSubsystem_ReturnValue:ObjectProperty, CallFunc_K2_GetActorLocation_ReturnValue:StructProperty, CallFunc_BooleanOR_ReturnValue:BoolProperty, Temp_int_Loop_Counter_Variable_1:IntProperty, CallFunc_Less_IntInt_ReturnValue_1:BoolProperty, CallFunc_Add_IntInt_ReturnValue_3:IntProperty, K2Node_Event_isOn:BoolProperty, CallFunc_IsValid_ReturnValue_2:BoolProperty, CallFunc_IsValid_ReturnValue_3:BoolProperty, CallFunc_BooleanOR_ReturnValue_1:BoolProperty, CallFunc_Not_PreBool_ReturnValue:BoolProperty, CallFunc_BooleanAND_ReturnValue:BoolProperty, CallFunc_IsValid_ReturnValue_4:BoolProperty, K2Node_CustomEvent_TargetTransform:StructProperty, K2Node_CustomEvent_AttachedActor:ObjectProperty, K2Node_CustomEvent_BezierPointOffset:DoubleProperty, K2Node_CustomEvent_IsPop:BoolProperty, CallFunc_GetTransform_ReturnValue_4:StructProperty, CallFunc_K2_SetActorTransform_SweepHitResult_4:StructProperty, CallFunc_K2_SetActorTransform_ReturnValue_4:BoolProperty, CallFunc_BreakTransform_Location_3:StructProperty, CallFunc_BreakTransform_Rotation_3:StructProperty, CallFunc_BreakTransform_Scale_3:StructProperty, CallFunc_BreakTransform_Location_4:StructProperty, CallFunc_BreakTransform_Rotation_4:StructProperty, CallFunc_BreakTransform_Scale_4:StructProperty, CallFunc_BreakVector_X_1:DoubleProperty, CallFunc_BreakVector_Y_1:DoubleProperty, CallFunc_BreakVector_Z_1:DoubleProperty, CallFunc_GetRightVector_ReturnValue:StructProperty, CallFunc_BreakVector_X_2:DoubleProperty, CallFunc_BreakVector_Y_2:DoubleProperty, CallFunc_BreakVector_Z_2:DoubleProperty, CallFunc_MakeTransform_ReturnValue_3:StructProperty, CallFunc_Add_DoubleDouble_ReturnValue_1:DoubleProperty, CallFunc_Divide_DoubleDouble_ReturnValue:DoubleProperty, CallFunc_GetTransform_ReturnValue_5:StructProperty, CallFunc_MakeVector_ReturnValue_1:StructProperty, CallFunc_GetGameMode_ReturnValue:ObjectProperty, CallFunc_Conv_DoubleToVector_ReturnValue_3:StructProperty, K2Node_DynamicCast_AsLibrarian_Game_Mode:ObjectProperty, K2Node_DynamicCast_bSuccess_2:BoolProperty, CallFunc_Multiply_VectorVector_ReturnValue:StructProperty, CallFunc_MakeLiteralText_ReturnValue:TextProperty, CallFunc_Add_VectorVector_ReturnValue:StructProperty, K2Node_MakeStruct_BezierCurve:StructProperty, K2Node_CustomEvent_IsAbsCorrect:BoolProperty, K2Node_Event_MyComp:ObjectProperty, K2Node_Event_Other:ObjectProperty, K2Node_Event_OtherComp:ObjectProperty, K2Node_Event_bSelfMoved:BoolProperty, K2Node_Event_HitLocation:StructProperty, K2Node_Event_HitNormal:StructProperty, K2Node_Event_NormalImpulse:StructProperty, K2Node_Event_Hit:StructProperty, CallFunc_GetComponentVelocity_ReturnValue_1:StructProperty, CallFunc_EqualEqual_ObjectObject_ReturnValue:BoolProperty, CallFunc_VSize_ReturnValue_1:DoubleProperty, CallFunc_Less_DoubleDouble_ReturnValue:BoolProperty, CallFunc_IsSimulatingPhysics_ReturnValue_1:BoolProperty, CallFunc_BooleanAND_ReturnValue_1:BoolProperty, CallFunc_GetGameMode_ReturnValue_1:ObjectProperty, K2Node_DynamicCast_AsLibrarian_Game_Mode_1:ObjectProperty, K2Node_DynamicCast_bSuccess_3:BoolProperty, K2Node_Event_index:IntProperty, CallFunc_Conv_IntToDouble_ReturnValue:DoubleProperty, Temp_bool_Variable_2:BoolProperty, CallFunc_Conv_IntToDouble_ReturnValue_1:DoubleProperty, CallFunc_Divide_DoubleDouble_ReturnValue_1:DoubleProperty, CallFunc_RandomFloatInRange_ReturnValue:DoubleProperty, CallFunc_Lerp_ReturnValue_1:DoubleProperty, CallFunc_GetTransform_ReturnValue_6:StructProperty, CallFunc_Conv_DoubleToVector_ReturnValue_4:StructProperty, CallFunc_BreakTransform_Location_5:StructProperty, CallFunc_BreakTransform_Rotation_5:StructProperty, CallFunc_BreakTransform_Scale_5:StructProperty, CallFunc_BreakTransform_Location_6:StructProperty, CallFunc_BreakTransform_Rotation_6:StructProperty, CallFunc_BreakTransform_Scale_6:StructProperty, CallFunc_GetForwardVector_ReturnValue:StructProperty, CallFunc_IsValid_ReturnValue_5:BoolProperty, CallFunc_Multiply_VectorVector_ReturnValue_1:StructProperty, CallFunc_Add_VectorVector_ReturnValue_1:StructProperty, CallFunc_BreakVector_X_3:DoubleProperty, CallFunc_BreakVector_Y_3:DoubleProperty, CallFunc_BreakVector_Z_3:DoubleProperty, CallFunc_MakeVector_ReturnValue_2:StructProperty, CallFunc_GetGameInstance_ReturnValue:ObjectProperty, K2Node_DynamicCast_AsLibrarian_Game_Instance_Base:ObjectProperty, K2Node_DynamicCast_bSuccess_4:BoolProperty, CallFunc_Conv_IntToString_ReturnValue:StrProperty, CallFunc_MapRangeClamped_ReturnValue_1:DoubleProperty, CallFunc_Conv_StringToName_ReturnValue:NameProperty, CallFunc_GetDataTableRowFromName_OutRow:StructProperty, CallFunc_GetDataTableRowFromName_ReturnValue:BoolProperty, CallFunc_IsValid_ReturnValue_6:BoolProperty, CallFunc_LibraryDataToInfo_info:StructProperty, CallFunc_GetTransform_ReturnValue_7:StructProperty, CallFunc_Multiply_DoubleDouble_ReturnValue:DoubleProperty, CallFunc_GetRotatAxisLocation_ReturnValue:StructProperty, CallFunc_Subtract_VectorVector_ReturnValue:StructProperty, CallFunc_Conv_VectorToRotator_ReturnValue:StructProperty, CallFunc_IsValid_ReturnValue_7:BoolProperty, CallFunc_MakeTransform_ReturnValue_4:StructProperty, CallFunc_K2_SetActorTransform_SweepHitResult_5:StructProperty, CallFunc_K2_SetActorTransform_ReturnValue_5:BoolProperty, Temp_int_Variable:IntProperty, CallFunc_GetGameInstance_ReturnValue_1:ObjectProperty, CallFunc_LessEqual_IntInt_ReturnValue:BoolProperty, K2Node_DynamicCast_AsLibrarian_Game_Instance_Base_1:ObjectProperty, K2Node_DynamicCast_bSuccess_5:BoolProperty, CallFunc_EqualEqual_ByteByte_ReturnValue:BoolProperty, CallFunc_GetGameMode_ReturnValue_2:ObjectProperty, CallFunc_GetRotatAxisLocation_ReturnValue_1:StructProperty, K2Node_DynamicCast_AsLibrarian_Game_Mode_2:ObjectProperty, K2Node_DynamicCast_bSuccess_6:BoolProperty, K2Node_MakeStruct_BezierCurve_1:StructProperty, CallFunc_EvaluateBezierCurve_ReturnValue:StructProperty, CallFunc_Subtract_VectorVector_ReturnValue_1:StructProperty, CallFunc_EqualEqual_IntInt_ReturnValue:BoolProperty, CallFunc_Conv_VectorToRotator_ReturnValue_1:StructProperty, CallFunc_GetRotatAxisLocation_ReturnValue_2:StructProperty, CallFunc_Subtract_VectorVector_ReturnValue_2:StructProperty, CallFunc_Multiply_DoubleDouble_ReturnValue_1:DoubleProperty, CallFunc_Conv_VectorToRotator_ReturnValue_2:StructProperty, CallFunc_RLerp_ReturnValue:StructProperty, CallFunc_MakeTransform_ReturnValue_5:StructProperty, CallFunc_Multiply_DoubleDouble_ReturnValue_2:DoubleProperty, CallFunc_K2_SetActorTransform_SweepHitResult_6:StructProperty, CallFunc_K2_SetActorTransform_ReturnValue_6:BoolProperty, CallFunc_Divide_DoubleDouble_ReturnValue_2:DoubleProperty, CallFunc_TLerp_ReturnValue_1:StructProperty, CallFunc_Multiply_DoubleDouble_ReturnValue_3:DoubleProperty, CallFunc_BreakTransform_Location_7:StructProperty, CallFunc_BreakTransform_Rotation_7:StructProperty, CallFunc_BreakTransform_Scale_7:StructProperty, CallFunc_Multiply_DoubleDouble_ReturnValue_4:DoubleProperty, CallFunc_EvaluateBezierCurve_ReturnValue_1:StructProperty, CallFunc_MakeTransform_ReturnValue_6:StructProperty, CallFunc_K2_SetActorTransform_SweepHitResult_7:StructProperty, CallFunc_K2_SetActorTransform_ReturnValue_7:BoolProperty, K2Node_CustomEvent_RotateComp:ObjectProperty, CallFunc_RandomFloatInRange_ReturnValue_1:DoubleProperty, CallFunc_RandomFloatInRange_ReturnValue_2:DoubleProperty, CallFunc_RandomUnitVector_ReturnValue:StructProperty, CallFunc_BreakVector_X_4:DoubleProperty, CallFunc_BreakVector_Y_4:DoubleProperty, CallFunc_BreakVector_Z_4:DoubleProperty, CallFunc_MakeVector_ReturnValue_3:StructProperty, CallFunc_RandomBool_ReturnValue:BoolProperty, CallFunc_Normal_ReturnValue:StructProperty, K2Node_Select_Default:DoubleProperty, CallFunc_Multiply_DoubleDouble_ReturnValue_5:DoubleProperty, CallFunc_IsValid_ReturnValue_8:BoolProperty, CallFunc_GetTransform_ReturnValue_8:StructProperty, K2Node_CustomEvent_Collision:ObjectProperty, CallFunc_K2_GetComponentLocation_ReturnValue:StructProperty, CallFunc_K2_GetComponentLocation_ReturnValue_1:StructProperty, K2Node_CustomEvent_NewTransform:StructProperty, CallFunc_Subtract_VectorVector_ReturnValue_3:StructProperty, CallFunc_K2_SetActorTransform_SweepHitResult_8:StructProperty, CallFunc_K2_SetActorTransform_ReturnValue_8:BoolProperty, CallFunc_Normal_ReturnValue_1:StructProperty, CallFunc_CreateDynamicMaterialInstance_ReturnValue_2:ObjectProperty, CallFunc_Multiply_VectorVector_ReturnValue_2:StructProperty, K2Node_Event_IsVisible:BoolProperty, CallFunc_GetTransform_ReturnValue_9:StructProperty, CallFunc_Not_PreBool_ReturnValue_1:BoolProperty, K2Node_Select_Default_1:StructProperty, K2Node_Event_IsSelected:BoolProperty, CallFunc_IsValid_ReturnValue_9:BoolProperty, CallFunc_IsPlaying_ReturnValue:BoolProperty, Temp_bool_Variable_3:BoolProperty, CallFunc_IsSimulatingPhysics_ReturnValue_2:BoolProperty, K2Node_Select_Default_2:ObjectProperty, CallFunc_BooleanOR_ReturnValue_2:BoolProperty, CallFunc_GetMaterial_ReturnValue_1:ObjectProperty, CallFunc_IsValid_ReturnValue_10:BoolProperty, CallFunc_EqualEqual_ObjectObject_ReturnValue_1:BoolProperty, CallFunc_BooleanOR_ReturnValue_3:BoolProperty, CallFunc_GetPlayerPawn_ReturnValue_1:ObjectProperty, CallFunc_K2_GetActorLocation_ReturnValue_1:StructProperty, CallFunc_K2_GetActorLocation_ReturnValue_2:StructProperty, Temp_byte_Variable_2:EnumProperty, CallFunc_Subtract_VectorVector_ReturnValue_4:StructProperty, CallFunc_VSize_ReturnValue_2:DoubleProperty, CallFunc_Map_Find_Value:StructProperty, CallFunc_Map_Find_ReturnValue:BoolProperty, CallFunc_Less_DoubleDouble_ReturnValue_1:BoolProperty, K2Node_DynamicCast_AsSkill_Cool_Down:ObjectProperty, K2Node_DynamicCast_bSuccess_7:BoolProperty, K2Node_Select_Default_3:ByteProperty, CallFunc_EqualEqual_ByteByte_ReturnValue_1:BoolProperty, CallFunc_GetAllActorsOfClass_OutActors_1:ArrayProperty, CallFunc_BooleanAND_ReturnValue_2:BoolProperty, CallFunc_Array_Get_Item_1:ObjectProperty, CallFunc_BreakTransform_Location_8:StructProperty, CallFunc_BreakTransform_Rotation_8:StructProperty, CallFunc_BreakTransform_Scale_8:StructProperty, CallFunc_GetForwardVector_ReturnValue_1:StructProperty, CallFunc_BreakVector_X_5:DoubleProperty, CallFunc_BreakVector_Y_5:DoubleProperty, CallFunc_BreakVector_Z_5:DoubleProperty, CallFunc_Multiply_VectorVector_ReturnValue_3:StructProperty, CallFunc_MakeVector_ReturnValue_4:StructProperty, CallFunc_Add_VectorVector_ReturnValue_2:StructProperty, CallFunc_Conv_DoubleToVector_ReturnValue_5:StructProperty, CallFunc_IsValid_ReturnValue_11:BoolProperty, CallFunc_Multiply_VectorVector_ReturnValue_4:StructProperty, CallFunc_Add_VectorVector_ReturnValue_3:StructProperty, CallFunc_Subtract_VectorVector_ReturnValue_5:StructProperty, CallFunc_Normal_ReturnValue_2:StructProperty, CallFunc_Add_VectorVector_ReturnValue_4:StructProperty, CallFunc_GetLocationAtDistanceAlongSpline_ReturnValue:StructProperty, CallFunc_GetSplineLength_ReturnValue:FloatProperty, CallFunc_RandomFloatInRange_ReturnValue_3:DoubleProperty, CallFunc_GetTransformAtDistanceAlongSpline_ReturnValue:StructProperty, CallFunc_BreakTransform_Location_9:StructProperty, CallFunc_BreakTransform_Rotation_9:StructProperty, CallFunc_BreakTransform_Scale_9:StructProperty, CallFunc_IsValid_ReturnValue_12:BoolProperty, CallFunc_MakeVector_ReturnValue_5:StructProperty, CallFunc_TransformLocation_ReturnValue:StructProperty, K2Node_MakeStruct_BezierCurve_2:StructProperty, CallFunc_EvaluateBezierCurve_ReturnValue_2:StructProperty, CallFunc_RandomFloatInRange_ReturnValue_4:DoubleProperty, CallFunc_Subtract_VectorVector_ReturnValue_6:StructProperty, CallFunc_Conv_VectorToRotator_ReturnValue_3:StructProperty, CallFunc_K2_GetActorLocation_ReturnValue_3:StructProperty, CallFunc_RLerp_ReturnValue_1:StructProperty, CallFunc_Subtract_VectorVector_ReturnValue_7:StructProperty, CallFunc_MakeTransform_ReturnValue_7:StructProperty, CallFunc_VSize_ReturnValue_3:DoubleProperty, CallFunc_K2_SetActorTransform_SweepHitResult_9:StructProperty, CallFunc_K2_SetActorTransform_ReturnValue_9:BoolProperty, CallFunc_Divide_DoubleDouble_ReturnValue_3:DoubleProperty, CallFunc_Conv_DoubleToVector_ReturnValue_6:StructProperty, CallFunc_Divide_DoubleDouble_ReturnValue_4:DoubleProperty, CallFunc_Multiply_VectorVector_ReturnValue_5:StructProperty, CallFunc_Conv_DoubleToVector_ReturnValue_7:StructProperty, CallFunc_IsSimulatingPhysics_ReturnValue_3:BoolProperty, CallFunc_Multiply_VectorVector_ReturnValue_6:StructProperty, CallFunc_Add_VectorVector_ReturnValue_5:StructProperty, Temp_int_Variable_1:IntProperty, CallFunc_IsValid_ReturnValue_13:BoolProperty, CallFunc_GetShowingSameTypeIdx_ReturnValue:IntProperty, CallFunc_EqualEqual_IntInt_ReturnValue_1:BoolProperty, CallFunc_IsValid_ReturnValue_14:BoolProperty, CallFunc_GetShowingSameTypeIdx_ReturnValue_1:IntProperty, K2Node_CustomEvent_Idx:IntProperty, CallFunc_EqualEqual_IntInt_ReturnValue_2:BoolProperty, CallFunc_Conv_IntToDouble_ReturnValue_2:DoubleProperty, CallFunc_MakeLiteralDouble_ReturnValue:DoubleProperty, CallFunc_Multiply_DoubleDouble_ReturnValue_6:DoubleProperty, CallFunc_IsValid_ReturnValue_15:BoolProperty, CallFunc_IsValid_ReturnValue_16:BoolProperty, CallFunc_BooleanOR_ReturnValue_4:BoolProperty, K2Node_Event_info:StructProperty, CallFunc_UpdateBookMaterialParameter_matInst:ArrayProperty, CallFunc_K2_GetTextureParameterValue_ReturnValue:ObjectProperty, CallFunc_Array_Get_Item_2:ObjectProperty, CallFunc_Array_Get_Item_3:ObjectProperty, CallFunc_Array_Get_Item_4:ObjectProperty, CallFunc_GetGameInstance_ReturnValue_2:ObjectProperty, Temp_object_Variable:ObjectProperty, K2Node_DynamicCast_AsBP_Librarian_Game_Instance:ObjectProperty, K2Node_DynamicCast_bSuccess_8:BoolProperty, CallFunc_EqualEqual_ByteByte_ReturnValue_2:BoolProperty, CallFunc_IsValid_ReturnValue_17:BoolProperty, CallFunc_BooleanOR_ReturnValue_5:BoolProperty, K2Node_Event_isReachGround:BoolProperty, CallFunc_MapRangeClamped_Value_ImplicitCast:DoubleProperty, CallFunc_RLerp_Alpha_ImplicitCast:FloatProperty, CallFunc_GetLocationAtDistanceAlongSpline_Distance_ImplicitCast:FloatProperty, CallFunc_TickRotateInFrontOfPlayer_DeltaSeconds_ImplicitCast:DoubleProperty, CallFunc_Lerp_Alpha_ImplicitCast:DoubleProperty, CallFunc_SetScalarParameterValue_Value_ImplicitCast:FloatProperty, CallFunc_Conv_DoubleToVector_InDouble_ImplicitCast:DoubleProperty, CallFunc_PlaySoundAtLocation_VolumeMultiplier_ImplicitCast:FloatProperty, CallFunc_MapRangeClamped_Value_ImplicitCast_1:DoubleProperty, CallFunc_RLerp_Alpha_ImplicitCast_1:FloatProperty, CallFunc_Multiply_DoubleDouble_A_ImplicitCast:DoubleProperty, CallFunc_GetRotatAxisLocation_AngleDeg_ImplicitCast:FloatProperty, CallFunc_SetPlayRate_NewRate_ImplicitCast:FloatProperty, CallFunc_Multiply_DoubleDouble_A_ImplicitCast_1:DoubleProperty, CallFunc_SetScalarParameterValue_Value_ImplicitCast_1:FloatProperty, CallFunc_Delay_Duration_ImplicitCast:FloatProperty, CallFunc_Delay_Duration_ImplicitCast_1:FloatProperty, CallFunc_AddActorToPath_Distance_ImplicitCast:FloatProperty, CallFunc_RandomFloatInRange_Max_ImplicitCast:DoubleProperty, CallFunc_GetTransformAtDistanceAlongSpline_Distance_ImplicitCast:FloatProperty, K2Node_VariableSet_MovingSpeed_ImplicitCast:FloatProperty, CallFunc_Divide_DoubleDouble_B_ImplicitCast:DoubleProperty, CallFunc_SetPlayRate_NewRate_ImplicitCast_1:FloatProperty, CallFunc_Delay_Duration_ImplicitCast_2:FloatProperty)
+    func BookDonePlace__DelegateSignature(BookActor:ObjectProperty)
+  [BP_GrabbingItem_C]
+    prop UberGraphFrame : StructProperty
+    prop CloseUp_Alpha_C89E94C74F43ECCFBC8FE59488711F5B : FloatProperty
+    prop CloseUp__Direction_C89E94C74F43ECCFBC8FE59488711F5B : ByteProperty
+    prop CloseUp : ObjectProperty
+    prop TargetTransform : StructProperty
+    prop OriginTransform : StructProperty
+    prop Player : ObjectProperty
+    prop AttachedActor : ObjectProperty
+    prop SpawnTransform : StructProperty
+    prop RandVectorMinMax : StructProperty
+    prop RandYawMinMax : StructProperty
+    func GetSpawnTransform(ReturnValue:StructProperty)
+    func UserConstructionScript(CallFunc_GetTransform_ReturnValue:StructProperty)
+    func CloseUp__FinishedFunc()
+    func CloseUp__UpdateFunc()
+    func Interact()
+    func SetSimulate(IsSimulate:BoolProperty)
+    func DetachActor()
+    func GrabFromPlayer()
+    func GrabFromSkill()
+    func AttachItemToCharacter(Player:ObjectProperty, idx:IntProperty)
+    func SetActorVisible(IsVisible:BoolProperty)
+    func ExecuteUbergraph_BP_GrabbingItem(EntryPoint:IntProperty, CallFunc_GetPlayerCharacter_ReturnValue:ObjectProperty, K2Node_DynamicCast_AsBP_Librarian_Character:ObjectProperty, K2Node_DynamicCast_bSuccess:BoolProperty, CallFunc_Array_Length_ReturnValue:IntProperty, CallFunc_K2_GetComponentToWorld_ReturnValue:StructProperty, CallFunc_Conv_IntToDouble_ReturnValue:DoubleProperty, CallFunc_BreakTransform_Location:StructProperty, CallFunc_BreakTransform_Rotation:StructProperty, CallFunc_BreakTransform_Scale:StructProperty, K2Node_CustomEvent_IsSimulate:BoolProperty, CallFunc_K2_GetComponentToWorld_ReturnValue_1:StructProperty, CallFunc_BreakTransform_Location_1:StructProperty, CallFunc_BreakTransform_Rotation_1:StructProperty, CallFunc_BreakTransform_Scale_1:StructProperty, CallFunc_Multiply_DoubleDouble_ReturnValue:DoubleProperty, CallFunc_MakeVector_ReturnValue:StructProperty, CallFunc_Add_VectorVector_ReturnValue:StructProperty, CallFunc_MakeTransform_ReturnValue:StructProperty, CallFunc_Array_Contains_ReturnValue:BoolProperty, CallFunc_K2_AttachToComponent_ReturnValue:BoolProperty, CallFunc_Array_Contains_ReturnValue_1:BoolProperty, CallFunc_GetTargetTransformLocation_ReturnValue:StructProperty, CallFunc_BreakTransform_Location_2:StructProperty, CallFunc_BreakTransform_Rotation_2:StructProperty, CallFunc_BreakTransform_Scale_2:StructProperty, CallFunc_BreakVector_X:DoubleProperty, CallFunc_BreakVector_Y:DoubleProperty, CallFunc_BreakVector_Z:DoubleProperty, CallFunc_ComposeRotators_ReturnValue:StructProperty, CallFunc_Multiply_DoubleDouble_ReturnValue_1:DoubleProperty, CallFunc_MakeTransform_ReturnValue_1:StructProperty, CallFunc_RandomFloatInRange_ReturnValue:DoubleProperty, CallFunc_Multiply_DoubleDouble_ReturnValue_2:DoubleProperty, CallFunc_RandomFloatInRange_ReturnValue_1:DoubleProperty, CallFunc_BreakVector2D_X:DoubleProperty, CallFunc_BreakVector2D_Y:DoubleProperty, CallFunc_MakeVector_ReturnValue_1:StructProperty, CallFunc_RandomFloatInRange_ReturnValue_2:DoubleProperty, CallFunc_MakeRotator_ReturnValue:StructProperty, CallFunc_TLerp_ReturnValue:StructProperty, CallFunc_MakeTransform_ReturnValue_2:StructProperty, CallFunc_K2_SetActorTransform_SweepHitResult:StructProperty, CallFunc_K2_SetActorTransform_ReturnValue:BoolProperty, CallFunc_K2_GetActorLocation_ReturnValue:StructProperty, CallFunc_Subtract_VectorVector_ReturnValue:StructProperty, CallFunc_VSize_ReturnValue:DoubleProperty, CallFunc_MapRangeClamped_ReturnValue:DoubleProperty, Temp_bool_Variable:BoolProperty, K2Node_Select_Default:StructProperty, CallFunc_BreakVector_X_1:DoubleProperty, CallFunc_BreakVector_Y_1:DoubleProperty, CallFunc_BreakVector_Z_1:DoubleProperty, CallFunc_BreakVector2D_X_1:DoubleProperty, CallFunc_BreakVector2D_Y_1:DoubleProperty, CallFunc_Multiply_DoubleDouble_ReturnValue_3:DoubleProperty, CallFunc_RandomFloatInRange_ReturnValue_3:DoubleProperty, CallFunc_RandomFloatInRange_ReturnValue_4:DoubleProperty, CallFunc_MakeRotator_ReturnValue_1:StructProperty, CallFunc_Multiply_DoubleDouble_ReturnValue_4:DoubleProperty, CallFunc_RandomFloatInRange_ReturnValue_5:DoubleProperty, CallFunc_MakeVector_ReturnValue_2:StructProperty, CallFunc_K2_GetActorLocation_ReturnValue_1:StructProperty, CallFunc_MakeTransform_ReturnValue_3:StructProperty, CallFunc_GetPlayerCharacter_ReturnValue_1:ObjectProperty, K2Node_DynamicCast_AsBP_Librarian_Character_1:ObjectProperty, K2Node_DynamicCast_bSuccess_1:BoolProperty, CallFunc_Array_Contains_ReturnValue_2:BoolProperty, CallFunc_K2_GetComponentToWorld_ReturnValue_2:StructProperty, CallFunc_BreakTransform_Location_3:StructProperty, CallFunc_BreakTransform_Rotation_3:StructProperty, CallFunc_BreakTransform_Scale_3:StructProperty, CallFunc_Array_Length_ReturnValue_1:IntProperty, CallFunc_Subtract_VectorVector_ReturnValue_1:StructProperty, CallFunc_Conv_IntToDouble_ReturnValue_1:DoubleProperty, CallFunc_VSize_ReturnValue_1:DoubleProperty, CallFunc_Multiply_DoubleDouble_ReturnValue_5:DoubleProperty, CallFunc_MapRangeClamped_ReturnValue_1:DoubleProperty, CallFunc_MakeVector_ReturnValue_3:StructProperty, CallFunc_Add_VectorVector_ReturnValue_1:StructProperty, CallFunc_MakeTransform_ReturnValue_4:StructProperty, K2Node_Event_player:ObjectProperty, K2Node_Event_idx:IntProperty, K2Node_DynamicCast_AsBP_Librarian_Character_2:ObjectProperty, K2Node_DynamicCast_bSuccess_2:BoolProperty, CallFunc_K2_AttachToComponent_ReturnValue_1:BoolProperty, K2Node_DynamicCast_AsBP_Book_Case:ObjectProperty, K2Node_DynamicCast_bSuccess_3:BoolProperty, K2Node_CustomEvent_IsVisible:BoolProperty, CallFunc_Multiply_DoubleDouble_B_ImplicitCast:DoubleProperty, CallFunc_MakeRotator_Yaw_ImplicitCast:FloatProperty, CallFunc_SetPlayRate_NewRate_ImplicitCast:FloatProperty, CallFunc_Multiply_DoubleDouble_B_ImplicitCast_1:DoubleProperty, CallFunc_MakeRotator_Yaw_ImplicitCast_1:FloatProperty, CallFunc_SetPlayRate_NewRate_ImplicitCast_1:FloatProperty)
+  [GrabbingItemBase]
+    prop ItemInfo : StructProperty
+    prop ItemIdx : IntProperty
+    prop OwningCharacter : ObjectProperty
+    prop Height : FloatProperty
+    prop MovingSpeed : FloatProperty
+    prop AdditiveTransform : StructProperty
+    func UpdateBookMaterialParameter(Info:StructProperty, bookMesh:ObjectProperty, titleMat:ObjectProperty, highLightMatInst:ObjectProperty, isPreview:BoolProperty, matInst:ArrayProperty)
+    func ToggleSameTypeEffect(IsOn:BoolProperty)
+    func SetBookInfo(Info:StructProperty)
+    func RefreshInfo()
+    func OnOrderChange(isTop:BoolProperty)
+    func MoveToSpaceArea(Index:IntProperty)
+    func IsSimulatePhysics(ReturnValue:BoolProperty)
+    func InteractBP()
+    func HoldCancel(isReachGround:BoolProperty)
+    func GrabFromSkill()
+    func GetTargetTransformLocation(ReturnValue:StructProperty)
+    func Cancel()
+    func CanBeGrab(ReturnValue:BoolProperty)
+    func AttachItemToCharacter(Player:ObjectProperty, idx:IntProperty)
+  [InteractObjectBase]
+    prop Scene : ObjectProperty
+    prop MeshGroup : ObjectProperty
+    prop OutlineMeshGroup : ObjectProperty
+    prop NonOutlineMeshGroup : ObjectProperty
+    prop UniqueIDName : NameProperty
+    prop ActionText : TextProperty
+    prop Dialogue : ArrayProperty
+    prop Meshes : ArrayProperty
+    prop ObjectType : EnumProperty
+    prop FadeInTime : FloatProperty
+    prop IsInteracting : BoolProperty
+    func ToggleMeshEffectBP(IsSelected:BoolProperty)
+    func GetSpawnTransform(ReturnValue:StructProperty)
+    func GetLocalBounds(MinBound:StructProperty, MaxBound:StructProperty)
+    func ConstructBP()
+## BP_BookCase_C  (BlueprintGeneratedClass /Game/Librarian/Gimmick/G01/Blueprint/BP_BookCase.BP_BookCase_C)
+  [BP_BookCase_C]
+    prop UberGraphFrame : StructProperty
+    prop StaticMesh : ObjectProperty
+    prop Box : ObjectProperty
+    prop PreviewBookLocation : ObjectProperty
+    prop Billboard4 : ObjectProperty
+    prop Billboard3 : ObjectProperty
+    prop Billboard2 : ObjectProperty
+    prop Billboard1 : ObjectProperty
+    prop SpawnPoints : ArrayProperty
+    prop PlacingBookInfo : ArrayProperty
+    prop LookingIdx : IntProperty
+    prop InteractIdx : IntProperty
+    prop CorrectBookDataIndex : ArrayProperty
+    prop RowNumArray : ArrayProperty
+    prop AutoShelveNum : IntProperty
+    prop AutoShelving : BoolProperty
+    prop CorrectNumUpdated : MulticastInlineDelegateProperty
+    prop RowStatus : ArrayProperty
+    prop BookArrayInfo : ArrayProperty
+    prop Bezier Point Offset : DoubleProperty
+    prop AutoShelveErrorState : IntProperty
+    prop FindingNum : IntProperty
+    prop FindIdx : IntProperty
+    func FindAllSameNum(BookCellArray:ArrayProperty, BookCell:EnumProperty, CellState:ArrayProperty, Cell:ArrayProperty, CallFunc_Array_Length_ReturnValue:IntProperty, Temp_int_Array_Index_Variable:IntProperty, Temp_int_Loop_Counter_Variable:IntProperty, CallFunc_Array_Get_Item:EnumProperty, CallFunc_EqualEqual_ByteByte_ReturnValue:BoolProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, CallFunc_Array_Add_ReturnValue:IntProperty)
+    func GetCorrectDataIdx(AssetIndex:IntProperty, CallFunc_Array_Get_Item:IntProperty, CallFunc_Array_Get_Item_1:StructProperty, CallFunc_Array_IsValidIndex_ReturnValue:BoolProperty, CallFunc_Array_Get_Item_2:IntProperty)
+    func IsPlaceWithAbsCorrectColumn(PlaceIdx:IntProperty, Asset:IntProperty, ReturnValue:BoolProperty, CallFunc_GetCorrectColumn_ReturnValue:ArrayProperty, CallFunc_GetCurrentRowNum_columnIndex:IntProperty, CallFunc_GetCurrentRowNum_startColumnNum:IntProperty, CallFunc_GetMaxRowNum_MaxRowNum:IntProperty, CallFunc_Array_Find_ReturnValue:IntProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty, CallFunc_Array_Length_ReturnValue:IntProperty, CallFunc_Divide_IntInt_ReturnValue:IntProperty, CallFunc_GetMaxRowNum_MaxRowNum_1:IntProperty, CallFunc_Multiply_IntInt_ReturnValue:IntProperty, CallFunc_Divide_IntInt_ReturnValue_1:IntProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, CallFunc_FindMatchColumnIdx_caseCellState:ArrayProperty, CallFunc_FindMatchColumnIdx_ReturnValue:IntProperty, CallFunc_Array_Get_Item:EnumProperty, CallFunc_NotEqual_IntInt_ReturnValue:BoolProperty, CallFunc_EqualEqual_ByteByte_ReturnValue:BoolProperty, CallFunc_EqualEqual_ByteByte_ReturnValue_1:BoolProperty, CallFunc_EqualEqual_ByteByte_ReturnValue_2:BoolProperty, CallFunc_EqualEqual_IntInt_ReturnValue:BoolProperty, CallFunc_Array_Get_Item_1:EnumProperty, CallFunc_BooleanAND_ReturnValue:BoolProperty, CallFunc_EqualEqual_ByteByte_ReturnValue_3:BoolProperty, CallFunc_EqualEqual_ByteByte_ReturnValue_4:BoolProperty, CallFunc_BooleanAND_ReturnValue_1:BoolProperty, CallFunc_BooleanAND_ReturnValue_2:BoolProperty, CallFunc_EqualEqual_ByteByte_ReturnValue_5:BoolProperty, CallFunc_BooleanAND_ReturnValue_3:BoolProperty, CallFunc_BooleanOR_ReturnValue:BoolProperty, CallFunc_BooleanOR_ReturnValue_1:BoolProperty, CallFunc_BooleanOR_ReturnValue_2:BoolProperty)
+    func GetRowNumArray(ReturnValue:ArrayProperty)
+    func GetCorrectState(ReturnValue:ArrayProperty)
+    func CheckHaveBookInterrpt(idx:IntProperty, HaveBook:BoolProperty, CallFunc_GetOverlappingActors_OverlappingActors:ArrayProperty, CallFunc_Array_Get_Item:ObjectProperty, CallFunc_Array_IsValidIndex_ReturnValue:BoolProperty, CallFunc_K2_GetComponentToWorld_ReturnValue:StructProperty, CallFunc_BreakTransform_Location:StructProperty, CallFunc_BreakTransform_Rotation:StructProperty, CallFunc_BreakTransform_Scale:StructProperty, CallFunc_MakeTransform_ReturnValue:StructProperty, CallFunc_K2_SetWorldTransform_SweepHitResult:StructProperty)
+    func GetPlacingBookInfo(ReturnValue:ArrayProperty)
+    func GetCorrectColumnArray(ReturnValue:ArrayProperty, K2Node_MakeStruct_ColumnCorrectIdx:StructProperty, CallFunc_Array_IsValidIndex_ReturnValue:BoolProperty, K2Node_MakeArray_Array:ArrayProperty)
+    func GetStartPlaceIdx(AssetIndex:IntProperty, BookCellIdx:IntProperty, startPlaceIdx:IntProperty, currentStartPlace:IntProperty, CorrectRowIndex:IntProperty, CorrectArrayIndex:IntProperty, Temp_int_Array_Index_Variable:IntProperty, CallFunc_GetCorrectColumn_ReturnValue:ArrayProperty, Temp_int_Loop_Counter_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, Temp_int_Array_Index_Variable_1:IntProperty, CallFunc_Array_Get_Item:IntProperty, CallFunc_Array_Length_ReturnValue:IntProperty, CallFunc_Add_IntInt_ReturnValue_1:IntProperty, CallFunc_Array_Length_ReturnValue_1:IntProperty, CallFunc_GetMaxRowNum_MaxRowNum:IntProperty, CallFunc_GetMaxRowNum_MaxRowNum_1:IntProperty, CallFunc_Divide_IntInt_ReturnValue:IntProperty, CallFunc_Multiply_IntInt_ReturnValue:IntProperty, CallFunc_Divide_IntInt_ReturnValue_1:IntProperty, CallFunc_Percent_IntInt_ReturnValue:IntProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty, CallFunc_Multiply_IntInt_ReturnValue_1:IntProperty, CallFunc_Add_IntInt_ReturnValue_2:IntProperty, Temp_int_Loop_Counter_Variable_1:IntProperty, CallFunc_Less_IntInt_ReturnValue_1:BoolProperty, CallFunc_Add_IntInt_ReturnValue_3:IntProperty, CallFunc_Array_Get_Item_1:StructProperty, CallFunc_Array_IsValidIndex_ReturnValue:BoolProperty, CallFunc_Array_Find_ReturnValue:IntProperty, CallFunc_Array_Length_ReturnValue_2:IntProperty, CallFunc_NotEqual_IntInt_ReturnValue:BoolProperty, CallFunc_Less_IntInt_ReturnValue_2:BoolProperty)
+    func IsCorrectBookCase(AssetIdx:IntProperty, ReturnValue:BoolProperty, Temp_int_Array_Index_Variable:IntProperty, Temp_int_Loop_Counter_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, CallFunc_Array_Contains_ReturnValue:BoolProperty, CallFunc_Array_Get_Item:StructProperty, CallFunc_Array_Length_ReturnValue:IntProperty, CallFunc_Array_Contains_ReturnValue_1:BoolProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty, CallFunc_Array_IsValidIndex_ReturnValue:BoolProperty)
+    func IsInCorrectPlace(book:ObjectProperty, Correct:BoolProperty, currentColumn:IntProperty, IsCorrect:BoolProperty, PlaceBookIdx:IntProperty, Temp_bool_True_if_break_was_hit_Variable:BoolProperty, CallFunc_Not_PreBool_ReturnValue:BoolProperty, Temp_int_Array_Index_Variable:IntProperty, Temp_int_Loop_Counter_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, CallFunc_GetMaxRowNum_MaxRowNum:IntProperty, CallFunc_Array_Get_Item:IntProperty, CallFunc_Percent_IntInt_ReturnValue:IntProperty, CallFunc_Add_IntInt_ReturnValue_1:IntProperty, CallFunc_Subtract_IntInt_ReturnValue:IntProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty, CallFunc_EqualEqual_IntInt_ReturnValue:BoolProperty, CallFunc_Array_Length_ReturnValue:IntProperty, CallFunc_Less_IntInt_ReturnValue_1:BoolProperty, CallFunc_Array_Get_Item_1:StructProperty, CallFunc_BooleanAND_ReturnValue:BoolProperty, CallFunc_Array_Contains_ReturnValue:BoolProperty, CallFunc_GetMaxRowNum_MaxRowNum_1:IntProperty, CallFunc_Percent_IntInt_ReturnValue_1:IntProperty, CallFunc_Array_Contains_ReturnValue_1:BoolProperty, CallFunc_EqualEqual_IntInt_ReturnValue_1:BoolProperty, CallFunc_Array_IsValidIndex_ReturnValue:BoolProperty, CallFunc_Array_Find_ReturnValue:IntProperty)
+    func CheckRowFinish(PlaceIdx:IntProperty, BookInfo:StructProperty, rowFinish:BoolProperty, rowNum:IntProperty, CurrentColumnIndex:IntProperty, currentColumn:IntProperty, isFinish:BoolProperty, CallFunc_GetCurrentRowNum_columnIndex:IntProperty, CallFunc_GetCurrentRowNum_startColumnNum:IntProperty, CallFunc_IsCorrectBookCase_ReturnValue:BoolProperty, CallFunc_Array_Length_ReturnValue:IntProperty, Temp_int_Variable:IntProperty, CallFunc_Subtract_IntInt_ReturnValue:IntProperty, CallFunc_LessEqual_IntInt_ReturnValue:BoolProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, CallFunc_GetMaxRowNum_MaxRowNum:IntProperty, CallFunc_Divide_IntInt_ReturnValue:IntProperty, CallFunc_Multiply_IntInt_ReturnValue:IntProperty, CallFunc_Multiply_IntInt_ReturnValue_1:IntProperty, CallFunc_Add_IntInt_ReturnValue_1:IntProperty, CallFunc_Add_IntInt_ReturnValue_2:IntProperty, CallFunc_Add_IntInt_ReturnValue_3:IntProperty, CallFunc_Array_Get_Item:ObjectProperty, CallFunc_IsValid_ReturnValue:BoolProperty, CallFunc_EqualEqual_IntInt_ReturnValue:BoolProperty, CallFunc_EqualEqual_IntInt_ReturnValue_1:BoolProperty, CallFunc_BooleanAND_ReturnValue:BoolProperty)
+    func FindMatchingColumn(SearchAssetIdx:IntProperty, foundColumn:IntProperty, AllZero:BoolProperty, BiggerestNum:IntProperty, ColumnState:ArrayProperty, checkingColumnBookNum:ArrayProperty, eachAssetInBookCaseNumArray:ArrayProperty, perfectAssetArray:ArrayProperty, currentBiggerAsset:IntProperty, columnBookNum:ArrayProperty, CallFunc_Conv_IntToString_ReturnValue:StrProperty, Temp_int_Loop_Counter_Variable:IntProperty, CallFunc_Concat_StrStr_ReturnValue:StrProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, Temp_bool_True_if_break_was_hit_Variable:BoolProperty, CallFunc_Not_PreBool_ReturnValue:BoolProperty, Temp_byte_Variable:ByteProperty, CallFunc_EqualEqual_IntInt_ReturnValue:BoolProperty, CallFunc_Greater_IntInt_ReturnValue:BoolProperty, CallFunc_Add_IntInt_ReturnValue_1:IntProperty, CallFunc_Array_Length_ReturnValue:IntProperty, Temp_byte_Variable_1:ByteProperty, Temp_byte_Variable_2:ByteProperty, Temp_int_Loop_Counter_Variable_1:IntProperty, CallFunc_Add_IntInt_ReturnValue_2:IntProperty, CallFunc_Array_Length_ReturnValue_1:IntProperty, CallFunc_Array_Find_ReturnValue:IntProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty, CallFunc_Array_Length_ReturnValue_2:IntProperty, CallFunc_Array_Add_ReturnValue:IntProperty, CallFunc_Array_Find_ReturnValue_1:IntProperty, CallFunc_GetMaxRowNum_MaxRowNum:IntProperty, Temp_int_Array_Index_Variable:IntProperty, CallFunc_Array_Length_ReturnValue_3:IntProperty, CallFunc_Array_Get_Item:ByteProperty, CallFunc_Divide_IntInt_ReturnValue:IntProperty, CallFunc_GetEnumeratorUserFriendlyName_ReturnValue:StrProperty, CallFunc_Subtract_IntInt_ReturnValue:IntProperty, CallFunc_Percent_IntInt_ReturnValue:IntProperty, CallFunc_NotEqual_ByteByte_ReturnValue:BoolProperty, CallFunc_Array_Get_Item_1:ByteProperty, CallFunc_EqualEqual_ByteByte_ReturnValue:BoolProperty, CallFunc_Array_Get_Item_2:ByteProperty, CallFunc_EqualEqual_ByteByte_ReturnValue_1:BoolProperty, CallFunc_EqualEqual_ByteByte_ReturnValue_2:BoolProperty, CallFunc_Conv_IntToString_ReturnValue_1:StrProperty, CallFunc_Concat_StrStr_ReturnValue_1:StrProperty, Temp_byte_Variable_3:ByteProperty, CallFunc_Array_Length_ReturnValue_4:IntProperty, CallFunc_Array_Find_ReturnValue_2:IntProperty, CallFunc_Multiply_IntInt_ReturnValue:IntProperty, CallFunc_Array_Length_ReturnValue_5:IntProperty, CallFunc_GetMaxRowNum_MaxRowNum_1:IntProperty, CallFunc_Array_Length_ReturnValue_6:IntProperty, Temp_int_Array_Index_Variable_1:IntProperty, CallFunc_Less_IntInt_ReturnValue_1:BoolProperty, CallFunc_Divide_IntInt_ReturnValue_1:IntProperty, CallFunc_BooleanAND_ReturnValue:BoolProperty, CallFunc_Multiply_IntInt_ReturnValue_1:IntProperty, CallFunc_Array_Get_Item_3:ObjectProperty, CallFunc_IsValid_ReturnValue:BoolProperty, CallFunc_Array_Find_ReturnValue_3:IntProperty, CallFunc_Array_Contains_ReturnValue:BoolProperty, CallFunc_Add_IntInt_ReturnValue_3:IntProperty, Temp_byte_Variable_4:ByteProperty, CallFunc_Add_IntInt_ReturnValue_4:IntProperty, CallFunc_Array_Find_ReturnValue_4:IntProperty, Temp_bool_Variable:BoolProperty, CallFunc_NotEqual_IntInt_ReturnValue:BoolProperty, CallFunc_Not_PreBool_ReturnValue_1:BoolProperty, Temp_int_Loop_Counter_Variable_2:IntProperty, CallFunc_Less_IntInt_ReturnValue_2:BoolProperty, CallFunc_Add_IntInt_ReturnValue_5:IntProperty, Temp_byte_Variable_5:ByteProperty, Temp_int_Variable:IntProperty, CallFunc_Array_Find_ReturnValue_5:IntProperty, CallFunc_Array_Get_Item_4:ByteProperty, CallFunc_EqualEqual_ByteByte_ReturnValue_3:BoolProperty, CallFunc_Multiply_IntInt_ReturnValue_2:IntProperty, CallFunc_Add_IntInt_ReturnValue_6:IntProperty, CallFunc_EqualEqual_IntInt_ReturnValue_1:BoolProperty, CallFunc_Add_IntInt_ReturnValue_7:IntProperty, CallFunc_BooleanAND_ReturnValue_1:BoolProperty, CallFunc_LessEqual_IntInt_ReturnValue:BoolProperty, Temp_int_Array_Index_Variable_2:IntProperty, CallFunc_BooleanAND_ReturnValue_2:BoolProperty, CallFunc_Add_IntInt_ReturnValue_8:IntProperty, CallFunc_Array_Get_Item_5:IntProperty, CallFunc_Greater_IntInt_ReturnValue_1:BoolProperty, CallFunc_EqualEqual_IntInt_ReturnValue_2:BoolProperty)
+    func GetMaxRowNum(MaxRowNum:IntProperty, rowNum:IntProperty, Temp_int_Array_Index_Variable:IntProperty, Temp_int_Loop_Counter_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, CallFunc_Array_Get_Item:IntProperty, CallFunc_Array_Length_ReturnValue:IntProperty, CallFunc_Add_IntInt_ReturnValue_1:IntProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty)
+    func GetBillBoardArray(Array:ArrayProperty, K2Node_MakeArray_Array:ArrayProperty)
+    func FullItem(SpawnNum:IntProperty, Temp_int_Loop_Counter_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, Temp_int_Array_Index_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue_1:IntProperty, CallFunc_Array_Get_Item:IntProperty, CallFunc_Conv_IntToString_ReturnValue:StrProperty, CallFunc_Array_Length_ReturnValue:IntProperty, CallFunc_Conv_StringToName_ReturnValue:NameProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty, Temp_int_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue_2:IntProperty, CallFunc_GetGameInstance_ReturnValue:ObjectProperty, K2Node_DynamicCast_AsLibrarian_Game_Instance_Base:ObjectProperty, K2Node_DynamicCast_bSuccess:BoolProperty, CallFunc_Array_Get_Item_1:ObjectProperty, CallFunc_GetDataTableRowFromName_OutRow:StructProperty, CallFunc_GetDataTableRowFromName_ReturnValue:BoolProperty, CallFunc_K2_GetComponentToWorld_ReturnValue:StructProperty, CallFunc_BeginDeferredActorSpawnFromClass_ReturnValue:ObjectProperty, CallFunc_LibraryDataToInfo_info:StructProperty, CallFunc_FinishSpawningActor_ReturnValue:ObjectProperty, CallFunc_Subtract_IntInt_ReturnValue:IntProperty, CallFunc_LessEqual_IntInt_ReturnValue:BoolProperty)
+    func IsPlaceCorrect(IsCorrect:BoolProperty, BooksData:ArrayProperty, searchChapterIdx:IntProperty, searchIdx:IntProperty, Correct:BoolProperty, Temp_int_Loop_Counter_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, Temp_bool_True_if_break_was_hit_Variable:BoolProperty, Temp_int_Array_Index_Variable:IntProperty, CallFunc_Not_PreBool_ReturnValue:BoolProperty, Temp_bool_Variable:BoolProperty, CallFunc_Array_IsValidIndex_ReturnValue:BoolProperty, Temp_bool_Variable_1:BoolProperty, K2Node_Select_Default:BoolProperty, CallFunc_Array_Get_Item:ObjectProperty, CallFunc_IsValid_ReturnValue:BoolProperty, CallFunc_IsInCorrectPlace_Correct:BoolProperty, CallFunc_BooleanAND_ReturnValue:BoolProperty, CallFunc_Array_Length_ReturnValue:IntProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty, CallFunc_BooleanAND_ReturnValue_1:BoolProperty)
+    func GetCloestPoint(LookingPoint:StructProperty, CloestIdx:IntProperty, currentIdx:IntProperty, currentLength:DoubleProperty, Temp_int_Array_Index_Variable:IntProperty, Temp_int_Loop_Counter_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, CallFunc_GetBounds_ReturnValue:StructProperty, CallFunc_BreakBoxSphereBounds_Origin:StructProperty, CallFunc_BreakBoxSphereBounds_BoxExtent:StructProperty, CallFunc_BreakBoxSphereBounds_SphereRadius:FloatProperty, CallFunc_EqualEqual_DoubleDouble_ReturnValue:BoolProperty, CallFunc_BreakVector_X:DoubleProperty, CallFunc_BreakVector_Y:DoubleProperty, CallFunc_BreakVector_Z:DoubleProperty, CallFunc_MakeVector_ReturnValue:StructProperty, CallFunc_Array_Get_Item:ObjectProperty, CallFunc_Array_Length_ReturnValue:IntProperty, CallFunc_K2_GetComponentLocation_ReturnValue:StructProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty, CallFunc_Add_VectorVector_ReturnValue:StructProperty, CallFunc_Subtract_VectorVector_ReturnValue:StructProperty, CallFunc_VSize_ReturnValue:DoubleProperty, CallFunc_Less_DoubleDouble_ReturnValue:BoolProperty, CallFunc_BooleanOR_ReturnValue:BoolProperty)
+    func UserConstructionScript(DataTable:ObjectProperty, RowMaxNum:IntProperty, currentRow:IntProperty, currentColumn:IntProperty, currentChapter:IntProperty, Temp_int_Variable:IntProperty, CallFunc_EqualEqual_IntInt_ReturnValue:BoolProperty, CallFunc_Conv_IntToVector_ReturnValue:StructProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, Temp_bool_True_if_break_was_hit_Variable:BoolProperty, CallFunc_Not_PreBool_ReturnValue:BoolProperty, Temp_int_Loop_Counter_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue_1:IntProperty, Temp_int_Array_Index_Variable:IntProperty, CallFunc_GetBillBoardArray_Array:ArrayProperty, CallFunc_Array_Length_ReturnValue:IntProperty, CallFunc_MakeVector_ReturnValue:StructProperty, CallFunc_Array_Length_ReturnValue_1:IntProperty, CallFunc_Multiply_VectorVector_ReturnValue:StructProperty, CallFunc_GetBillBoardArray_Array_1:ArrayProperty, CallFunc_Array_Get_Item:IntProperty, CallFunc_Add_IntInt_ReturnValue_2:IntProperty, CallFunc_Subtract_IntInt_ReturnValue:IntProperty, CallFunc_LessEqual_IntInt_ReturnValue:BoolProperty, CallFunc_Array_Length_ReturnValue_2:IntProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty, Temp_int_Loop_Counter_Variable_1:IntProperty, Temp_int_Array_Index_Variable_1:IntProperty, CallFunc_Less_IntInt_ReturnValue_1:BoolProperty, CallFunc_Less_IntInt_ReturnValue_2:BoolProperty, CallFunc_BooleanAND_ReturnValue:BoolProperty, CallFunc_Array_Get_Item_1:IntProperty, CallFunc_Conv_IntToString_ReturnValue:StrProperty, CallFunc_Conv_StringToName_ReturnValue:NameProperty, CallFunc_Add_IntInt_ReturnValue_3:IntProperty, CallFunc_GetDataTableRowFromName_OutRow:StructProperty, CallFunc_GetDataTableRowFromName_ReturnValue:BoolProperty, CallFunc_Array_Length_ReturnValue_3:IntProperty, CallFunc_Array_Length_ReturnValue_4:IntProperty, CallFunc_Multiply_IntInt_ReturnValue:IntProperty, CallFunc_Add_IntInt_ReturnValue_4:IntProperty, CallFunc_Array_Get_Item_2:ObjectProperty, CallFunc_Array_Add_ReturnValue:IntProperty, CallFunc_IsValid_ReturnValue:BoolProperty, CallFunc_Subtract_VectorVector_ReturnValue:StructProperty, CallFunc_MakeTransform_ReturnValue:StructProperty, CallFunc_AddComponent_ReturnValue:ObjectProperty, CallFunc_Array_Add_ReturnValue_1:IntProperty)
+    func ReceiveBeginPlay()
+    func Looking(Location:StructProperty)
+    func Interact()
+    func BookDetached(DetachBook:ObjectProperty)
+    func EndLooking()
+    func Shelve(BookArray:ArrayProperty)
+    func InsertBook(BookPlaceIdx:IntProperty, PlacingBook:ObjectProperty)
+    func ToggleCorrectBookCaseEffect(IsOn:BoolProperty)
+    func SetPlacingBookInfo(idx:IntProperty, book:ObjectProperty)
+    func ReturnBookToCase(BookPlaceIdx:IntProperty, PlacingBook:ObjectProperty, pop:BoolProperty)
+    func BookDonePlace_Event(BookActor:ObjectProperty)
+    func ExecuteUbergraph_BP_BookCase(EntryPoint:IntProperty, K2Node_Event_location:StructProperty, CallFunc_GetCloestPoint_CloestIdx:IntProperty, CallFunc_GetPlayerCharacter_ReturnValue:ObjectProperty, K2Node_DynamicCast_AsLibrarian_Character:ObjectProperty, K2Node_DynamicCast_bSuccess:BoolProperty, K2Node_CustomEvent_DetachBook:ObjectProperty, CallFunc_Array_IsValidIndex_ReturnValue:BoolProperty, CallFunc_Array_LastIndex_ReturnValue:IntProperty, CallFunc_Array_Get_Item:ObjectProperty, Temp_object_Variable:ObjectProperty, K2Node_DynamicCast_AsBP_Grabbing_Book:ObjectProperty, K2Node_DynamicCast_bSuccess_1:BoolProperty, Temp_bool_Variable:BoolProperty, CallFunc_Array_Get_Item_1:ObjectProperty, CallFunc_Not_PreBool_ReturnValue:BoolProperty, CallFunc_K2_GetComponentToWorld_ReturnValue:StructProperty, CallFunc_BreakTransform_Location:StructProperty, CallFunc_BreakTransform_Rotation:StructProperty, CallFunc_BreakTransform_Scale:StructProperty, CallFunc_MakeTransform_ReturnValue:StructProperty, CallFunc_K2_SetWorldTransform_SweepHitResult:StructProperty, CallFunc_Array_Find_ReturnValue:IntProperty, CallFunc_GetCurrentRowNum_columnIndex:IntProperty, CallFunc_GetCurrentRowNum_startColumnNum:IntProperty, CallFunc_Array_Get_Item_2:ObjectProperty, CallFunc_GreaterEqual_IntInt_ReturnValue:BoolProperty, CallFunc_IsValid_ReturnValue:BoolProperty, CallFunc_Array_Get_Item_3:ObjectProperty, CallFunc_IsValid_ReturnValue_1:BoolProperty, CallFunc_Array_Get_Item_4:ObjectProperty, CallFunc_K2_GetComponentToWorld_ReturnValue_1:StructProperty, K2Node_CustomEvent_BookArray:ArrayProperty, CallFunc_Array_LastIndex_ReturnValue_1:IntProperty, K2Node_CreateDelegate_OutputDelegate:DelegateProperty, CallFunc_Array_Get_Item_5:ObjectProperty, CallFunc_Subtract_IntInt_ReturnValue:IntProperty, K2Node_DynamicCast_AsBP_Grabbing_Book_1:ObjectProperty, K2Node_DynamicCast_bSuccess_2:BoolProperty, CallFunc_GreaterEqual_IntInt_ReturnValue_1:BoolProperty, CallFunc_IsCorrectBookCase_ReturnValue:BoolProperty, Temp_int_Variable:IntProperty, CallFunc_GetPlayerCharacter_ReturnValue_1:ObjectProperty, Temp_byte_Variable:EnumProperty, K2Node_DynamicCast_AsLibrarian_Character_1:ObjectProperty, K2Node_DynamicCast_bSuccess_3:BoolProperty, CallFunc_Array_LastIndex_ReturnValue_2:IntProperty, CallFunc_CreateDynamicMaterialInstance_ReturnValue:ObjectProperty, CallFunc_Array_Get_Item_6:ObjectProperty, K2Node_DynamicCast_AsBP_Grabbing_Book_2:ObjectProperty, K2Node_DynamicCast_bSuccess_4:BoolProperty, CallFunc_K2_GetTextureParameterValue_ReturnValue:ObjectProperty, CallFunc_IsValid_ReturnValue_2:BoolProperty, CallFunc_SetStaticMesh_ReturnValue:BoolProperty, CallFunc_Array_Length_ReturnValue:IntProperty, CallFunc_Greater_IntInt_ReturnValue:BoolProperty, CallFunc_GetGameMode_ReturnValue:ObjectProperty, K2Node_DynamicCast_AsLibrarian_Game_Mode:ObjectProperty, K2Node_DynamicCast_bSuccess_5:BoolProperty, CallFunc_GetMaxRowNum_MaxRowNum:IntProperty, CallFunc_Divide_IntInt_ReturnValue:IntProperty, Temp_int_Variable_1:IntProperty, CallFunc_GetMaxRowNum_MaxRowNum_1:IntProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, CallFunc_Array_Length_ReturnValue_1:IntProperty, CallFunc_Divide_IntInt_ReturnValue_1:IntProperty, CallFunc_FindMatchColumnIdx_caseCellState:ArrayProperty, CallFunc_FindMatchColumnIdx_ReturnValue:IntProperty, CallFunc_FindAllSameNum_CellState:ArrayProperty, K2Node_CustomEvent_BookPlaceIdx:IntProperty, K2Node_CustomEvent_PlacingBook:ObjectProperty, CallFunc_Array_Length_ReturnValue_2:IntProperty, CallFunc_CheckRowFinish_rowFinish:BoolProperty, CallFunc_CheckRowFinish_rowNum:IntProperty, CallFunc_IsInCorrectPlace_Correct:BoolProperty, CallFunc_IsPlaceWithAbsCorrectColumn_ReturnValue:BoolProperty, CallFunc_BooleanAND_ReturnValue:BoolProperty, CallFunc_GetPlayerCharacter_ReturnValue_2:ObjectProperty, K2Node_DynamicCast_AsLibrarian_Character_2:ObjectProperty, K2Node_DynamicCast_bSuccess_6:BoolProperty, CallFunc_Array_Get_Item_7:ObjectProperty, Temp_bool_Variable_1:BoolProperty, CallFunc_K2_GetComponentToWorld_ReturnValue_2:StructProperty, CallFunc_GetGameMode_ReturnValue_1:ObjectProperty, K2Node_DynamicCast_AsLibrarian_Game_Mode_1:ObjectProperty, K2Node_DynamicCast_bSuccess_7:BoolProperty, Temp_bool_Variable_2:BoolProperty, CallFunc_Map_Find_Value:BoolProperty, CallFunc_Map_Find_ReturnValue:BoolProperty, Temp_bool_Variable_3:BoolProperty, Temp_bool_Variable_4:BoolProperty, CallFunc_GetOverlappingActors_OverlappingActors:ArrayProperty, CallFunc_GetOverlappingActors_OverlappingActors_1:ArrayProperty, CallFunc_Array_IsValidIndex_ReturnValue_1:BoolProperty, CallFunc_Array_IsValidIndex_ReturnValue_2:BoolProperty, K2Node_CustomEvent_IsOn:BoolProperty, CallFunc_Not_PreBool_ReturnValue_1:BoolProperty, CallFunc_BooleanAND_ReturnValue_1:BoolProperty, Temp_bool_Variable_5:BoolProperty, CallFunc_GetGameMode_ReturnValue_2:ObjectProperty, K2Node_DynamicCast_AsLibrarian_Game_Mode_2:ObjectProperty, K2Node_DynamicCast_bSuccess_8:BoolProperty, K2Node_Event_idx:IntProperty, K2Node_Event_book:ObjectProperty, K2Node_DynamicCast_AsBP_Grabbing_Book_3:ObjectProperty, K2Node_DynamicCast_bSuccess_9:BoolProperty, CallFunc_CheckRowFinish_rowFinish_1:BoolProperty, CallFunc_CheckRowFinish_rowNum_1:IntProperty, Temp_struct_Variable:StructProperty, CallFunc_Array_Get_Item_8:ObjectProperty, CallFunc_K2_GetComponentToWorld_ReturnValue_3:StructProperty, CallFunc_K2_SetActorTransform_SweepHitResult:StructProperty, CallFunc_K2_SetActorTransform_ReturnValue:BoolProperty, CallFunc_Array_Add_ReturnValue:IntProperty, Temp_struct_Variable_1:StructProperty, CallFunc_Array_Length_ReturnValue_3:IntProperty, CallFunc_Multiply_IntInt_ReturnValue:IntProperty, CallFunc_Subtract_IntInt_ReturnValue_1:IntProperty, CallFunc_LessEqual_IntInt_ReturnValue:BoolProperty, Temp_bool_Variable_6:BoolProperty, CallFunc_BooleanAND_ReturnValue_2:BoolProperty, K2Node_Select_Default:StructProperty, CallFunc_Array_Length_ReturnValue_4:IntProperty, CallFunc_GetCorrectDataIdx_AssetIndex:IntProperty, CallFunc_Multiply_IntInt_ReturnValue_1:IntProperty, CallFunc_IsSameSeries_IsSameSeries:BoolProperty, CallFunc_Add_IntInt_ReturnValue_1:IntProperty, CallFunc_Array_Get_Item_9:BoolProperty, CallFunc_EqualEqual_IntInt_ReturnValue:BoolProperty, CallFunc_Greater_IntInt_ReturnValue_1:BoolProperty, CallFunc_Subtract_IntInt_ReturnValue_2:IntProperty, CallFunc_MakeLiteralText_ReturnValue:TextProperty, CallFunc_GetGameMode_ReturnValue_3:ObjectProperty, CallFunc_MakeLiteralText_ReturnValue_1:TextProperty, K2Node_DynamicCast_AsLibrarian_Game_Mode_3:ObjectProperty, K2Node_DynamicCast_bSuccess_10:BoolProperty, K2Node_Select_Default_1:TextProperty, CallFunc_GetPlayerCharacter_ReturnValue_3:ObjectProperty, K2Node_DynamicCast_AsBP_Librarian_Character:ObjectProperty, K2Node_DynamicCast_bSuccess_11:BoolProperty, K2Node_Event_BookPlaceIdx:IntProperty, K2Node_Event_PlacingBook:ObjectProperty, K2Node_Event_pop:BoolProperty, K2Node_DynamicCast_AsBP_Grabbing_Book_4:ObjectProperty, K2Node_DynamicCast_bSuccess_12:BoolProperty, CallFunc_Array_Get_Item_10:ObjectProperty, CallFunc_K2_GetComponentToWorld_ReturnValue_4:StructProperty, K2Node_CustomEvent_BookActor:ObjectProperty, CallFunc_IsPlaceWithAbsCorrectColumn_ReturnValue_1:BoolProperty, CallFunc_IsInCorrectPlace_Correct_1:BoolProperty, CallFunc_CheckRowFinish_rowFinish_2:BoolProperty, CallFunc_CheckRowFinish_rowNum_2:IntProperty, CallFunc_GreaterEqual_IntInt_ReturnValue_2:BoolProperty, CallFunc_Array_Length_ReturnValue_5:IntProperty, CallFunc_GetStartPlaceIdx_startPlaceIdx:IntProperty, CallFunc_GetMaxRowNum_MaxRowNum_2:IntProperty, CallFunc_Add_IntInt_ReturnValue_2:IntProperty, CallFunc_Divide_IntInt_ReturnValue_2:IntProperty, CallFunc_Array_Get_Item_11:ObjectProperty, CallFunc_CheckHaveBookInterrpt_HaveBook:BoolProperty, CallFunc_IsValid_ReturnValue_3:BoolProperty, CallFunc_IsCorrectBookCase_ReturnValue_1:BoolProperty, CallFunc_Add_IntInt_ReturnValue_3:IntProperty, CallFunc_Array_Get_Item_12:IntProperty, CallFunc_Greater_IntInt_ReturnValue_2:BoolProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty)
+    func CorrectNumUpdated__DelegateSignature(IsNewCorrect:BoolProperty)
+  [BookCaseBase]
+    prop BookOrderIdx : IntProperty
+    prop ConnectingBookCase : ArrayProperty
+    prop ReturnBookTime : FloatProperty
+    func SetPlacingBookInfo(idx:IntProperty, book:ObjectProperty)
+    func ReturnBookToCase(BookPlaceIdx:IntProperty, PlacingBook:ObjectProperty, pop:BoolProperty)
+    func Init(columnNum:IntProperty, rowNum:IntProperty)
+    func GetRowNumArray(ReturnValue:ArrayProperty)
+    func GetPlacingBookInfo(ReturnValue:ArrayProperty)
+    func GetCurrentRowNum(PlaceIdx:IntProperty, ColumnIndex:IntProperty, startColumnNum:IntProperty)
+    func GetCorrectState(ReturnValue:ArrayProperty)
+    func GetCorrectColumnArray(ReturnValue:ArrayProperty)
+    func GetCorrectColumn(Asset:IntProperty, ReturnValue:ArrayProperty)
+    func FindMatchColumnIdx(AssetIdx:IntProperty, columnBookNumArray:ArrayProperty, caseCellState:ArrayProperty, ReturnValue:IntProperty)
+    func BackToCorrectPlace(Array:ArrayProperty, delayTimer:FloatProperty, pop:BoolProperty)
+  [InteractObjectBase]
+    prop Scene : ObjectProperty
+    prop MeshGroup : ObjectProperty
+    prop OutlineMeshGroup : ObjectProperty
+    prop NonOutlineMeshGroup : ObjectProperty
+    prop UniqueIDName : NameProperty
+    prop ActionText : TextProperty
+    prop Dialogue : ArrayProperty
+    prop Meshes : ArrayProperty
+    prop ObjectType : EnumProperty
+    prop FadeInTime : FloatProperty
+    prop IsInteracting : BoolProperty
+    func ToggleMeshEffectBP(IsSelected:BoolProperty)
+    func GetSpawnTransform(ReturnValue:StructProperty)
+    func GetLocalBounds(MinBound:StructProperty, MaxBound:StructProperty)
+    func ConstructBP()
+## BP_HISM_Manager_C  (BlueprintGeneratedClass /Game/Librarian/Prop/BP_HISM_Manager.BP_HISM_Manager_C)
+  [BP_HISM_Manager_C]
+    prop UberGraphFrame : StructProperty
+    prop DefaultSceneRoot : ObjectProperty
+    prop HISMArray : ArrayProperty
+    func SetCustomData(Comp:ObjectProperty, idx:IntProperty, Info:StructProperty, Temp_int_Array_Index_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, CallFunc_Conv_IntToDouble_ReturnValue:DoubleProperty, CallFunc_BreakColor_R:FloatProperty, CallFunc_BreakColor_G:FloatProperty, CallFunc_BreakColor_B:FloatProperty, CallFunc_BreakColor_A:FloatProperty, CallFunc_BreakColor_R_1:FloatProperty, CallFunc_BreakColor_G_1:FloatProperty, CallFunc_BreakColor_B_1:FloatProperty, CallFunc_BreakColor_A_1:FloatProperty, CallFunc_BreakColor_R_2:FloatProperty, CallFunc_BreakColor_G_2:FloatProperty, CallFunc_BreakColor_B_2:FloatProperty, CallFunc_BreakColor_A_2:FloatProperty, CallFunc_Percent_IntInt_ReturnValue:IntProperty, Temp_int_Loop_Counter_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue_1:IntProperty, CallFunc_Conv_IntToDouble_ReturnValue_1:DoubleProperty, CallFunc_Add_IntInt_ReturnValue_2:IntProperty, K2Node_MakeArray_Array:ArrayProperty, CallFunc_Array_Get_Item:FloatProperty, CallFunc_Array_Length_ReturnValue:IntProperty, CallFunc_SetCustomDataValue_ReturnValue:BoolProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty, K2Node_MakeArray__21__ImplicitCast:FloatProperty, K2Node_MakeArray__20__ImplicitCast:FloatProperty)
+    func CreateHISMArray()
+    func UpdateInstance(Info:StructProperty, Transform:StructProperty)
+    func UpdateWPO(Info:StructProperty, Offset:StructProperty)
+    func ExecuteUbergraph_BP_HISM_Manager(EntryPoint:IntProperty, Temp_struct_Variable:StructProperty, Temp_int_Array_Index_Variable:IntProperty, CallFunc_AddComponent_ReturnValue:ObjectProperty, Temp_int_Loop_Counter_Variable:IntProperty, CallFunc_Add_IntInt_ReturnValue:IntProperty, Temp_int_Array_Index_Variable_1:IntProperty, CallFunc_EqualEqual_IntInt_ReturnValue:BoolProperty, Temp_int_Loop_Counter_Variable_1:IntProperty, Temp_int_Loop_Counter_Variable_2:IntProperty, CallFunc_Add_IntInt_ReturnValue_1:IntProperty, CallFunc_Add_IntInt_ReturnValue_2:IntProperty, Temp_int_Array_Index_Variable_2:IntProperty, CallFunc_Add_IntInt_ReturnValue_3:IntProperty, CallFunc_GetGameMode_ReturnValue:ObjectProperty, Temp_bool_Variable:BoolProperty, K2Node_DynamicCast_AsLibrarian_Game_Mode:ObjectProperty, K2Node_DynamicCast_bSuccess:BoolProperty, CallFunc_Array_Add_ReturnValue:IntProperty, K2Node_CustomEvent_Info_1:StructProperty, K2Node_CustomEvent_transform:StructProperty, Temp_int_Variable:IntProperty, CallFunc_Array_Get_Item:ObjectProperty, CallFunc_Array_Get_Item_1:ObjectProperty, CallFunc_GetAllBookActorWithIndex_ReturnValue:ArrayProperty, CallFunc_IsValid_ReturnValue:BoolProperty, CallFunc_Array_Get_Item_2:ObjectProperty, K2Node_DynamicCast_AsBP_Grabbing_Book:ObjectProperty, K2Node_DynamicCast_bSuccess_1:BoolProperty, CallFunc_GetTransform_ReturnValue:StructProperty, CallFunc_IsValid_ReturnValue_1:BoolProperty, CallFunc_AddInstance_ReturnValue:IntProperty, CallFunc_Array_Get_Item_3:ObjectProperty, K2Node_DynamicCast_AsBP_Grabbing_Book_1:ObjectProperty, K2Node_DynamicCast_bSuccess_2:BoolProperty, CallFunc_Array_Length_ReturnValue:IntProperty, CallFunc_Less_IntInt_ReturnValue:BoolProperty, CallFunc_GetMaterial_ReturnValue:ObjectProperty, CallFunc_GetMaterials_ReturnValue:ArrayProperty, CallFunc_SetStaticMesh_ReturnValue:BoolProperty, CallFunc_Array_Get_Item_4:ObjectProperty, CallFunc_Array_Length_ReturnValue_1:IntProperty, K2Node_Select_Default:ObjectProperty, CallFunc_Less_IntInt_ReturnValue_1:BoolProperty, CallFunc_UpdateInstanceTransform_ReturnValue:BoolProperty, CallFunc_LessEqual_IntInt_ReturnValue:BoolProperty, CallFunc_Add_IntInt_ReturnValue_4:IntProperty, K2Node_CustomEvent_Info:StructProperty, K2Node_CustomEvent_Offset:StructProperty, CallFunc_BreakVector_X:DoubleProperty, CallFunc_BreakVector_Y:DoubleProperty, CallFunc_BreakVector_Z:DoubleProperty, K2Node_MakeArray_Array:ArrayProperty, CallFunc_Array_Get_Item_5:ObjectProperty, CallFunc_Array_Get_Item_6:DoubleProperty, CallFunc_Array_Length_ReturnValue_2:IntProperty, CallFunc_SetCustomDataValue_ReturnValue:BoolProperty, CallFunc_Less_IntInt_ReturnValue_2:BoolProperty, CallFunc_SetCustomDataValue_CustomDataValue_ImplicitCast:FloatProperty)
+## sample case BP_BookCase_C /Game/Librarian/Map/World/M01/SubLevel/SL_M01_BG.SL_M01_BG:PersistentLevel.StaticMeshActor_272: PlacingBookInfo=40 RowStatus=4
+## sample book BP_GrabbingBook_C /Game/Librarian/Map/World/M01/PL_M01.PL_M01:PersistentLevel.BP_GrabbingBook_C_2147459982 key=book:54|2

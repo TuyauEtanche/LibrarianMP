@@ -1,0 +1,14 @@
+{
+  "mode": "steam",
+  "steam_host": "auto",
+  "name": "",
+  "servers": [
+    { "server": "relay.example.com:8443", "tls": true }
+  ],
+  "password": "",
+  "room": "library",
+  "sync_books": true,
+  "real_shelving": true,
+  "avatar_anim": true,
+  "log_messages": false
+}

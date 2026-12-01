@@ -1,0 +1,127 @@
+-- Fake UE4SS + game environment to run Scripts/main.lua outside the game.
+-- usage: luatex --luaonly harness.lua <scripts_dir> <role: A|B> <seconds>
+local scripts, role, secs = arg[1], arg[2], tonumber(arg[3])
+package.path = scripts .. "/?.lua;" .. package.path
+
+local function obj(name, fields)
+    local o = fields or {}
+    o.__name = name
+    o.IsValid = function(self) return not self.__dead end
+    o.GetFullName = function(self) return self.__name end
+    return o
+end
+
+-- world: 3 books, one bookcase with 4 slots
+local books = {}
+for i = 1, 3 do
+    books[i] = obj("BP_GrabbingBook_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_GrabbingBook_C_" .. i, {
+        ItemInfo = { AssetIdx = 10, Chapter = i - 1 },
+        loc = { X = i * 100, Y = 0, Z = 0 }, hidden = false,
+        K2_GetActorLocation = function(self) return self.loc end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end,
+        K2_SetActorLocationAndRotation = function(self, l) self.loc = { X = l.X, Y = l.Y, Z = l.Z } end,
+        SetActorHiddenInGame = function(self, h) self.hidden = h end,
+        SetActorEnableCollision = function() end,
+        K2_GetRootComponent = function() return { SetSimulatePhysics = function() end } end,
+    })
+end
+local hooks = {}
+local CASE_HOOK = "/Game/Librarian/Gimmick/G01/Blueprint/BP_BookCase.BP_BookCase_C:InsertBook"
+local empty = obj("empty"); empty.__dead = true
+local case = obj("BP_BookCase_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_BookCase_C_7",
+    { PlacingBookInfo = { empty, empty, empty, empty }, RowStatus = { false }, inserts = 0 })
+case.InsertBook = function(self, idx, b)
+    if hooks[CASE_HOOK] then
+        hooks[CASE_HOOK]({ get = function() return self end }, { get = function() return idx end }, { get = function() return b end })
+    end
+    self.PlacingBookInfo[idx + 1] = b
+    self.inserts = self.inserts + 1
+    b.loc = { X = 900, Y = 10, Z = 150 + idx }
+end
+case.BookDetached = function(self, b)
+    for i, x in ipairs(self.PlacingBookInfo) do if x == b then self.PlacingBookInfo[i] = empty end end
+end
+case.SetPlacingBookInfo = function(self, idx, b) self.PlacingBookInfo[idx + 1] = b or empty end
+
+local spawned = {}
+local world = obj("World /Game/Maps/L_Library.L_Library", {
+    SpawnActor = function(self, cls, loc)
+        local a = obj(cls.__name .. "_spawn" .. (#spawned + 1), {
+            SkeletalMeshComponent = { SetSkeletalMeshAsset = function() end, SetAnimInstanceClass = function() end },
+            TextRender = { K2_SetText = function() end, SetHorizontalAlignment = function() end,
+                           SetWorldSize = function() end, SetTextRenderColor = function() end },
+            SetActorEnableCollision = function() end,
+            K2_SetActorLocationAndRotation = function(self, l) self.loc = l end,
+            K2_DestroyActor = function(self) self.__dead = true end,
+        })
+        spawned[#spawned + 1] = a
+        return a
+    end,
+})
+local bag = { Items = {} }
+local pawn = obj("BP_LibrarianCharacter_C /Game/Maps/L_Library.L_Library:PersistentLevel.Char_1", {
+    loc = { X = role == "A" and 0 or 500, Y = 0, Z = 90 },
+    ItemBagComponent = bag,
+    GetWorld = function() return world end,
+    K2_GetActorLocation = function(self) return self.loc end,
+    GetController = function() return { PlayerCameraManager = { GetCameraRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end } } end,
+})
+pawn.Mesh = {
+    SkeletalMeshAsset = obj("SK_Librarian"), AnimClass = obj("ABP_Librarian"),
+    K2_GetComponentLocation = function() return { X = pawn.loc.X, Y = pawn.loc.Y, Z = pawn.loc.Z - 90 } end,
+    K2_GetComponentRotation = function() return { Pitch = 0, Yaw = -90, Roll = 0 } end,
+}
+
+-- UE4SS API
+function RegisterHook(path, fn) hooks[path] = fn end
+function RegisterKeyBind() end
+function RegisterLoadMapPostHook() end
+function ExecuteInGameThread(fn) fn() end
+Key = { F7 = 1, F8 = 2 }; ModifierKey = { CONTROL = 1 }
+function FText(s) return s end
+function StaticFindObject(path) return obj(path:match("([^%.]+)$")) end
+function FindFirstOf(n)
+    if n == "BP_LibrarianCharacter_C" then return pawn end
+    if n == "BP_BookCase_C" then return case end
+    if n == "BP_GrabbingBook_C" then return books[1] end
+end
+function FindAllOf(n)
+    if n == "BP_GrabbingBook_C" then return books end
+    if n == "BookCaseBase" then return { case } end
+end
+os.execute = function(cmd) print("[harness] os.execute: " .. cmd) end
+
+local warned = {}
+setmetatable(_G, { __index = function(_, k)
+    if not warned[k] then warned[k] = true; print("[harness] WARNING: undefined global read: " .. tostring(k)) end
+end })
+dofile(scripts .. "/main.lua")
+hooks["/Script/Engine.PlayerController:ClientRestart"]()
+local tickfn = hooks["/Game/Librarian/Blueprints/Character/BP_LibrarianCharacter.BP_LibrarianCharacter_C:ReceiveTick"]
+assert(tickfn, "tick not hooked")
+
+local function sleep(s) local t = os.clock() + s; while os.clock() < t do end end
+local self_w = { get = function() return pawn end }
+local dt_w = { get = function() return 1 / 30 end }
+local frames = math.floor(secs * 30)
+for f = 1, frames do
+    local t = f / 30
+    if role == "A" then
+        pawn.loc.X = pawn.loc.X + 3          -- A walks
+        if f == 60 then bag.Items = { books[2] } end                     -- picks book 2 up
+        if f == 120 then bag.Items = {}; case:InsertBook(2, books[2]) end   -- shelves it in slot 3 (idx 2)
+    end
+    if role == "B" then
+        if f == 170 then case:BookDetached(books[2]); bag.Items = { books[2] } end  -- B takes it off the shelf
+        if f == 220 then bag.Items = {}; case:InsertBook(0, books[2]) end          -- and shelves it in slot 1
+    end
+    if f == 200 then print(("[harness %s] t=6.7s book2 hidden=%s slot3=%s"):format(role, tostring(books[2].hidden), tostring(case.PlacingBookInfo[3] == books[2]))) end
+    tickfn(self_w, dt_w)
+    if f == 100 then print(("[harness %s] t=%.1fs book2 hidden=%s"):format(role, t, tostring(books[2].hidden))) end
+    sleep(1 / 30)
+end
+print(("[harness %s] book2 hidden=%s loc=%d,%d,%d slot1=%s slot3=%s inserts=%d"):format(role, tostring(books[2].hidden),
+    books[2].loc.X, books[2].loc.Y, books[2].loc.Z, tostring(case.PlacingBookInfo[1] == books[2]), tostring(case.PlacingBookInfo[3] == books[2]), case.inserts))
+for _, a in ipairs(spawned) do
+    if a.loc then print(("[harness %s] %s at %.0f,%.0f,%.0f dead=%s"):format(role, a.__name, a.loc.X, a.loc.Y, a.loc.Z, tostring(a.__dead))) end
+end
