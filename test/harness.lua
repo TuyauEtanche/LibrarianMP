@@ -151,12 +151,13 @@ for f = 1, frames do
         if f == 220 then bag.Items = {}; case:InsertBook(0, books[2]) end          -- and shelves it in slot 1
     end
     if f == 200 then print(("[harness %s] t=6.7s book2 hidden=%s slot3=%s"):format(role, tostring(books[2].hidden), tostring(case.PlacingBookInfo[3] == books[2]))) end
-    -- The game's physics on B (A's throw is scripted): falls to the floor at z 20, and the game puts
+    -- The game's physics on B (A's throw is scripted): falls to the floor (z 12 here), and the game puts
     -- a book that has lain still for a second to rest.
     if role == "B" then
         for _, bk in ipairs(books) do
             if bk.sim then
-                bk.loc = { X = bk.loc.X, Y = bk.loc.Y, Z = math.max(20, bk.loc.Z - 4) }
+                -- B's floor there is 8 lower than A's: "snap" must still end at A's rest pose
+                bk.loc = { X = bk.loc.X, Y = bk.loc.Y, Z = math.max(12, bk.loc.Z - 4) }
                 bk.simf = (bk.simf or 0) + 1
                 if bk.simf > 45 then bk:SetSimulate(false) end
             end

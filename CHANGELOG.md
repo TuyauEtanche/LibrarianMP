@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.12
+- `landing` option in config.json for another player's thrown book. `snap` (default): it settles
+  under the game's physics, then is moved to exactly where it rests for the thrower, so both
+  players end with the same position. `physics` (0.3.11): it stays where your own physics
+  settled it, which can differ by a little if that spot differs between the two games.
+
 ## 0.3.11
 - A book another player throws finishes its landing under the game's own physics, as a book you
   drop does: from just above the spot where it came to rest for the thrower, it settles on top of

@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.11"
+local VERSION = "0.3.12"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -37,6 +37,9 @@ local DEFAULTS = {
     pose_hz = 15,
     live_drops = true,
     show_carried = true,     -- show the book another player picked up in front of them (else hide it)       -- stream a dropped book's position while it falls (and show others' falling)
+    landing = "snap",        -- another player's thrown book: "snap" settles under physics, then moves to
+                             -- exactly where it rests for the thrower (same for both players);
+                             -- "physics" leaves it where your physics settled it (may differ by a bit)
     interp_delay = 0.15,     -- seconds remote players and falling books are shown behind, to smooth them
     log_messages = false,    -- log every network message (debugging)
     trace = false,           -- write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it in game)
@@ -750,19 +753,28 @@ local function apply_book(pawn, m)
         -- it stops (SetSimulate(false)); land_tick does it after 6 s if the game has not.
         freeze_and_move(b, { X = loc.X, Y = loc.Y, Z = loc.Z + 8 }, r)
         local ok = pcall(function() b:SetSimulate(true) end)
-        if ok then S.landing[bname] = { b = b, t = S.clock } else settle_here(b) end
+        if ok then S.landing[bname] = { b = b, t = S.clock, loc = loc, r = r } else settle_here(b) end
     end
 end
 
---- Books landing under physics: hand them to rest if the game has not within 6 s.
+--- Books landing under physics: once at rest (the game's SetSimulate(false), or ours after 6 s),
+--- with landing = "snap" move them to exactly where they rest for the thrower.
 local function land_tick()
     for n, l in pairs(S.landing) do
         local sim; pcall(function() sim = l.b:IsSimulatePhysics() end)
-        if not valid(l.b) or sim == false then
-            S.landing[n] = nil -- the game put it to rest
-        elseif S.clock - l.t > 6 then
+        if not valid(l.b) then
             S.landing[n] = nil
-            settle_here(l.b)
+        elseif sim == false or S.clock - l.t > 6 then
+            S.landing[n] = nil
+            if cfg.landing == "snap" then
+                local now = book_pose(l.b)
+                if not now or math.abs(now.X - l.loc.X) + math.abs(now.Y - l.loc.Y) + math.abs(now.Z - l.loc.Z) > 1 then
+                    freeze_and_move(l.b, l.loc, l.r)
+                end
+                settle_here(l.b)
+            elseif sim ~= false then
+                settle_here(l.b)
+            end
         end
     end
 end

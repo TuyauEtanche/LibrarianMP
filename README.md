@@ -52,6 +52,7 @@ For friend packages with your real relay settings, copy `mod/LibrarianMP/config.
 | `password`, `room` | relay password and room |
 | `real_shelving` | shelve other players' books with the game's `InsertBook` (counts progress) |
 | `live_drops` | show a dropped or thrown book falling, frame by frame, on the other players' screens (default `true`) |
+| `landing` | another player's thrown book: `snap` (default) settles it under physics, then moves it to exactly where it rests for the thrower, the same for both players; `physics` leaves it where your own physics settled it |
 | `interp_delay` | seconds other players and falling books are shown behind, so their motion stays smooth (default `0.15`) |
 
 ## Keys in game
