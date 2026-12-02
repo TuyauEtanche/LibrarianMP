@@ -31,6 +31,7 @@ WHAT IT DOES
 - You see the other players as avatars with name tags.
 - A book someone picks up disappears from everyone's library; when they shelve
   it, it is shelved in everyone's game and counts toward everyone's progress.
+- Ctrl+F5 connects you to the other players (nothing is connected until you press it, in a level).
 - Ctrl+F8 writes the connection status to Librarian\Binaries\Win64\UE4SS.log.
 
 UNINSTALL

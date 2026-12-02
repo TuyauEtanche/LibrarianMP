@@ -9,6 +9,8 @@
 --   * other players are drawn with a model of your choice: the game's body, a picture that faces
 --     you (billboard) or any mesh (see "player models"); Ctrl+F6 turns billboard pictures;
 --   * Ctrl+F7 writes discovery.txt (the game's book/bookcase classes) for the next version;
+--   * Ctrl+F5 connects to the others (the network is not started at boot): joins a friend who is
+--     hosting, else hosts; then the host's save is fetched and loaded;
 --   * Ctrl+F8 writes the connection status to the UE4SS log.
 --
 -- Networking is done by the bridge: LibrarianMP-Net.dll loaded into the game (no separate program,
@@ -17,7 +19,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.32"
+local VERSION = "0.3.33"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -58,6 +60,7 @@ local DEFAULTS = {
     log_messages = false,    -- log every network message (debugging)
     trace = false,           -- write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it in game)
     net = "auto",            -- the bridge: "dll" (inside the game), "exe" (separate program), "auto" (dll, else exe)
+    autoconnect = false,     -- true: connect when the game starts; false: only when you press Ctrl+F5 in a level
     save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
     coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into
 }
@@ -74,7 +77,7 @@ end
 
 -- ------------------------------------------------------------------ state
 local S = {
-    net = "starting", net_msg = "", my_id = nil,
+    net = "off", net_msg = "", my_id = nil, started = false,
     peers = {},          -- id -> { name=, pose=, cur=, actor=, tag=, map=, last=os.clock() }
     world_key = nil,     -- changes when a new world loads: every cached object is dropped then
     map = "",
@@ -227,6 +230,7 @@ end
 local function start_bridge()
     math.randomseed(os.time())
     local session = ("%d-%06d"):format(os.time(), math.random(0, 999999))
+    S.net = "starting"
     local ok, err = ipc.init(ROOT .. "/ipc", session)
     if not ok then log("IPC init failed: " .. tostring(err)); S.net = "error"; return end
     if cfg.mode == "relay" and (cfg.server or "") == "" and type(cfg.servers) ~= "table" then
@@ -268,6 +272,8 @@ local function start_bridge()
         how = "exe " .. BRIDGE_VERSION
     end
     S.bridge = how
+    S.started = launched
+    S.save.wanted = true
     local list = {}
     for _, e in ipairs(type(cfg.servers) == "table" and cfg.servers or {}) do list[#list + 1] = tostring(e.server) end
     if #list == 0 then list[1] = tostring(cfg.server) end
@@ -1609,6 +1615,12 @@ local function game_instance(pawn)
     local gi
     pcall(function() gi = pawn:GetWorld():GetGameInstance() end)
     if valid(gi) then return gi end
+    -- UWorld:GetGameInstance is not always reachable from Lua (the 0.3.28 host answered "no game
+    -- loaded"); look the instance up by class, as the save dump does.
+    for _, cls in ipairs({ "BP_LibrarianGameInstance_C", "LibrarianGameInstanceBase" }) do
+        pcall(function() gi = FindFirstOf(cls) end)
+        if valid(gi) then return gi end
+    end
     return nil
 end
 
@@ -1746,7 +1758,7 @@ local function save_tick(pawn)
     if sv.out and S.clock >= sv.out.t then save_send_files(pawn) end
     if savesync.sending() then savesync.tick(send) end
     if not cfg.save_sync or sv.phase == "done" or sv.phase == "loading" then return end
-    if not S.my_id or S.net ~= "connected" then return end
+    if not sv.wanted or not S.my_id or S.net ~= "connected" then return end
     -- Only a joiner asks: the host is the lowest id in the room.
     local host = nil
     for id in pairs(S.peers) do if type(id) == "number" and (not host or id < host) then host = id end end
@@ -1951,6 +1963,15 @@ local function save_dump(pawn)
     log(("save discovery written to LibrarianMP-save-discovery.txt (%d lines)"):format(#out))
 end
 
+-- A short message on screen (game thread only).
+local function notify_net(text)
+    log("connect: " .. text)
+    pcall(function()
+        local gm = FindFirstOf("LibrarianGameMode")
+        if valid(gm) then gm:ShowNotification(FText("LibrarianMP: " .. text), 4.0) end
+    end)
+end
+
 local function status_report()
     local names = {}
     for id, p in pairs(S.peers) do
@@ -1983,7 +2004,18 @@ local function tick(pawn, dt)
     end
 
     -- Network in.
-    for _, m in ipairs(ipc.poll()) do
+    if S.want_connect then
+        S.want_connect = false
+        if S.started then
+            notify_net("already connecting or connected (" .. tostring(S.net) .. ")")
+        else
+            notify_net("connecting to the other players...")
+            S.save.phase, S.save.tries = nil, 0
+            start_bridge()
+            if not S.started then notify_net("could not start the network (see UE4SS.log)") end
+        end
+    end
+    for _, m in ipairs(S.started and ipc.poll() or {}) do
         local ok, err = pcall(handle, pawn, m)
         if not ok then log("message error: " .. tostring(err)) end
     end
@@ -2242,6 +2274,7 @@ pcall(function()
     end)
 end)
 
+RegisterKeyBind(Key.F5, { ModifierKey.CONTROL }, function() S.want_connect = true end)
 RegisterKeyBind(Key.F6, { ModifierKey.CONTROL }, function() S.want_orient = true end)
 RegisterKeyBind(Key.F7, { ModifierKey.CONTROL }, function() S.want_dump = true end)
 RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function() S.want_status = true end)
@@ -2256,6 +2289,6 @@ local function trace_marker()
 end
 if cfg.trace or trace_marker() then S.want_trace = true end
 
-start_bridge()
+if cfg.autoconnect then start_bridge() else log("v" .. VERSION .. ": not connected; press Ctrl+F5 in a level to connect") end
 -- Late-loaded mod (hot reload): the character may already exist.
 pcall(function() if valid(FindFirstOf("BP_LibrarianCharacter_C")) then ExecuteInGameThread(hook_tick) end end)

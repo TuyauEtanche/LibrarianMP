@@ -105,7 +105,6 @@ case.SetPlacingBookInfo = function(self, idx, b) self.PlacingBookInfo[idx + 1] =
 local spawned = {}
 local gi -- the game instance, made below
 local world = obj("World /Game/Maps/L_Library.L_Library", {
-    GetGameInstance = function() return gi end,
     SpawnActor = function(self, cls, loc)
         local a = obj(cls.__name .. "_spawn" .. (#spawned + 1), {
             SkeletalMeshComponent = { SetSkeletalMeshAsset = function() end, SetAnimInstanceClass = function() end },
@@ -179,10 +178,11 @@ function RegisterHook(path, fn)
     local prev = hooks[path]
     hooks[path] = prev and function(...) prev(...); return fn(...) end or fn
 end
-function RegisterKeyBind() end
+local keybinds = {}
+function RegisterKeyBind(key, mods, fn) keybinds[key] = fn end
 function RegisterLoadMapPostHook() end
 function ExecuteInGameThread(fn) fn() end
-Key = { F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4 }; ModifierKey = { CONTROL = 1 }
+Key = { F5 = 5, F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4 }; ModifierKey = { CONTROL = 1 }
 function FText(s) return s end
 function FName(s) return s end
 function StaticFindObject(path)
@@ -201,6 +201,8 @@ function StaticFindObject(path)
     return o
 end
 function FindFirstOf(n)
+    -- UWorld:GetGameInstance is not callable from Lua in the real game; the instance is found by class.
+    if n == "BP_LibrarianGameInstance_C" then return gi end
     if n == "BP_LibrarianCharacter_C" then return pawn end
     if n == "BP_BookCase_C" then return case end
     if n == "BP_GrabbingBook_C" then return books[1] end
@@ -240,6 +242,8 @@ local steps = {}                     -- B: per-frame movement of A's avatar whil
 local prev_av
 for f = 1, frames do
     local t = f / 30
+    -- B connects the way a player does, with the key; A connects at start (autoconnect).
+    if role == "B" and f == 2 then keybinds[Key.F5]() end
     if role == "A" then
         pawn.loc.X = pawn.loc.X + 3          -- A walks
         -- Like the game: a picked-up book is shown in front of the player and moves with them.

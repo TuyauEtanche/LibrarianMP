@@ -26,13 +26,15 @@ for r in A B; do
   mkdir -p "$T/$r/Mods/LibrarianMP/ipc"; cp -r mod/LibrarianMP/models "$T/$r/Mods/LibrarianMP/"
   # A asks to be shown as a picture: B must draw A as that billboard.
   model=; [ $r = A ] && model=',"model":"testpic"'
+  # A connects at start, B only when its player presses the connect key (the harness presses it).
+  auto=; [ $r = A ] && auto=',"autoconnect":true'
   # B has testpic.png with no definition: the file name alone makes it a model.
   [ $r = B ] && cp mod/LibrarianMP/models/placeholder.png "$T/$r/Mods/LibrarianMP/models/testpic.png"
   net=',"net":"exe"'; lua="luatex --luaonly"; secs=14
   # A's network ends with its process (the bridge is inside it), and the Go threads make its
   # os.clock run ahead: keep it running a little longer so B still sees A at its end.
   [ $r = A ] && [ -n "$DLL" ] && { net=',"net":"dll","net_lib":"'$DLL'"'; lua=lua5.4; secs=18; }
-  echo '{"mode":"relay","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t","name":"Player'$r'","trace":true'$model$net'}' \
+  echo '{"mode":"relay","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t","name":"Player'$r'","trace":true'$auto$model$net'}' \
     > "$T/$r/Mods/LibrarianMP/config.json"
   (cd "$T/$r" && timeout 34 $lua "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $secs > "$T/$r.out" 2>&1 &)
 done
@@ -69,6 +71,8 @@ for k in 4 5; do m=$(echo "$line" | sed -n "s/.*book$k slot=[a-z]* at=[-0-9,]* m
 line=$(grep "harness B\] billboard" "$T/B.out" || true); echo "$line"
 case "$line" in *"tex=testpic.png mesh=Plane scale=0.9,1.8 "*"z=90") ;; *) fail=1 ;; esac
 grep -q "billboard for" "$T/A.out" && { echo "A drew a billboard it was not asked for"; fail=1; }
+grep -q "connect: connecting to the other players" "$T/B.out" || { echo "B did not connect on its key"; fail=1; }
+grep -q "not connected; press Ctrl+F5" "$T/B.out" || { echo "B started the network at boot"; fail=1; }
 # Save sync: the player who joined second loads the other's save into slot 30, after backing up its own.
 a=$(grep "harness A\] save sync" "$T/A.out" || true); b=$(grep "harness B\] save sync" "$T/B.out" || true); echo "$a"; echo "$b"
 ok=0

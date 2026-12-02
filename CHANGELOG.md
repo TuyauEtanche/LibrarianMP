@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.33
+- The network no longer starts when the game boots. Load a level, then press **Ctrl+F5**: the
+  mod connects (a friend who is hosting is joined, else you host; or the relay), and a joining
+  player's game then fetches the host's save as in 0.3.28. Nothing is fetched or loaded unless
+  you connect. `"autoconnect": true` in config.json brings back the old connect-at-boot. (The mod
+  only runs once a level is loaded, so the key works inside a level, not on the title screen.)
+- Fix (0.3.28): a host answered "no game loaded" to a joiner asking for its save, because the game
+  instance could not be reached through the world. It is now also looked up by class.
+- Test: game B connects with the key, game A with `autoconnect`; the fake world has no
+  `GetGameInstance`, as in the real game.
+
 ## 0.3.32
 - Billboard pictures were far too bright (the 3D-widget material is unlit, so a white suit glowed
   white). They are now drawn at 40% brightness by default. Set `"billboard_brightness"` in

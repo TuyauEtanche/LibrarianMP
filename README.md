@@ -66,6 +66,7 @@ and relay builds attached. A merge that doesn't bump the mod version publishes n
 | `name` | name tag; empty = Steam name (or Windows user name in relay mode) |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
 | `password`, `room` | relay password and room |
+| `autoconnect` | `true` connects at game start; default `false`: connect with Ctrl+F5 in a level |
 | `save_sync` | a joiner loads the host's save (own saves backed up to `save-backups/` first) |
 | `coop_slot` | save slot the host's save goes into on a joiner's PC (default 30) |
 | `real_shelving` | shelve other players' books with the game's `InsertBook` (counts progress) |
@@ -105,6 +106,7 @@ A picture in `models/` with no definition is a model by its file name (`joe.png`
 
 - **Ctrl+F6** — turn billboard pictures (orientation 0-7), if one shows sideways or mirrored
 
+- **Ctrl+F5** — connect to the other players (the network is off until you do; or set `autoconnect`)
 - **Ctrl+F8** — connection status to `UE4SS.log`
 - **Ctrl+F9** — start/stop the book trace `LibrarianMP-trace.log` (next to the game exe); **Ctrl+F10** — mark the moment in it. To trace from the start, set `"trace": true` in config.json or create an empty `Mods/LibrarianMP/trace-on.txt`.
 - **Ctrl+F7** — write `Mods/LibrarianMP/discovery.txt` (class dump for development)
