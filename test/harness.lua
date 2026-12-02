@@ -44,15 +44,26 @@ for i = 1, 5 do
         IsSimulatePhysics = function(self) return self.sim end,
         coll = true, SetActorEnableCollision = function(self, c) self.coll = c end,
         K2_GetRootComponent = function() return { SetSimulatePhysics = function() end } end,
-        -- The game's placement glow (true: yellow, right slot; false: faint orange, right case).
+        -- As traced (0.3.27): InsertBook calls Correct(IsAbsCorrect) at once, which only sets the
+        -- verdict; the glow (timeline CorrectEffect) starts when the shelving animation ends
+        -- (ToBookCase__FinishedFunc). glows lists the colours played (true: yellow, false: orange).
         glows = {},
         Correct = function(self, abs)
-            self.glows[#self.glows + 1] = tostring(abs)
+            self.NeedPlayCorrectEffect = true; self["Is Abs Correct"] = abs
             local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:Correct"]
             if h then h({ get = function() return self end }, { get = function() return abs end }) end
         end,
+        ToBookCase__FinishedFunc = function(self)
+            if self.NeedPlayCorrectEffect then self.CorrectEffect:PlayFromStart() end
+            local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:ToBookCase__FinishedFunc"]
+            if h then h({ get = function() return self end }) end
+        end,
     })
     local b = books[i]
+    b.CorrectEffect = {
+        PlayFromStart = function() b.glows[#b.glows + 1] = tostring(b["Is Abs Correct"]); b.NeedPlayCorrectEffect = false; b.glowf = 0 end,
+        IsPlaying = function() return b.glowf ~= nil and b.glowf < 30 end,
+    }
     -- Physics is off until something turns it on: a thrown book must get it back where it lands.
     b.SM_Book_1 = obj("SM_Book_1", {
         K2_GetComponentLocation = function() return b.loc end,
@@ -73,7 +84,8 @@ case.InsertBook = function(self, idx, b)
     self.PlacingBookInfo[idx + 1] = b
     self.inserts = self.inserts + 1
     -- The game's verdict: here this case is book 2's, and slot 3 (idx 2) is its exact place.
-    b.NeedPlayCorrectEffect = true; b["Is Abs Correct"] = (idx == 2)
+    b.NeedPlayCorrectEffect = false
+    b:Correct(idx == 2)
     -- The game animates the book into the slot (MoveToBookCase). As seen in a trace, that
     -- animation never ran for a book shelved on behalf of another player (one not grabbed here).
     local mtb = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:MoveToBookCase"]
@@ -82,7 +94,7 @@ case.InsertBook = function(self, idx, b)
         mtb({ get = function() return b end }, { get = function() return tf end })
     end
     -- A book grabbed here: the game's own animation ends with its placement glow.
-    if b.grabbed then b.loc = { X = 900, Y = 10, Z = 150 + idx }; b.aloc = b.loc; b:Correct(b["Is Abs Correct"]) end
+    if b.grabbed then b.loc = { X = 900, Y = 10, Z = 150 + idx }; b.aloc = b.loc; b:ToBookCase__FinishedFunc() end
     b.grabbed = false
 end
 case.BookDetached = function(self, b)

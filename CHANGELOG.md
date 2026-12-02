@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.28
+- Fix (0.3.23): books another player shelved still didn't glow. The 0.3.27 trace showed why: the
+  game calls the book's `Correct` inside InsertBook, which only records the verdict; the glow
+  itself (timeline `CorrectEffect`, 1 s) starts when the shelving animation ends, and that never
+  happens for a book the mod slides in. 0.3.23 took the early `Correct` for "the game already
+  glowed it" and did nothing. Now, when the mod's slide ends, it starts the `CorrectEffect`
+  timeline (the game's verdict picks yellow or faint orange), checks 0.2 s later that it runs,
+  and if not runs the game's own end of the shelving animation instead. Skipped when the game's
+  own animation ended (`ToBookCase__FinishedFunc`), or for a wrong bookcase.
+- Test: the fake game records the verdict in InsertBook and glows only when the shelving
+  animation ends, as traced.
+
 ## 0.3.27
 - Player models: a picture dropped in `Mods/LibrarianMP/models/` is a model by its file name with
   no config needed (`joe.png` makes `"joe"`, a 180 cm billboard). Another player who asks to be

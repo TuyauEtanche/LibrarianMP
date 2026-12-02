@@ -16,7 +16,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.27"
+local VERSION = "0.3.28"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -80,7 +80,8 @@ local S = {
     skill = {},          -- book full name -> clock: my book sent to a shelf by a spell (Auto-Shelving)
     shelve_queue = {},   -- book full name -> { m=, t=, b= }: my shelvings, sent a moment later (see flush_shelves)
     shelving = {},       -- book full name -> { b=, t=, from=, target=, glow= }: others' books animating into a slot
-    glowed = {},         -- book full name -> clock of the game's last Correct (placement glow) on it
+    glowed = {},         -- book full name -> clock the game's own shelving animation last ended on it
+    glowcheck = {},      -- book full name -> { b=, t=, pose=, tried= }: glows the mod started, checked once
     landing = {},        -- book full name -> { b=, t= }: others' books finishing their landing under physics
     carried = {},        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
     flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
@@ -546,7 +547,7 @@ local function drop_world_cache()
         peer.bb, peer.bb_tex, peer.body_yaw, peer.model_shown, peer.bb_scale = nil, nil, nil, nil, nil
     end
     S.book_index, S.book_index_t = nil, -1e9
-    S.bag, S.settling, S.cases, S.flying, S.carried, S.landing, S.shelving, S.glowed = {}, {}, nil, {}, {}, {}, {}, {}
+    S.bag, S.settling, S.cases, S.flying, S.carried, S.landing, S.shelving, S.glowed, S.glowcheck = {}, {}, nil, {}, {}, {}, {}, {}, {}
     S.skill, S.shelve_queue, S.pawn = {}, {}, nil
 end
 
@@ -925,10 +926,12 @@ local function detach_here(b)
     return ok
 end
 
---- The game's verdict on a book it has just been told to shelve: InsertBook sets the book's
---- NeedPlayCorrectEffect (right bookcase) and "Is Abs Correct" (right slot too); when the book's
---- shelving animation ends, the game plays Correct(IsAbsCorrect): the yellow glow for the right
---- slot, the faint orange one for the right bookcase in the wrong order, none for a wrong bookcase.
+--- The game's verdict on a book it has just been told to shelve. Traced (0.3.27): InsertBook calls
+--- the book's Correct(IsAbsCorrect) at once for the right bookcase, which sets NeedPlayCorrectEffect
+--- and "Is Abs Correct"; the glow itself (timeline CorrectEffect: yellow for the right slot, faint
+--- orange for the right bookcase in the wrong order) only starts when the shelving animation ends
+--- (ToBookCase__FinishedFunc) and lasts 1 s, after which the game draws the book as its floor copy.
+--- No Correct means a wrong bookcase: no glow.
 --- Returns "abs", "near", "none", or nil if the flags can't be read.
 local function placement_glow(b)
     local need, abs
@@ -939,18 +942,60 @@ local function placement_glow(b)
     return abs == true and "abs" or "near"
 end
 
---- Play the game's placement glow on another player's book that the mod shelved, since the game
---- never ends its own animation for it (the mod slides it in), unless the game already did.
+local function glow_playing(b)
+    local on; pcall(function() on = b.CorrectEffect:IsPlaying() end)
+    return on
+end
+
+--- Last resort: run the game's own end of the shelving animation, which starts the glow. Done
+--- only if starting the glow's timeline didn't work; the book is put back if it moved.
+local function finish_like_game(b, pose)
+    local ok, err = applying(function() b:ToBookCase__FinishedFunc() end)
+    local now = book_pose(b)
+    if pose and now and math.abs(now.X - pose.loc.X) + math.abs(now.Y - pose.loc.Y) + math.abs(now.Z - pose.loc.Z) > 5 then
+        freeze_and_move(b, pose.loc, pose.r)
+        trace("glow: the game's animation end moved " .. short(full_name(b)) .. " to " .. fmt3(now) .. ": put back")
+    end
+    return ok, err
+end
+
+--- Start the game's placement glow on another player's book that the mod slid into its slot: the
+--- game never ends its own shelving animation for it, so it never starts the glow. Skipped when
+--- the game's animation did end (it started the glow itself) or for a wrong bookcase.
 local function play_glow(b, sh)
     local n = full_name(b) or ""
     local g = sh.glow
     if not cfg.shelve_glow or not valid(b) then return end
-    if (S.glowed[n] or -1) >= sh.t then trace("glow: the game played it itself on " .. short(n)); return end
+    if (S.glowed[n] or -1) >= sh.t then trace("glow: the game's own animation ended on " .. short(n)); return end
     if g ~= "abs" and g ~= "near" then trace(("glow: none for %s (%s)"):format(short(n), tostring(g))); return end
-    pcall(function() b:SetActorTickEnabled(true) end)
-    pcall(function() b.CorrectEffect:SetComponentTickEnabled(true) end)
-    local ok, err = applying(function() b:Correct(g == "abs") end)
-    trace(("glow: %s on %s%s"):format(g, short(n), ok and "" or (" failed: " .. tostring(err))))
+    local loc, r = book_pose(b)
+    local pose = loc and { loc = loc, r = r }
+    local ok, err = pcall(function() b.CorrectEffect:PlayFromStart() end)
+    trace(("glow: %s on %s, CorrectEffect started%s"):format(g, short(n), ok and "" or (" failed: " .. tostring(err))))
+    if not ok then
+        local ok2, err2 = finish_like_game(b, pose)
+        trace("glow: ran the game's animation end instead" .. (ok2 and "" or (", failed: " .. tostring(err2))))
+        return
+    end
+    S.glowcheck[n] = { b = b, t = S.clock, pose = pose }
+end
+
+--- 0.2 s after starting a glow, check its timeline runs; if not, try the game's animation end.
+local function glow_tick()
+    for n, c in pairs(S.glowcheck) do
+        if not valid(c.b) then S.glowcheck[n] = nil
+        elseif S.clock - c.t > 0.2 then
+            S.glowcheck[n] = nil
+            local on = glow_playing(c.b)
+            if on == false and (S.glowed[n] or -1) < c.t then
+                local ok, err = finish_like_game(c.b, c.pose)
+                trace(("glow: CorrectEffect not playing on %s, ran the game's animation end%s"):format(short(n),
+                    ok and "" or (" failed: " .. tostring(err))))
+            else
+                trace(("glow: CorrectEffect playing on %s: %s"):format(short(n), tostring(on)))
+            end
+        end
+    end
 end
 
 local function pick_book(m)
@@ -1813,6 +1858,7 @@ local function tick(pawn, dt)
     if next(S.carried) then pcall(move_carried) end
     if next(S.landing) then pcall(land_tick) end
     if next(S.shelving) then pcall(shelve_tick) end
+    if next(S.glowcheck) then pcall(glow_tick) end
 
     -- The bookcase blueprint loads with the library map; hook it from outside this tick.
     if not shelf_hooked and not shelf_hook_asked and valid(StaticFindObject(CASE_BP)) then
@@ -1880,7 +1926,7 @@ hook_visible = function()
     vis_hooked = ok
     log(ok and "hooked book SetActorVisible" or ("could not hook SetActorVisible: " .. tostring(err)))
     pcall(function()
-        RegisterHook(BOOK_BP .. ":Correct", function(self)
+        RegisterHook(BOOK_BP .. ":ToBookCase__FinishedFunc", function(self)
             local b; pcall(function() b = self:get() end)
             if valid(b) then S.glowed[full_name(b) or ""] = S.clock end
         end)
