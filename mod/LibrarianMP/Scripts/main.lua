@@ -17,7 +17,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.31"
+local VERSION = "0.3.32"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -351,10 +351,12 @@ end
 -- How another player is drawn. A model is a name, looked up in config "models" and then in the
 -- built-in list below. Types:
 --   { type = "3d" }  the game's character mesh, or the stand-in body when the pawn has none
---   { type = "billboard", image = "file.png", height = 180, z = 0, orient = 0 }
+--   { type = "billboard", image = "file.png", height = 180, z = 0, orient = 3, brightness = 0.4 }
 --       a picture (in Mods/LibrarianMP/models) standing on the floor and always turned to you;
 --       height in cm (width follows the picture), z raises it, orient 0-7 if it shows rotated or
 --       mirrored (Ctrl+F6 cycles it in game to find the right one)
+--       brightness 0-1+ scales the picture (it is unlit, so 1 glows; default config
+--       billboard_brightness, else 0.4)
 --   { type = "mesh", mesh = "/Game/Path/SM_Thing.SM_Thing", scale = { X = 1, Y = 1, Z = 1 }, z = 0, yaw = 0 }
 --       any static mesh the game has loaded or can load
 -- A name with no definition but a picture Mods/LibrarianMP/models/<name>.png is a 180 cm billboard
@@ -462,7 +464,9 @@ local function make_billboard(world, loc, peer, def)
         assert(valid(mid), "no material instance")
         mid:SetTextureParameterValue(FName(param), tex)
         pcall(function() mid:SetScalarParameterValue(FName("OpacityFromTexture"), 1) end)
-        pcall(function() mid:SetVectorParameterValue(FName("TintColorAndOpacity"), { R = 1, G = 1, B = 1, A = 1 }) end)
+        -- The 3D-widget material is unlit, so the picture glows at full strength; the tint scales it.
+        local br = tonumber(def.brightness) or tonumber(cfg.billboard_brightness) or 0.4
+        pcall(function() mid:SetVectorParameterValue(FName("TintColorAndOpacity"), { R = br, G = br, B = br, A = 1 }) end)
         peer.bb_tex = tex -- keep a hold of it while the avatar lives
     end)
     pcall(function() a:SetActorEnableCollision(false) end)

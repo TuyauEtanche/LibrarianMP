@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.32
+- Billboard pictures were far too bright (the 3D-widget material is unlit, so a white suit glowed
+  white). They are now drawn at 40% brightness by default. Set `"billboard_brightness"` in
+  config.json for all pictures, or `"brightness"` on a model definition for one (1 = as before).
+
 ## 0.3.31
 - Bridge DLL 0.1.0 (new); the bridge exe stays 0.3.10.
 - The network bridge can now run inside the game as a DLL, `bridge/LibrarianMP-Net-0.1.0.dll`,

@@ -93,7 +93,7 @@ when the game has none to copy) and `placeholder` (a picture of a figure). Add y
 
 - `billboard`: a PNG in `Mods/LibrarianMP/models/` (transparency is cut out), standing on the
   floor and always turned toward you. `height` in cm (width follows the picture), `z` raises it,
-  `orient` 0-7 if it shows turned or mirrored: **Ctrl+F6** cycles it in game and shows the number
+  `brightness` (default `0.4`, or config `billboard_brightness`; the picture is unlit, so `1` glows), `orient` 0-7 if it shows turned or mirrored: **Ctrl+F6** cycles it in game and shows the number
   next to the name tag.
 - `mesh`: any static mesh the game has (`scale`, `z`, `yaw` optional).
 
