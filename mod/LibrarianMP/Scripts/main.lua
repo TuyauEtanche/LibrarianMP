@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.23"
+local VERSION = "0.3.24"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -36,6 +36,7 @@ local DEFAULTS = {
     servers = nil,           -- list of { server = "host:port", tls = bool }, tried in order
     sync_books = true,       -- send/apply book pick-ups and put-downs
     real_shelving = true,    -- shelve other players' books with the game's own InsertBook (counts progress)
+    shelve_glow = true,      -- give others' shelved books the game's placement glow (yellow / faint orange)
     avatar_anim = true,      -- give avatars the character's animation blueprint (idle pose)
     pose_hz = 15,
     live_drops = true,
@@ -70,7 +71,8 @@ local S = {
     book_index = nil, book_index_t = -1e9,
     remote_held = {},    -- key -> peer id holding it
     just_shelved = {},   -- book full name -> clock when my shelve hook reported it
-    shelving = {},       -- book full name -> { b=, t=, from=, target= }: others' books animating into a slot
+    shelving = {},       -- book full name -> { b=, t=, from=, target=, glow= }: others' books animating into a slot
+    glowed = {},         -- book full name -> clock of the game's last Correct (placement glow) on it
     landing = {},        -- book full name -> { b=, t= }: others' books finishing their landing under physics
     carried = {},        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
     flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
@@ -354,7 +356,7 @@ local function drop_world_cache()
         peer.actor, peer.tag, peer.body_z, peer.spawn_failed = nil, nil, nil, nil
     end
     S.book_index, S.book_index_t = nil, -1e9
-    S.bag, S.settling, S.cases, S.flying, S.carried, S.landing, S.shelving = {}, {}, nil, {}, {}, {}, {}
+    S.bag, S.settling, S.cases, S.flying, S.carried, S.landing, S.shelving, S.glowed = {}, {}, nil, {}, {}, {}, {}, {}
 end
 
 local function destroy_avatar(peer)
@@ -605,10 +607,12 @@ end
 local BOOK_BP = "/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C"
 local BOOK_FNS = { "SetActorVisible", "SetSimulate", "GrabFromPlayer", "HoldCancel", "DetachActor", "Cancel",
                    "AddImpulse", "MoveToSpaceArea", "SpawnBehindPlayer", "TeleportEffect", "SetBookInfo", "RefreshInfo",
-                   "MoveToBookCase", "ToBookCase__FinishedFunc" }
+                   "MoveToBookCase", "ToBookCase__FinishedFunc", "Correct", "CorrectEffect__FinishedFunc",
+                   "ToggleSameTypeEffect" }
 -- Shelving: how the game animates a book into its slot is what a shelving from another player
 -- must reproduce.
-local CASE_FNS = { "InsertBook", "BookDetached", "SetPlacingBookInfo", "BookDonePlace_Event", "BackToCorrectPlace" }
+local CASE_FNS = { "InsertBook", "BookDetached", "SetPlacingBookInfo", "BookDonePlace_Event", "BackToCorrectPlace",
+                   "ToggleCorrectBookCaseEffect" }
 local HISM_FNS = { "UpdateInstance", "UpdateWPO", "SetCustomData" }
 local trace_hooked, trace_hook_asked = false, false
 local info_fields -- field names of the Info struct the floor-copy manager takes
@@ -715,6 +719,34 @@ local function detach_here(b)
         applying(function() case:SetPlacingBookInfo(idx, nil) end)
     end
     return ok
+end
+
+--- The game's verdict on a book it has just been told to shelve: InsertBook sets the book's
+--- NeedPlayCorrectEffect (right bookcase) and "Is Abs Correct" (right slot too); when the book's
+--- shelving animation ends, the game plays Correct(IsAbsCorrect): the yellow glow for the right
+--- slot, the faint orange one for the right bookcase in the wrong order, none for a wrong bookcase.
+--- Returns "abs", "near", "none", or nil if the flags can't be read.
+local function placement_glow(b)
+    local need, abs
+    pcall(function() need = b.NeedPlayCorrectEffect end)
+    pcall(function() abs = b["Is Abs Correct"] end)
+    if type(need) ~= "boolean" then return nil end
+    if not need then return "none" end
+    return abs == true and "abs" or "near"
+end
+
+--- Play the game's placement glow on another player's book that the mod shelved, since the game
+--- never ends its own animation for it (the mod slides it in), unless the game already did.
+local function play_glow(b, sh)
+    local n = full_name(b) or ""
+    local g = sh.glow
+    if not cfg.shelve_glow or not valid(b) then return end
+    if (S.glowed[n] or -1) >= sh.t then trace("glow: the game played it itself on " .. short(n)); return end
+    if g ~= "abs" and g ~= "near" then trace(("glow: none for %s (%s)"):format(short(n), tostring(g))); return end
+    pcall(function() b:SetActorTickEnabled(true) end)
+    pcall(function() b.CorrectEffect:SetComponentTickEnabled(true) end)
+    local ok, err = applying(function() b:Correct(g == "abs") end)
+    trace(("glow: %s on %s%s"):format(g, short(n), ok and "" or (" failed: " .. tostring(err))))
 end
 
 local function pick_book(m)
@@ -829,10 +861,18 @@ local function apply_book(pawn, m)
             -- book stayed in mid-air), so make sure the book ticks, and shelve_tick checks on it.
             pcall(function() b:SetActorTickEnabled(true) end)
             pcall(function() b.ToBookCase:SetComponentTickEnabled(true) end)
-            S.shelving[bname] = { b = b, t = S.clock, from = book_pose(b) }
+            local sh = { b = b, t = S.clock, from = book_pose(b) }
+            S.shelving[bname] = sh
+            -- Clear the game's verdict from an earlier shelving so a stale one can't glow this one.
+            pcall(function() b.NeedPlayCorrectEffect = false end)
+            pcall(function() b["Is Abs Correct"] = false end)
             local ok, err = applying(function() case:InsertBook(m.idx, b) end)
             inserted = ok
-            if not ok then log("InsertBook failed: " .. tostring(err)); S.shelving[bname] = nil end
+            if not ok then log("InsertBook failed: " .. tostring(err)); S.shelving[bname] = nil
+            else
+                sh.glow = placement_glow(b)
+                trace(("shelving %s for #%s: glow %s"):format(short(bname), tostring(m.from), tostring(sh.glow)))
+            end
         end
         if not inserted and m.x then
             freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 })
@@ -895,6 +935,7 @@ local function shelve_tick()
                 pcall(function() b:SetActorVisible(true) end)
                 pcall(function() b:SetSimulate(false) end)
                 trace("shelving done by the mod: " .. short(n))
+                play_glow(b, sh)
             end
         else
             local t = sh.target
@@ -911,8 +952,10 @@ local function shelve_tick()
                     freeze_and_move(b, { X = t.X, Y = t.Y, Z = t.Z }, { Pitch = t.P, Yaw = t.Yw, Roll = t.R })
                     pcall(function() b:SetSimulate(false) end)
                     trace(("shelving: %s ended at %s, not in its slot: moved it there"):format(short(n), now and fmt3(now) or "?"))
+                    play_glow(b, sh)
                 else
                     trace("shelving: the game's animation put " .. short(n) .. " in its slot")
+                    play_glow(b, sh) -- no-op if the game's own animation end played it
                 end
             end
         end
@@ -1496,6 +1539,12 @@ hook_visible = function()
     end)
     vis_hooked = ok
     log(ok and "hooked book SetActorVisible" or ("could not hook SetActorVisible: " .. tostring(err)))
+    pcall(function()
+        RegisterHook(BOOK_BP .. ":Correct", function(self)
+            local b; pcall(function() b = self:get() end)
+            if valid(b) then S.glowed[full_name(b) or ""] = S.clock end
+        end)
+    end)
     pcall(function()
         RegisterHook(BOOK_BP .. ":MoveToBookCase", function(self, TargetTransform)
             local b; pcall(function() b = self:get() end)

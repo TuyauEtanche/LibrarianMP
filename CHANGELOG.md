@@ -1,9 +1,20 @@
 # Changelog
 
-## 0.3.23
+## 0.3.24
 - Groundwork for sending the host's save to joining players: 5 s after the first level loads, the
   mod writes `Mods/LibrarianMP/save-discovery.txt`, a list of the game's save/load functions and
   save classes (also written by Ctrl+F7). Nothing else changes.
+
+## 0.3.23
+- A book another player shelves now gets the game's own placement glow on your screen too: yellow
+  in its exact slot, faint orange on the right bookcase in the wrong order, none on a wrong
+  bookcase. The game decides which (its InsertBook verdict, read off the book); since the mod slides
+  the book in itself, the game never ends its own animation for it, so the mod plays the game's
+  `Correct` effect when the slide ends, unless the game already played it. `"shelve_glow": false`
+  in config.json turns it off.
+- Trace: the game's `Correct`, `CorrectEffect` end, `ToggleSameTypeEffect` and the bookcase's
+  `ToggleCorrectBookCaseEffect` are logged, with the verdict for each remote shelving.
+- Test: the fake game glows a shelved book as the game does; both players must see both glows.
 
 ## 0.3.22
 - Fix: a book another player shelved could look stuck just short of the shelf. The game swapped

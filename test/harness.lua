@@ -44,6 +44,13 @@ for i = 1, 3 do
         IsSimulatePhysics = function(self) return self.sim end,
         coll = true, SetActorEnableCollision = function(self, c) self.coll = c end,
         K2_GetRootComponent = function() return { SetSimulatePhysics = function() end } end,
+        -- The game's placement glow (true: yellow, right slot; false: faint orange, right case).
+        glows = {},
+        Correct = function(self, abs)
+            self.glows[#self.glows + 1] = tostring(abs)
+            local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:Correct"]
+            if h then h({ get = function() return self end }, { get = function() return abs end }) end
+        end,
     })
     local b = books[i]
     -- Physics is off until something turns it on: a thrown book must get it back where it lands.
@@ -65,6 +72,8 @@ case.InsertBook = function(self, idx, b)
     end
     self.PlacingBookInfo[idx + 1] = b
     self.inserts = self.inserts + 1
+    -- The game's verdict: here this case is book 2's, and slot 3 (idx 2) is its exact place.
+    b.NeedPlayCorrectEffect = true; b["Is Abs Correct"] = (idx == 2)
     -- The game animates the book into the slot (MoveToBookCase). As seen in a trace, that
     -- animation never ran for a book shelved on behalf of another player (one not grabbed here).
     local mtb = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:MoveToBookCase"]
@@ -72,7 +81,8 @@ case.InsertBook = function(self, idx, b)
         local tf = { Translation = { X = 900, Y = 10, Z = 150 + idx }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 } }
         mtb({ get = function() return b end }, { get = function() return tf end })
     end
-    if b.grabbed then b.loc = { X = 900, Y = 10, Z = 150 + idx }; b.aloc = b.loc end
+    -- A book grabbed here: the game's own animation ends with its placement glow.
+    if b.grabbed then b.loc = { X = 900, Y = 10, Z = 150 + idx }; b.aloc = b.loc; b:Correct(b["Is Abs Correct"]) end
     b.grabbed = false
 end
 case.BookDetached = function(self, b)
@@ -229,6 +239,7 @@ for f = 1, frames do
     end
     sleep(1 / 30)
 end
+print(("[harness %s] placement glows on book2=%s"):format(role, table.concat(books[2].glows, ",")))
 print(("[harness %s] book2 hidden=%s loc=%d,%d,%d slot1=%s slot3=%s inserts=%d"):format(role, tostring(books[2].hidden),
     books[2].loc.X, books[2].loc.Y, books[2].loc.Z, tostring(case.PlacingBookInfo[1] == books[2]), tostring(case.PlacingBookInfo[3] == books[2]), case.inserts))
 if role == "B" then
