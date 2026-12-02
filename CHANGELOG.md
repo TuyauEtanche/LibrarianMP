@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.38
+- Updater test mode: `"auto_update": "test"` in config.json checks GitHub every 90 s while the game
+  runs and, when a newer release appears, installs it and restarts the game through Steam by
+  itself, with no questions (for testing builds as soon as they are released). Normal players
+  keep the two Ctrl+F11 prompts. Mod only: the bridge DLL stays 0.3.0.
+- Test: game A runs in test mode against a fake release with no files; it must try to install
+  it and report the failure.
+
 ## 0.3.37
 - Bridge DLL 0.3.0; the bridge exe stays 0.3.10.
 - Updates from GitHub: at start the mod looks at the latest release of TuyauEtanche/LibrarianMP.

@@ -44,7 +44,7 @@ sim() {
     hostafter=; [ $r = A ] && hostafter=',"host_after":0.3'
     # A's network ends with its process (the bridge is inside it), and the Go threads make its
     # os.clock run ahead: keep it running a little longer so B still sees A at its end.
-    [ $r = A ] && [ -n "$DLL" ] && { net=',"net":"dll","net_lib":"'$DLL'","update_url":"http://127.0.0.1:17998/latest"'; lua=lua5.4; secs=18; }
+    [ $r = A ] && [ -n "$DLL" ] && { net=',"net":"dll","net_lib":"'$DLL'","update_url":"http://127.0.0.1:17998/latest","auto_update":"test"'; lua=lua5.4; secs=18; }
     echo '{"mode":"'$MODE'","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-'$MODE'","name":"Player'$r'","trace":true'$auto$model$net$hostafter'}' \
       > "$W/$r/Mods/LibrarianMP/config.json"
     (cd "$W/$r" && timeout 34 $lua "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $secs > "$W/$r.out" 2>&1 &)
@@ -101,7 +101,9 @@ sim() {
     line=$(grep "bridge dll" "$W/A.out" | head -1 || true); echo "$line"
     case "$line" in *"bridge dll "*" started"*) ;; *) fail=1 ;; esac
     grep -q "(dll) session" "$W/A/Mods/LibrarianMP/ipc/bridge.log" || { echo "A's bridge.log does not show the DLL"; fail=1; }
-    grep -q "version 9.9.9 is available: press Ctrl+F11" "$W/A.out" || { echo "A did not offer the update"; fail=1; }
+    # Test mode installs by itself; this fake release has no files, so the install must fail cleanly.
+    grep -q "test mode: installing version 9.9.9" "$W/A.out" || { echo "A's test mode did not install"; fail=1; }
+    grep -q "the update failed: the release has no" "$W/A.out" || { echo "A's failed install was not reported"; fail=1; }
   fi
   if [ $MODE = both ]; then
     grep -q "relay: joining PlayerA's session" "$W/B/Mods/LibrarianMP/ipc/bridge.log" \

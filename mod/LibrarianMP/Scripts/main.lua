@@ -19,7 +19,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.37"
+local VERSION = "0.3.38"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -62,7 +62,8 @@ local DEFAULTS = {
     trace = false,           -- write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it in game)
     net = "auto",            -- the bridge: "dll" (inside the game), "exe" (separate program), "auto" (dll, else exe)
     autoconnect = false,     -- true: connect when the game starts; false: only when you press Ctrl+F5 in a level
-    auto_update = true,      -- look for a newer release on GitHub at start and offer it (Ctrl+F11)
+    auto_update = true,      -- look for a newer release on GitHub at start and offer it (Ctrl+F11);
+                             -- "test": look every 90 s and install + restart with no questions
     save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
     coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into
 }
@@ -2041,7 +2042,9 @@ end
 -- update/state.json. In a level the player is asked: Ctrl+F11 installs it (the files the release
 -- replaces go to backup-<version>/; config.json is kept), then Ctrl+F11 again restarts the game
 -- through Steam. Not restarting is fine: the next start uses the new version.
-local UPD = { state = nil, version = nil, shown = nil, shown_n = 0, shown_t = -1e9, read_t = -1e9 }
+local UPD = { state = nil, version = nil, shown = nil, shown_n = 0, shown_t = -1e9, read_t = -1e9, check_t = 0 }
+local UPDATE_TEST = cfg.auto_update == "test" -- testing: install and restart by itself
+local UPDATE_EVERY = 90 -- seconds between checks in test mode (GitHub allows 60 anonymous calls an hour)
 
 local function update_start()
     if cfg.auto_update == false or cfg.net == "exe" then return end
@@ -2051,6 +2054,8 @@ local function update_start()
     if ok and r == 0 then UPD.state = "checking" else log("update check did not start: " .. tostring(r)) end
 end
 
+local update_key -- Ctrl+F11 (below); test mode presses it itself
+
 local UPDATE_TEXT = {
     available = "version %s is available: press Ctrl+F11 to install it",
     downloading = "downloading version %s...",
@@ -2058,7 +2063,13 @@ local UPDATE_TEXT = {
 }
 
 -- Called from the tick: follows the updater and shows its prompts (a few times, a minute apart).
-local function update_poll(now)
+-- In test mode it checks again every UPDATE_EVERY seconds and goes through both steps itself.
+local function update_poll(now, pawn)
+    if UPDATE_TEST and (UPD.state == "none" or UPD.state == "error") and now - UPD.check_t >= UPDATE_EVERY then
+        UPD.check_t = now
+        local lmp = net_lib()
+        if lmp and pcall(lmp, "update_check", ROOT, VERSION, cfg.update_url or "") then UPD.state = "checking" end
+    end
     if not UPD.state or now - UPD.read_t < 1 then return end
     UPD.read_t = now
     local f = io.open(ROOT .. "/update/state.json", "r")
@@ -2070,6 +2081,11 @@ local function update_poll(now)
         UPD.state, UPD.version = st.state, st.version
         log(("update: %s %s %s"):format(st.state, tostring(st.version or ""), tostring(st.msg or "")))
         if st.state == "error" and was == "downloading" then notify_net("the update failed: " .. tostring(st.msg)) end
+        if UPDATE_TEST and (st.state == "available" or st.state == "ready") then
+            notify_net(("test mode: %s version %s"):format(st.state == "ready" and "restarting with" or "installing", tostring(st.version)))
+            update_key(pawn)
+            return
+        end
     end
     local text = UPDATE_TEXT[UPD.state]
     if not text then return end
@@ -2084,7 +2100,7 @@ local function update_poll(now)
 end
 
 -- Ctrl+F11, on the game thread.
-local function update_key(pawn)
+function update_key(pawn)
     local lmp = net_lib()
     if not lmp then return end
     if UPD.state == "available" then
@@ -2192,7 +2208,7 @@ local function tick(pawn, dt)
         log("world: " .. S.map)
     end
 
-    update_poll(S.clock)
+    update_poll(S.clock, pawn)
     if S.want_update then S.want_update = false; update_key(pawn) end
 
     -- Network in.
