@@ -33,6 +33,14 @@
   `ToggleCorrectBookCaseEffect` are logged, with the verdict for each remote shelving.
 - Test: the fake game glows a shelved book as the game does; both players must see both glows.
 
+## Tools: local relay 0.2.0 (tools/ghost, mod unchanged)
+- Ghost is now opt-in. `ghost_relay.py` without flags is a plain local relay, so only real players
+  show up when testing several games; `--ghost` adds Ghost back (`--books`/`--drops` imply it).
+  New `start-relay.bat` (no Ghost); `start-ghost.bat` still starts Ghost with books and drops.
+- The local relay now works like the real one between real players: the welcome lists the
+  players already in the room, the others get a `join`, and every message except pings is
+  forwarded (it used to forward only poses and books).
+
 ## 0.3.22
 - Fix: a book another player shelved could look stuck just short of the shelf. The game swapped
   it for its floor copy mid-slide (crosshair), and resting it afterwards didn't move that copy,
