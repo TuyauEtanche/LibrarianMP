@@ -1,5 +1,170 @@
 # Changelog
 
+## 0.3.22
+- Fix: a book another player shelved could look stuck just short of the shelf. The game swapped
+  it for its floor copy mid-slide (crosshair), and resting it afterwards didn't move that copy,
+  because the game only moves it when the book is shown. The book is now shown again at once if
+  the game swaps it during the slide, and shown before it is rested in the slot.
+- Test: the fake game's SetSimulate(false) leaves the floor copy alone when the book is already
+  drawn as its copy, as the game does; the check after a remote shelving includes the copy.
+
+## 0.3.21
+- Fix (0.3.18): a book another player shelved could end up in the middle of the map. Restarting
+  the game's shelving timeline for a book not grabbed here flies it to the map origin (its start
+  and end are set up by the grab). The mod no longer restarts it: if the book hasn't moved after
+  0.3 s it slides it into the slot itself, and in any case it checks after 0.8 s that the book
+  rests in its slot, moving it there if not.
+
+## 0.3.20
+- Fix: with tracing on from the start (0.3.19), both games crashed as the level loaded. The trace
+  looked up the floor-copy manager before it existed and called into the missing object, which
+  crashes the game even inside pcall. That lookup is now checked, and the mod hooks the game's
+  book functions (trace and its own) only 3 s after a level loads.
+
+## 0.3.19
+- Tracing starts by itself when a file `Mods/LibrarianMP/trace-on.txt` exists (as with
+  `"trace": true` in config.json); delete the file to stop. Past 5 MB the trace log is moved to
+  `LibrarianMP-trace.log.old` and a fresh one started.
+
+## 0.3.18
+- A book another player shelves no longer stays in mid-air where they held it. A trace showed
+  the game's shelving call ran here (InsertBook, then MoveToBookCase) but its animation timeline
+  never moved the book, so the slot counted as filled while the book hung in the air (and it
+  could not be put back there). Now the mod makes sure the book ticks before shelving it, restarts
+  the game's timeline if the book hasn't moved after 0.3 s, and as a last resort animates it into
+  the slot itself after 0.7 s (the game's own takes about 0.5 s) (to the slot position the game's MoveToBookCase was given), then
+  rests it there as the game does. When the game's own animation runs, it is left alone.
+- Trace: book state also shows whether the book ticks and whether its shelving timeline plays.
+
+## 0.3.17
+- Trace (Ctrl+F9) also logs the game's shelving calls (bookcase InsertBook, BookDetached,
+  SetPlacingBookInfo, BookDonePlace_Event, BackToCorrectPlace; book MoveToBookCase and the end
+  of its shelving animation), to find why a book another player shelves can stay in mid-air.
+- No "carry" frames for 2 s after a book is shelved, so its shelving animation is never sent as
+  if it were still in hand.
+
+## 0.3.16
+- A book another player carries is shown exactly where it is in their hands: the holder's mod
+  streams its position and rotation while it moves (new book state `carry`, ignored by the
+  relay and hub like any other field). Before, it was placed by a guess in front of the avatar,
+  about 40 units off, so a throw hopped from the guessed spot to the real one.
+- A throw continues the carried path on the same clock, so the book leaves the hand smoothly.
+- Test: the fake game shows a picked-up book in front of the player and leaves it out of the
+  crosshair swap, as the real game does.
+
+## 0.3.15
+- No more frozen twin of a book another player throws or carries. The game swaps the book nearest
+  your crosshair for its floor copy on its own; on a book in flight that left the copy hanging in
+  mid-air for a few frames while the real book flew on (seen in a two-game trace). The mod now
+  hooks the game's SetActorVisible and shows such a book again at once.
+- No more small hop when a thrown book lands: when the replayed flight already ended on the
+  thrower's final spot, `snap` just leaves it at rest there and `physics` settles it from 1 unit
+  up instead of lifting it 8 units first.
+
+## 0.3.14
+- A book another player throws no longer spins wildly between frames. Its rotation was blended
+  angle by angle, and when a tumbling book's pitch passed 90 degrees the game flips yaw and roll
+  by 180, so the blend swung it half a turn and back. Rotations are now blended as quaternions.
+
+## 0.3.13
+- The bridge keeps its own version, bumped only when the bridge itself changes (its code is
+  unchanged since 0.3.1). The mod now launches `LibrarianMP-Bridge-0.3.10.exe`, so mod-only
+  updates no longer ship a new exe for Windows Smart App Control to block (it blocked 0.3.11 and
+  0.3.12).
+
+## 0.3.12
+- `landing` option in config.json for another player's thrown book. `snap` (default): it settles
+  under the game's physics, then is moved to exactly where it rests for the thrower, so both
+  players end with the same position. `physics` (0.3.11): it stays where your own physics
+  settled it, which can differ by a little if that spot differs between the two games.
+
+## 0.3.11
+- A book another player throws finishes its landing under the game's own physics, as a book you
+  drop does: from just above the spot where it came to rest for the thrower, it settles on top of
+  whatever lies there in your game (other books included) instead of clipping into it. The game
+  puts it to rest itself once it stops; the mod does after 6 s if the game has not. (Physics
+  bounced in place in 0.3.7 only because the book's floor copy was back under it.)
+
+## 0.3.10
+- Fix a book another player picks up flickering in their hands and vanishing while its floor
+  copy stays on the ground. The trace of the game's own calls showed `SetSimulate(false)` puts a
+  book to rest (it calls `SetActorVisible(false)`, which brings the floor copy back), and that the
+  game picks a book up with `SetSimulate(false)` then `SetActorVisible(true)`. The mod did it the
+  other way round. It now uses the game's order, keeps a book it moves shown every tick (the game
+  swaps still books near the crosshair back to their floor copy on its own), and lands a thrown
+  book with `SetSimulate(false)`, as the game does when a book stops.
+- Tests: the simulated game swaps still books back to their floor copy on its own, like the game.
+
+## 0.3.9
+- A book another player throws now comes to rest the game's way when it lands: posed, physics
+  off, and handed to its floor copy with the book's own `SetActorVisible(false)`. With physics on
+  (0.3.7) the mesh kept bouncing in place (trace: z 216 to 224 forever), so the game never turned
+  it back into a floor copy, and stepping on it launched it.
+- Trace: also logs the game's own calls on books (`SetActorVisible`, `SetSimulate`, `GrabFromPlayer`,
+  `HoldCancel`, `AddImpulse`, ...) and on the floor-copy manager (`UpdateInstance`, `UpdateWPO`),
+  with their arguments.
+
+## 0.3.8
+- Book trace for debugging: Ctrl+F9 starts/stops `LibrarianMP-trace.log` next to the game exe
+  (or `"trace": true` in config.json); Ctrl+F10 writes a MARK line. It logs every book message
+  in and out and, 10 times a second, each involved book's actor and mesh position, hidden,
+  on-ground, physics and attachment state.
+
+## 0.3.7
+- Fix a second, intangible copy of a book staying on the floor while another player carries it,
+  and thrown books shooting off when touched: books lying still are drawn by the game as a floor
+  copy (BP_HISM_Manager instances), and the book actor is shown only while it moves. Books another
+  player handles now go through the book's own `SetActorVisible` and `SetSimulate` (as the game
+  does), which hide the floor copy while we move the book and hand it back to the game's physics
+  when it lands; the raw mesh calls remain only as a fallback.
+
+## 0.3.6
+- Fix books another player threw hovering where they landed, and passing through you: a landed
+  book now always becomes a normal loose book again (collision on, physics on), so it settles on
+  your floor and can be bumped and picked up. Same for a book whose flight never finished and for
+  books a player was carrying when they left or the connection dropped (they fall where they are).
+
+## 0.3.5
+- A book another player picks up is shown carried in front of them, at hand height, instead of
+  vanishing (`show_carried`). A book they picked up before it goes into their bag, out of sight.
+  If they leave while carrying it, it drops where they stood.
+- tools/ghost: Ghost throws the book toward you, landing on the floor two thirds of the way to
+  you, instead of back onto the exact spot you left it.
+
+## 0.3.4
+- Fix dropped books reported (and shown to others) floating at hand height: physics moves only a
+  dropped book's mesh (`SM_Book_1`), the actor stays where it left your hand. Book positions are
+  now read from and written to the mesh, so the live fall streams the real fall and the landing
+  spot is the real one.
+- Never send or apply a book position at the world origin (the game briefly reports one while it
+  moves a book); an old client's origin report is ignored.
+- A book that lands on another player's screen gets its physics back once it rests there, like
+  any other loose book.
+- Tests: the simulated book now has a separate actor and physics mesh, as in the game.
+- tools/ghost: no toss toward an origin landing spot.
+
+## 0.3.3
+- Fix books freezing in mid-air when your own book messages come back to you (two bridges attached
+  to the same game, e.g. the exe and tools/ghost py_bridge.py): while your dropped book is still
+  falling, "fly"/"placed" messages for it are ignored, and book messages carrying your own player
+  id are ignored.
+- tools/ghost/py_bridge.py refuses to start when the mod's own bridge exe is running.
+
+## 0.3.2
+- Dropped and thrown books fall live: while a book you let go of is moving, its position and
+  rotation are streamed at the pose rate (15/s, `"st": "fly"` book messages) and the other players
+  see it fly and land, then settle at the final pose as before. A book shelved straight from the
+  bag sends no fall. `live_drops` turns it off. No relay or bridge protocol change: they forward
+  the new fields as they are.
+- Smooth remote movement: other players (and falling books) are shown 0.15 s in the past
+  (`interp_delay`) and interpolated between the two received samples around that moment, timed by
+  the sender's clock (`ts` in pose messages), instead of chasing the latest position. Network and
+  file-IPC jitter no longer shows; peers on older versions are timed by arrival.
+- Tests: the game simulation also throws a book (the other side must see at least 10 heights of
+  the fall and the exact rest pose) and checks the avatar moves evenly frame to frame.
+- tools/ghost: `--drops` (on in start-ghost.bat): Ghost picks up a book you put down and throws it
+  back toward you, streamed live; Ghost's poses carry `ts`.
+
 ## 0.3.1
 - Fix a frozen duplicate avatar after a world reload: the old avatar and name tag are destroyed
   before the new ones spawn (the world key also changes when the pawn is replaced in the same world).

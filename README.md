@@ -51,10 +51,14 @@ For friend packages with your real relay settings, copy `mod/LibrarianMP/config.
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
 | `password`, `room` | relay password and room |
 | `real_shelving` | shelve other players' books with the game's `InsertBook` (counts progress) |
+| `live_drops` | show a dropped or thrown book falling, frame by frame, on the other players' screens (default `true`) |
+| `landing` | another player's thrown book: `snap` (default) settles it under physics, then moves it to exactly where it rests for the thrower, the same for both players; `physics` leaves it where your own physics settled it |
+| `interp_delay` | seconds other players and falling books are shown behind, so their motion stays smooth (default `0.15`) |
 
 ## Keys in game
 
 - **Ctrl+F8** — connection status to `UE4SS.log`
+- **Ctrl+F9** — start/stop the book trace `LibrarianMP-trace.log` (next to the game exe); **Ctrl+F10** — mark the moment in it. To trace from the start, set `"trace": true` in config.json or create an empty `Mods/LibrarianMP/trace-on.txt`.
 - **Ctrl+F7** — write `Mods/LibrarianMP/discovery.txt` (class dump for development)
 
 ## Install / uninstall (players)

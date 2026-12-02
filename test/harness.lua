@@ -13,19 +13,48 @@ end
 
 -- world: 3 books, one bookcase with 4 slots
 local books = {}
+local hooks = {} -- RegisterHook targets, by function path
 for i = 1, 3 do
     books[i] = obj("BP_GrabbingBook_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_GrabbingBook_C_" .. i, {
         ItemInfo = { AssetIdx = 10, Chapter = i - 1 },
         loc = { X = i * 100, Y = 0, Z = 0 }, hidden = false,
-        K2_GetActorLocation = function(self) return self.loc end,
+        -- Like the game: the actor (aloc) and its mesh SM_Book_1 (loc, what you see). While the mesh
+        -- simulates physics it moves on its own and the actor stays behind.
+        aloc = { X = i * 100, Y = 0, Z = 0 }, sim = false,
+        K2_GetActorLocation = function(self) return self.aloc end,
         K2_GetActorRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end,
-        K2_SetActorLocationAndRotation = function(self, l) self.loc = { X = l.X, Y = l.Y, Z = l.Z } end,
-        SetActorHiddenInGame = function(self, h) self.hidden = h end,
-        SetActorEnableCollision = function() end,
+        K2_SetActorLocationAndRotation = function(self, l)
+            self.aloc = { X = l.X, Y = l.Y, Z = l.Z }
+            if not self.sim then self.loc = { X = l.X, Y = l.Y, Z = l.Z } end
+        end,
+        SetActorHiddenInGame = function(self, h) self.hidden = h; self.bHidden = h end,
+        -- The game's own switch: a still book is drawn as a floor copy (copy=true); the actor is
+        -- shown only while it moves. SetSimulate(true) lets it fall and turn back into the copy.
+        copy = true,
+        -- As traced in the game: SetActorVisible swaps actor and floor copy; SetSimulate(false)
+        -- puts the book to rest (physics off, then SetActorVisible(false)).
+        SetActorVisible = function(self, v)
+            if not v and not self.copy then self.copyloc = { X = self.loc.X, Y = self.loc.Y, Z = self.loc.Z } end
+            self.copy = not v; self.hidden = not v; self.bHidden = not v
+            -- UE4SS runs a blueprint function's hook after the call, as seen in the game's trace.
+            local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:SetActorVisible"]
+            if h then h({ get = function() return self end }, { get = function() return v end }) end
+        end,
+        SetSimulate = function(self, on) self.sim = on; self.simf = 0; if not on and not self.copy then self:SetActorVisible(false) end end,
+        IsSimulatePhysics = function(self) return self.sim end,
+        coll = true, SetActorEnableCollision = function(self, c) self.coll = c end,
         K2_GetRootComponent = function() return { SetSimulatePhysics = function() end } end,
     })
+    local b = books[i]
+    -- Physics is off until something turns it on: a thrown book must get it back where it lands.
+    b.SM_Book_1 = obj("SM_Book_1", {
+        K2_GetComponentLocation = function() return b.loc end,
+        K2_GetComponentRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end,
+        K2_SetWorldLocationAndRotation = function(_, l) b.loc = { X = l.X, Y = l.Y, Z = l.Z } end,
+        SetSimulatePhysics = function(_, on) b.sim = on end,
+        IsSimulatingPhysics = function() return b.sim end,
+    })
 end
-local hooks = {}
 local CASE_HOOK = "/Game/Librarian/Gimmick/G01/Blueprint/BP_BookCase.BP_BookCase_C:InsertBook"
 local empty = obj("empty"); empty.__dead = true
 local case = obj("BP_BookCase_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_BookCase_C_7",
@@ -36,7 +65,15 @@ case.InsertBook = function(self, idx, b)
     end
     self.PlacingBookInfo[idx + 1] = b
     self.inserts = self.inserts + 1
-    b.loc = { X = 900, Y = 10, Z = 150 + idx }
+    -- The game animates the book into the slot (MoveToBookCase). As seen in a trace, that
+    -- animation never ran for a book shelved on behalf of another player (one not grabbed here).
+    local mtb = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:MoveToBookCase"]
+    if mtb then
+        local tf = { Translation = { X = 900, Y = 10, Z = 150 + idx }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 } }
+        mtb({ get = function() return b end }, { get = function() return tf end })
+    end
+    if b.grabbed then b.loc = { X = 900, Y = 10, Z = 150 + idx }; b.aloc = b.loc end
+    b.grabbed = false
 end
 case.BookDetached = function(self, b)
     for i, x in ipairs(self.PlacingBookInfo) do if x == b then self.PlacingBookInfo[i] = empty end end
@@ -73,12 +110,17 @@ pawn.Mesh = {
 }
 
 -- UE4SS API
-function RegisterHook(path, fn) hooks[path] = fn end
+-- Like UE4SS, several hooks on one function all run.
+function RegisterHook(path, fn)
+    local prev = hooks[path]
+    hooks[path] = prev and function(...) prev(...); return fn(...) end or fn
+end
 function RegisterKeyBind() end
 function RegisterLoadMapPostHook() end
 function ExecuteInGameThread(fn) fn() end
-Key = { F7 = 1, F8 = 2 }; ModifierKey = { CONTROL = 1 }
+Key = { F7 = 1, F8 = 2, F9 = 3, F10 = 4 }; ModifierKey = { CONTROL = 1 }
 function FText(s) return s end
+function FName(s) return s end
 function StaticFindObject(path) return obj(path:match("([^%.]+)$")) end
 function FindFirstOf(n)
     if n == "BP_LibrarianCharacter_C" then return pawn end
@@ -104,24 +146,100 @@ local function sleep(s) local t = os.clock() + s; while os.clock() < t do end en
 local self_w = { get = function() return pawn end }
 local dt_w = { get = function() return 1 / 30 end }
 local frames = math.floor(secs * 30)
+local fall_z, fall_seen = {}, 0      -- B: heights book 3 is shown at while A's copy falls
+local midslide_swap = false
+local midair_copy = 0                  -- B: swaps that left book 3's floor copy showing mid-flight
+local steps = {}                     -- B: per-frame movement of A's avatar while A walks
+local prev_av
 for f = 1, frames do
     local t = f / 30
     if role == "A" then
         pawn.loc.X = pawn.loc.X + 3          -- A walks
-        if f == 60 then bag.Items = { books[2] } end                     -- picks book 2 up
+        -- Like the game: a picked-up book is shown in front of the player and moves with them.
+        for _, bk in ipairs(bag.Items) do
+            bk.aloc = { X = pawn.loc.X + 30, Y = 30, Z = pawn.loc.Z + 25 }; bk.loc = bk.aloc
+        end
+        if f == 60 then bag.Items = { books[2] }; books[2].grabbed = true; books[2]:SetSimulate(false); books[2]:SetActorVisible(true) end -- picks book 2 up
         if f == 120 then bag.Items = {}; case:InsertBook(2, books[2]) end   -- shelves it in slot 3 (idx 2)
+        if f == 240 then bag.Items = { books[3] }; books[3]:SetSimulate(false); books[3]:SetActorVisible(true) end -- picks book 3 up
+        if f == 255 then bag.Items = {}; books[3]:SetActorVisible(true); books[3].sim = true -- throws it: physics
+            books[3].aloc = { X = 300, Y = 0, Z = 250 } end                -- moves the mesh only
+        if f == 290 then books[3]:SetSimulate(false) end                  -- at rest: floor copy
+        if f >= 255 and f <= 285 then                                     -- 1 s arc, then it rests
+            local u = (f - 255) / 30
+            books[3].loc = { X = 300 + 60 * u, Y = 0, Z = 250 + 100 * u - 330 * u * u }
+        end
     end
     if role == "B" then
-        if f == 170 then case:BookDetached(books[2]); bag.Items = { books[2] } end  -- B takes it off the shelf
+        -- The game swaps the book near the crosshair for its floor copy, here once mid-slide.
+        if not midslide_swap and f > 120 and f < 166 and books[2].loc.X > 420 and books[2].loc.X < 880 then
+            -- As traced: this swap shows the floor copy but leaves bHidden false.
+            midslide_swap = true; local bk = books[2]
+            bk.copyloc = { X = bk.loc.X, Y = bk.loc.Y, Z = bk.loc.Z }; bk.copy = true
+            local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:SetActorVisible"]
+            if h then h({ get = function() return bk end }, { get = function() return false end }) end
+        end
+        if f == 168 then print(("[harness B] shelved by A: book2 loc=%d,%d,%d copy=%s swapped=%s"):format(books[2].loc.X, books[2].loc.Y, books[2].loc.Z,
+            books[2].copy and books[2].copyloc and ("%.0f,%.0f,%.0f"):format(books[2].copyloc.X, books[2].copyloc.Y, books[2].copyloc.Z) or "none",
+            tostring(midslide_swap))) end
+        if f == 170 then case:BookDetached(books[2]); books[2].grabbed = true; bag.Items = { books[2] } end  -- B takes it off the shelf
         if f == 220 then bag.Items = {}; case:InsertBook(0, books[2]) end          -- and shelves it in slot 1
     end
     if f == 200 then print(("[harness %s] t=6.7s book2 hidden=%s slot3=%s"):format(role, tostring(books[2].hidden), tostring(case.PlacingBookInfo[3] == books[2]))) end
+    -- The game's physics on B (A's throw is scripted): falls to the floor (z 12 here), and the game puts
+    -- a book that has lain still for a second to rest.
+    if role == "B" then
+        for _, bk in ipairs(books) do
+            if bk.sim then
+                -- B's floor there is 8 lower than A's: "snap" must still end at A's rest pose
+                bk.loc = { X = bk.loc.X, Y = bk.loc.Y, Z = math.max(12, bk.loc.Z - 4) }
+                bk.simf = (bk.simf or 0) + 1
+                if bk.simf > 45 then bk:SetSimulate(false) end
+            end
+        end
+    end
+    -- The game swaps still books near the crosshair back to their floor copy on its own.
+    if f % 15 == 0 then
+        local in_hand = {}
+        for _, bk in ipairs(bag.Items) do in_hand[bk] = true end
+        if role == "B" and f > 120 and f < 166 then in_hand[books[2]] = true end -- leave A's shelving to the one swap below
+        for _, bk in ipairs({ books[2], books[3] }) do if not bk.sim and not in_hand[bk] then bk:SetActorVisible(false) end end
+        -- A book the other player throws must not leave its floor copy hanging in mid-air.
+        if role == "B" and f >= 262 and f <= 285 and books[3].copy then midair_copy = midair_copy + 1 end
+    end
     tickfn(self_w, dt_w)
-    if f == 100 then print(("[harness %s] t=%.1fs book2 hidden=%s"):format(role, t, tostring(books[2].hidden))) end
+    if role == "B" then
+        if f >= 250 and f <= 330 and not books[3].hidden then
+            local z = books[3].loc.Z
+            if z > 21 and z < 349 and not fall_z[z] then fall_z[z] = true; fall_seen = fall_seen + 1 end
+        end
+        local av
+        for _, x in ipairs(spawned) do if x.__name:find("TextRenderActor") and not x.__dead then av = x end end
+        if av and av.loc and f >= 45 and f <= 200 then
+            if prev_av then steps[#steps + 1] = math.abs(av.loc.X - prev_av) end
+            prev_av = av.loc.X
+        end
+    end
+    if f == 100 then
+        local tag
+        for _, x in ipairs(spawned) do if x.__name:find("TextRenderActor") and not x.__dead then tag = x end end
+        local near = tag and tag.loc and math.abs(books[2].loc.X - tag.loc.X) < 80 and math.abs(books[2].loc.Y - tag.loc.Y) < 80
+        print(("[harness %s] t=%.1fs book2 hidden=%s carried=%s floorcopy=%s"):format(role, t, tostring(books[2].hidden),
+            tostring(near), tostring(books[2].copy)))
+    end
     sleep(1 / 30)
 end
 print(("[harness %s] book2 hidden=%s loc=%d,%d,%d slot1=%s slot3=%s inserts=%d"):format(role, tostring(books[2].hidden),
     books[2].loc.X, books[2].loc.Y, books[2].loc.Z, tostring(case.PlacingBookInfo[1] == books[2]), tostring(case.PlacingBookInfo[3] == books[2]), case.inserts))
+if role == "B" then
+    local mx, sum = 0, 0
+    for _, d in ipairs(steps) do mx = math.max(mx, d); sum = sum + d end
+    local mean = #steps > 0 and sum / #steps or 0
+    print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d physics=%s solid=%s floorcopy=%s"):format(fall_seen, tostring(books[3].hidden),
+        books[3].loc.X, books[3].loc.Y, books[3].loc.Z, tostring(books[3].sim), tostring(books[3].coll), tostring(books[3].copy)))
+    print(("[harness B] midair floor copies=%d"):format(midair_copy))
+    print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3)))
+end
 for _, a in ipairs(spawned) do
     if a.loc then print(("[harness %s] %s at %.0f,%.0f,%.0f dead=%s"):format(role, a.__name, a.loc.X, a.loc.Y, a.loc.Z, tostring(a.__dead))) end
 end

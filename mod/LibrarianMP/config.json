@@ -10,5 +10,7 @@
   "sync_books": true,
   "real_shelving": true,
   "avatar_anim": true,
+  "live_drops": true,
+  "landing": "snap",
   "log_messages": false
 }

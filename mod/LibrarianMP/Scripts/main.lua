@@ -5,6 +5,7 @@
 --   * tells the others when you pick a book up (it disappears from their library) and where it
 --     ends up when you put it down (it moves there in theirs). A book you shelve is shelved in their
 --     game with the bookcase's own InsertBook, so it counts toward their rows and progress too;
+--   * streams a book you drop or throw while it falls, so the others see it fall live;
 --   * Ctrl+F7 writes discovery.txt (the game's book/bookcase classes) for the next version;
 --   * Ctrl+F8 writes the connection status to the UE4SS log.
 --
@@ -13,7 +14,10 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.1"
+local VERSION = "0.3.22"
+-- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
+-- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
+local BRIDGE_VERSION = "0.3.10"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -34,7 +38,14 @@ local DEFAULTS = {
     real_shelving = true,    -- shelve other players' books with the game's own InsertBook (counts progress)
     avatar_anim = true,      -- give avatars the character's animation blueprint (idle pose)
     pose_hz = 15,
+    live_drops = true,
+    show_carried = true,     -- show the book another player picked up in front of them (else hide it)       -- stream a dropped book's position while it falls (and show others' falling)
+    landing = "snap",        -- another player's thrown book: "snap" settles under physics, then moves to
+                             -- exactly where it rests for the thrower (same for both players);
+                             -- "physics" leaves it where your physics settled it (may differ by a bit)
+    interp_delay = 0.15,     -- seconds remote players and falling books are shown behind, to smooth them
     log_messages = false,    -- log every network message (debugging)
+    trace = false,           -- write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it in game)
 }
 local cfg = {}
 do
@@ -58,8 +69,14 @@ local S = {
     settling = {},       -- book full name -> { key=, t0=, last=, obj_name= }
     book_index = nil, book_index_t = -1e9,
     remote_held = {},    -- key -> peer id holding it
+    just_shelved = {},   -- book full name -> clock when my shelve hook reported it
+    shelving = {},       -- book full name -> { b=, t=, from=, target= }: others' books animating into a slot
+    landing = {},        -- book full name -> { b=, t= }: others' books finishing their landing under physics
+    carried = {},        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
+    flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
     pending = {},        -- book messages waiting for a world to apply into
-    want_dump = false, want_status = false,
+    want_dump = false, want_status = false, want_trace = false, want_mark = false,
+    watch = {},          -- book full name -> { b=, till= }: books the trace follows
     clock = 0,
 }
 
@@ -93,6 +110,99 @@ end
 
 local function send(m) ipc.send(m) end
 
+-- A tumbling book's rotation can't be interpolated angle by angle: when its pitch passes 90 degrees
+-- the game flips yaw and roll by 180, and blending those separately spins the book wildly between
+-- two samples. Blend the rotations as quaternions instead (same conventions as UE's FRotator/FQuat).
+local D2R, R2D = math.pi / 180, 180 / math.pi
+local function rot_to_quat(p, y, r)
+    local sp, cp = math.sin(p * D2R / 2), math.cos(p * D2R / 2)
+    local sy, cy = math.sin(y * D2R / 2), math.cos(y * D2R / 2)
+    local sr, cr = math.sin(r * D2R / 2), math.cos(r * D2R / 2)
+    return { cr * sp * sy - sr * cp * cy, -cr * sp * cy - sr * cp * sy,
+             cr * cp * sy - sr * sp * cy, cr * cp * cy + sr * sp * sy }
+end
+local function norm180(a) return (a + 180) % 360 - 180 end
+local function quat_to_rot(q)
+    local x, y, z, w = q[1], q[2], q[3], q[4]
+    local s = z * x - w * y
+    local yaw = math.atan(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)) * R2D
+    if s < -0.4999995 then return -90, yaw, norm180(-yaw - 2 * math.atan(x, w) * R2D) end
+    if s > 0.4999995 then return 90, yaw, norm180(yaw - 2 * math.atan(x, w) * R2D) end
+    return math.asin(2 * s) * R2D, yaw, math.atan(-2 * (w * x + y * z), 1 - 2 * (x * x + y * y)) * R2D
+end
+--- Rotation between two FRotator-like {p, y, r} triples, t in 0..1, along the shortest arc.
+local function slerp_rot(pa, ya, ra, pb, yb, rb, t)
+    local a, b = rot_to_quat(pa, ya, ra), rot_to_quat(pb, yb, rb)
+    local d = a[1] * b[1] + a[2] * b[2] + a[3] * b[3] + a[4] * b[4]
+    if d < 0 then d = -d; b = { -b[1], -b[2], -b[3], -b[4] } end
+    local ka, kb
+    if d > 0.9995 then
+        ka, kb = 1 - t, t
+    else
+        local th = math.acos(d); local sn = math.sin(th)
+        ka, kb = math.sin((1 - t) * th) / sn, math.sin(t * th) / sn
+    end
+    local q = { a[1] * ka + b[1] * kb, a[2] * ka + b[2] * kb, a[3] * ka + b[3] * kb, a[4] * ka + b[4] * kb }
+    local n = math.sqrt(q[1] ^ 2 + q[2] ^ 2 + q[3] ^ 2 + q[4] ^ 2)
+    for i = 1, 4 do q[i] = q[i] / n end
+    return quat_to_rot(q)
+end
+
+-- ------------------------------------------------------------------ interpolation
+-- Remote motion is shown a little in the past (cfg.interp_delay) and interpolated between the
+-- two samples around that moment, so network and file-IPC jitter never shows. Samples carry the
+-- sender's clock ("ts"); the offset to ours is the smallest seen (the fastest delivery), drifting
+-- slowly up so it follows the other clock. The offset in use glides toward that (at most 10%
+-- faster or slower than real time), so one early message never makes the motion jump. A sample
+-- without ts uses its arrival time.
+--- angles: keys blended as headings (wrapping at 180). rot: {pitch, yaw, roll} keys blended as one
+--- 3D rotation (slerp_rot).
+local function track_new(angles, rot) return { list = {}, off = nil, angles = angles or {}, rot = rot } end
+
+local function track_push(tr, ts, v)
+    if type(ts) ~= "number" then ts = S.clock end
+    local l = tr.list
+    local last = l[#l]
+    if last and ts < last.t - 1 then l = {}; tr.list = l; tr.off, tr.target = nil, nil; last = nil end -- sender restarted
+    if last and ts <= last.t then return end                                          -- duplicate or stale
+    local o = S.clock - ts
+    if not tr.target or o < tr.target then tr.target = o else tr.target = tr.target + (o - tr.target) * 0.02 end
+    if not tr.off or math.abs(tr.target - tr.off) > 0.5 then tr.off = tr.target end
+    -- After a pause in samples (the sender stopped moving), start the new motion from where it
+    -- stood one sample earlier instead of stretching it over the whole pause.
+    if last and ts - last.t > 0.25 then l[#l + 1] = { t = ts - 1 / 15, v = last.v } end
+    l[#l + 1] = { t = ts, v = v }
+    if #l > 64 then table.remove(l, 1) end
+end
+
+--- The value to show now, or nil before the first sample.
+local function track_sample(tr)
+    local l = tr.list
+    if #l == 0 then return nil end
+    local dt = S.clock - (tr.at or S.clock); tr.at = S.clock
+    local d, step = tr.target - tr.off, 0.1 * dt
+    tr.off = tr.off + math.max(-step, math.min(step, d))
+    local rt = S.clock - tr.off - (cfg.interp_delay or 0.15)
+    while #l >= 2 and l[2].t <= rt do table.remove(l, 1) end
+    local a, b = l[1], l[2]
+    if not b or rt <= a.t then return a.v end -- hold the oldest/latest: no guessing past the data
+    local f = (rt - a.t) / (b.t - a.t)
+    local out = {}
+    for k, va in pairs(a.v) do
+        local vb = b.v[k]
+        if type(va) == "number" and type(vb) == "number" then
+            out[k] = tr.angles[k] and lerp_yaw(va, vb, f) or lerp(va, vb, f)
+        else
+            out[k] = vb
+        end
+    end
+    local q = tr.rot
+    if q then
+        out[q[1]], out[q[2]], out[q[3]] = slerp_rot(a.v[q[1]], a.v[q[2]], a.v[q[3]], b.v[q[1]], b.v[q[2]], b.v[q[3]], f)
+    end
+    return out
+end
+
 -- ------------------------------------------------------------------ bridge start
 local function start_bridge()
     math.randomseed(os.time())
@@ -104,14 +214,14 @@ local function start_bridge()
         log(S.net_msg); return
     end
     -- Versioned name: a running game keeps the old exe locked, so updates never need to overwrite it.
-    local exe = (ROOT .. "/bridge/LibrarianMP-Bridge-" .. VERSION .. ".exe"):gsub("/", "\\")
+    local exe = (ROOT .. "/bridge/LibrarianMP-Bridge-" .. BRIDGE_VERSION .. ".exe"):gsub("/", "\\")
     local cmd = ('start "" "%s" "%s" "%s" "%s"'):format(exe, (ROOT .. "/ipc"):gsub("/", "\\"), session,
         (ROOT .. "/config.json"):gsub("/", "\\"))
     local launched = pcall(function() os.execute(cmd) end)
     local list = {}
     for _, e in ipairs(type(cfg.servers) == "table" and cfg.servers or {}) do list[#list + 1] = tostring(e.server) end
     if #list == 0 then list[1] = tostring(cfg.server) end
-    log(("v%s: bridge %s (session %s, mode %s, relay %s, room %s, name %s)")
+    log(("v%s: bridge " .. BRIDGE_VERSION .. " %s (session %s, mode %s, relay %s, room %s, name %s)")
         :format(VERSION, launched and "started" or "FAILED to start", session, tostring(cfg.mode),
             table.concat(list, ", "), cfg.room, cfg.name))
 end
@@ -244,7 +354,7 @@ local function drop_world_cache()
         peer.actor, peer.tag, peer.body_z, peer.spawn_failed = nil, nil, nil, nil
     end
     S.book_index, S.book_index_t = nil, -1e9
-    S.bag, S.settling, S.cases = {}, {}, nil
+    S.bag, S.settling, S.cases, S.flying, S.carried, S.landing, S.shelving = {}, {}, nil, {}, {}, {}, {}
 end
 
 local function destroy_avatar(peer)
@@ -346,18 +456,245 @@ local function set_book_hidden(b, hidden)
     pcall(function() b:SetActorEnableCollision(not hidden) end)
 end
 
-local function freeze_and_move(b, loc, r)
-    pcall(function()
-        local root = b:K2_GetRootComponent()
-        pcall(function() root:SetSimulatePhysics(false) end)
-    end)
+--- The part of a book that physics moves. A dropped book's mesh (SM_Book_1) simulates on its
+--- own and leaves the actor behind at hand height, so its pose is the mesh's, not the actor's.
+local function book_mesh(b)
+    local m
+    pcall(function() m = b.SM_Book_1 end)
+    if valid(m) then return m end
+    pcall(function() m = b:K2_GetRootComponent() end)
+    if valid(m) then return m end
+    return nil
+end
+
+local function near_origin(loc) return math.abs(loc.X) + math.abs(loc.Y) + math.abs(loc.Z) < 1 end
+
+--- World location and rotation of a book as seen on screen; nil if unknown or not a real place.
+local function book_pose(b)
+    local loc, r
+    local mesh = book_mesh(b)
+    if mesh then pcall(function() loc = v3(mesh:K2_GetComponentLocation()); r = rot(mesh:K2_GetComponentRotation()) end) end
+    if not (loc and r) then pcall(function() loc = v3(b:K2_GetActorLocation()); r = rot(b:K2_GetActorRotation()) end) end
+    if loc and r and not near_origin(loc) then return loc, r end
+    return nil
+end
+
+--- Put a book at a world pose: the actor, then the mesh (which may be detached by physics).
+local function set_book_pose(b, loc, r)
     pcall(function() b:K2_SetActorLocationAndRotation(loc, r, false, {}, true) end)
+    local mesh = book_mesh(b)
+    if mesh then pcall(function() mesh:K2_SetWorldLocationAndRotation(loc, r, false, {}, true) end) end
+end
+
+-- Books lying still are drawn by the game as instances of BP_HISM_Manager (a cheap floor copy);
+-- the book actor itself is shown only while it is in use. From the game's own calls (trace):
+--   SetActorVisible(true)  shows the actor and hides its floor copy (UpdateInstance at 0,0,0);
+--   SetActorVisible(false) hides the actor and puts the floor copy where the actor is;
+--   SetSimulate(false)     puts the book to rest: physics off, then SetActorVisible(false);
+--   SetSimulate(true)      physics on (a drop).
+-- The game picks a book up with SetSimulate(false) then SetActorVisible(true), and it also swaps
+-- books near the crosshair back and forth on its own, so a book we move is kept visible each tick.
+
+--- Take a book over so we can move it (someone else carries or throws it), in the game's order:
+--- stop physics (which rests it), then show the actor and hide its floor copy. Then move it.
+local function freeze_and_move(b, loc, r)
+    local ok = pcall(function() b:SetSimulate(false) end)
+    if not ok then
+        local mesh = book_mesh(b)
+        if mesh then pcall(function() mesh:SetSimulatePhysics(false) end) end
+    end
+    pcall(function() b:SetActorVisible(true) end)
+    if loc and not near_origin(loc) then set_book_pose(b, loc, r) end
+end
+
+--- While we move a book, keep it shown: the game may have swapped it back to its floor copy.
+local function keep_shown(b)
+    local h; pcall(function() h = b.bHidden end)
+    if h == true then pcall(function() b:SetActorVisible(true) end); pcall(function() b:SetActorHiddenInGame(false) end) end
+end
+
+--- Make a book a normal loose book again where it now is: solid, and under physics, so it
+--- settles on the floor here (even if the floor is a little lower than for the thrower) and can
+--- be bumped and picked up.
+--- (The game's SetSimulate also lets the book turn back into its floor copy once it rests.)
+local function unfreeze(b)
+    pcall(function() b:SetActorVisible(true) end)
+    pcall(function() b:SetActorHiddenInGame(false) end)
+    pcall(function() b:SetActorEnableCollision(true) end)
+    local ok = pcall(function() b:SetSimulate(true) end)
+    if not ok then
+        local mesh = book_mesh(b)
+        if mesh then
+            pcall(function() mesh:SetCollisionEnabled(3) end) -- QueryAndPhysics
+            pcall(function() mesh:SetSimulatePhysics(true) end)
+        end
+    end
+end
+
+--- Leave a book at rest where it is, as the game does once a book has stopped: SetSimulate(false)
+--- (actor hidden, floor copy placed here). If that call is missing, let physics settle it.
+local function settle_here(b)
+    pcall(function() b:SetActorEnableCollision(true) end)
+    local ok = pcall(function() b:SetSimulate(false) end)
+    if not ok then unfreeze(b) end
 end
 
 local function in_my_bag(pawn, b)
     local n = full_name(b)
     for _, it in ipairs(bag_items(pawn)) do if full_name(it) == n then return true end end
     return false
+end
+
+-- ------------------------------------------------------------------ book trace (Ctrl+F9, mark Ctrl+F10)
+-- Writes LibrarianMP-trace.log next to the game exe: every book message in and out, and 10 times
+-- a second the state of each book involved (actor and mesh position, hidden, on ground, physics,
+-- what the mesh is attached to), for 15 s after its last event.
+local TRACE_FILE = "LibrarianMP-trace.log"
+local trace_f
+local function short(n) return n and (n:match("([^%.:]+)$") or n) or "?" end
+local function trace(line)
+    if trace_f then pcall(function() trace_f:write(("%8.2f "):format(S.clock), line, "\n"); trace_f:flush() end) end
+end
+local function trace_watch(b)
+    if not trace_f or not valid(b) then return end
+    local n = full_name(b)
+    if n then S.watch[n] = { b = b, till = S.clock + 15 } end
+end
+local function fmt3(l) return l and ("%.0f,%.0f,%.0f"):format(l.X, l.Y, l.Z) or "-" end
+local function book_state(b)
+    local aloc, mloc, hid, ground, sim, simbp, attach, coll
+    pcall(function() aloc = v3(b:K2_GetActorLocation()) end)
+    local mesh = book_mesh(b)
+    if mesh then
+        pcall(function() mloc = v3(mesh:K2_GetComponentLocation()) end)
+        pcall(function() sim = mesh:IsSimulatingPhysics(FName("None")) end)
+        pcall(function() attach = short(full_name(mesh:GetAttachParent())) end)
+    end
+    pcall(function() simbp = b:IsSimulatePhysics() end)
+    pcall(function() hid = b.bHidden end)
+    pcall(function() ground = b.IsOnGround end)
+    pcall(function() coll = b:GetActorEnableCollision() end)
+    local tick, tl
+    pcall(function() tick = b:IsActorTickEnabled() end)
+    pcall(function() tl = b.ToBookCase:IsPlaying() end)
+    return ("actor=%s mesh=%s hidden=%s ground=%s sim=%s simBP=%s coll=%s attach=%s tick=%s shelving=%s"):format(fmt3(aloc), fmt3(mloc),
+        tostring(hid), tostring(ground), tostring(sim), tostring(simbp), tostring(coll), tostring(attach), tostring(tick), tostring(tl))
+end
+local function trace_start(pawn)
+    -- Keep the log from growing without end when tracing is always on: start a fresh one past 5 MB.
+    pcall(function()
+        local f = io.open(TRACE_FILE, "r")
+        if f then
+            local size = f:seek("end"); f:close()
+            if size and size > 5 * 1024 * 1024 then os.remove(TRACE_FILE .. ".old"); os.rename(TRACE_FILE, TRACE_FILE .. ".old") end
+        end
+    end)
+    trace_f = io.open(TRACE_FILE, "a")
+    if not trace_f then log("could not open " .. TRACE_FILE); return end
+    S.watch = {}
+    trace(("=== trace start, LibrarianMP %s, map %s, me #%s"):format(VERSION, S.map, tostring(S.my_id)))
+    local b = FindFirstOf("BP_GrabbingBook_C")
+    if valid(b) then
+        local root; pcall(function() root = short(full_name(b:K2_GetRootComponent())) end)
+        trace(("sample book %s root=%s mesh=%s"):format(short(full_name(b)), tostring(root), tostring(book_mesh(b) and short(full_name(book_mesh(b))))))
+    end
+    log("trace on: " .. TRACE_FILE)
+end
+-- The game's own book and floor-copy calls, logged while the trace is on: what it does when you
+-- pick a book up, drop it and it comes to rest is what other players' books should mirror.
+local BOOK_BP = "/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C"
+local BOOK_FNS = { "SetActorVisible", "SetSimulate", "GrabFromPlayer", "HoldCancel", "DetachActor", "Cancel",
+                   "AddImpulse", "MoveToSpaceArea", "SpawnBehindPlayer", "TeleportEffect", "SetBookInfo", "RefreshInfo",
+                   "MoveToBookCase", "ToBookCase__FinishedFunc" }
+-- Shelving: how the game animates a book into its slot is what a shelving from another player
+-- must reproduce.
+local CASE_FNS = { "InsertBook", "BookDetached", "SetPlacingBookInfo", "BookDonePlace_Event", "BackToCorrectPlace" }
+local HISM_FNS = { "UpdateInstance", "UpdateWPO", "SetCustomData" }
+local trace_hooked, trace_hook_asked = false, false
+local info_fields -- field names of the Info struct the floor-copy manager takes
+
+local function arg_str(a)
+    local v = a
+    pcall(function() if type(a) == "userdata" and a.get then v = a:get() end end)
+    if type(v) ~= "userdata" then return tostring(v) end
+    local l = v3(v); if l then return fmt3(l) end
+    local tr; pcall(function() tr = v3(v.Translation) end); if tr then return "T=" .. fmt3(tr) end
+    if info_fields then
+        local parts = {}
+        for _, f in ipairs(info_fields) do
+            local fv; pcall(function() fv = v[f] end)
+            if type(fv) ~= "userdata" then parts[#parts + 1] = f .. "=" .. tostring(fv) end
+        end
+        if #parts > 0 then return "{" .. table.concat(parts, " ") .. "}" end
+    end
+    local n = full_name(v); if n then return short(n) end
+    return "?"
+end
+
+local function hism_class_path()
+    local m = FindFirstOf("BP_HISM_Manager_C")
+    if not valid(m) then return nil end -- calling into a null object crashes the game, pcall or not
+    local n; pcall(function() n = m:GetClass():GetFullName() end)
+    return n and n:match("^%S+%s+(.+)$")
+end
+
+local function register_trace_hooks()
+    if trace_hooked then return end
+    trace_hooked = true
+    local hp = hism_class_path()
+    -- Field names of the Info struct (from UpdateInstance's parameter), for printing.
+    pcall(function()
+        local fn = hp and StaticFindObject(hp .. ":UpdateInstance")
+        if not valid(fn) then return end
+        fn:ForEachProperty(function(prop)
+            if prop:GetFName():ToString() == "Info" then
+                info_fields = {}
+                prop:GetStruct():ForEachProperty(function(f) info_fields[#info_fields + 1] = f:GetFName():ToString() end)
+            end
+        end)
+    end)
+    trace(("floor-copy manager %s, Info fields: %s"):format(tostring(hp), info_fields and table.concat(info_fields, ",") or "?"))
+    local function hook(path, label, is_book)
+        local ok, err = pcall(function()
+            RegisterHook(path, function(self, ...)
+                if not trace_f then return end
+                local args = {}
+                for i, a in ipairs({ ... }) do args[i] = arg_str(a) end
+                local o; pcall(function() o = self:get() end)
+                trace(("game %s(%s) %s%s"):format(label, table.concat(args, ", "), short(full_name(o)),
+                    is_book and valid(o) and (" | " .. book_state(o)) or ""))
+            end)
+        end)
+        if not ok then trace("could not hook " .. label .. ": " .. tostring(err)) end
+    end
+    for _, f in ipairs(BOOK_FNS) do hook(BOOK_BP .. ":" .. f, f, true) end
+    for _, f in ipairs(CASE_FNS) do hook(CASE_BP .. ":" .. f, "case." .. f, false) end
+    if hp then for _, f in ipairs(HISM_FNS) do hook(hp .. ":" .. f, "HISM." .. f, false) end end
+    trace("game calls hooked")
+end
+
+local function trace_stop()
+    if trace_f then trace("=== trace stop"); pcall(function() trace_f:close() end) end
+    trace_f = nil; S.watch = {}
+    log("trace off")
+end
+local function trace_tick(pawn)
+    if S.want_trace then S.want_trace = false; if trace_f then trace_stop() else trace_start(pawn) end end
+    if not trace_f then return end
+    -- Hook the game's functions only once the level has settled: done right as it loads (trace
+    -- on from the start, 0.3.19) both games crashed at that moment.
+    if not trace_hook_asked and S.clock - (S.world_t or S.clock) > 3 then
+        trace_hook_asked = true; ExecuteInGameThread(register_trace_hooks)
+    end
+    if S.want_mark then S.want_mark = false; trace("=== MARK (Ctrl+F10)") end
+    S.trace_acc = (S.trace_acc or 0) + 1
+    if S.clock - (S.trace_t or -1) < 0.1 then return end
+    S.trace_t = S.clock
+    local me; pcall(function() me = v3(pawn:K2_GetActorLocation()) end)
+    for n, w in pairs(S.watch) do
+        if S.clock > w.till or not valid(w.b) then S.watch[n] = nil
+        else trace(("  %s %s me=%s"):format(short(n), book_state(w.b), fmt3(me))) end
+    end
 end
 
 --- Run a game call that would otherwise fire our own hooks and echo the change back.
@@ -403,11 +740,77 @@ local function apply_book(pawn, m)
         log(("book %s: #%s has it too, but it is in your bag; keeping yours"):format(m.key, tostring(m.from)))
         return
     end
+    local bname = full_name(b) or ""
+    if trace_f then
+        trace(("<- #%s %s %s %s | before: %s"):format(tostring(m.from), m.st, short(bname),
+            m.x and ("%.0f,%.0f,%.0f"):format(m.x, m.y or 0, m.z or 0) or "", book_state(b)))
+        trace_watch(b)
+    end
+    -- While my own dropped book is still falling, my game's physics is the authority. A "fly" or
+    -- "placed" for it can only be an echo of my own messages (two bridges attached at once):
+    -- applying it would freeze my book in mid-air, and I would then report it resting there.
+    if S.settling[bname] and (m.st == "fly" or m.st == "placed") then return end
+    -- "carry": where the holder's game shows the book in their hands, streamed while it moves.
+    -- The first one (e.g. after joining) also does what "held" does.
+    if m.st == "carry" then
+        local c = S.carried[m.from]
+        if not (c and c.name == bname) then
+            apply_book(pawn, { t = "book", key = m.key, obj = m.obj, from = m.from, st = "held" })
+            c = S.carried[m.from]
+        end
+        if c and c.name == bname and m.x and not near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then
+            c.tr = c.tr or track_new(nil, { "P", "Yw", "R" })
+            track_push(c.tr, m.ts, { X = m.x, Y = m.y, Z = m.z, P = m.p or 0, Yw = m.yw or 0, R = m.r or 0 })
+        end
+        return
+    end
+    local hand -- the streamed path of this book while it was carried, if any
+    for id, c in pairs(S.carried) do if c.name == bname then hand = c.tr; S.carried[id] = nil end end
+    local function pose_of(mm) return { X = mm.x, Y = mm.y, Z = mm.z }, { Pitch = mm.p or 0, Yaw = mm.yw or 0, Roll = mm.r or 0 } end
+
+    if m.st == "fly" then
+        -- Someone dropped or threw this book: show it falling. The first frame takes it off any
+        -- shelf here and shows it; the tick moves it along the interpolated path (move_flying).
+        if not (cfg.live_drops and m.x) or near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then return end
+        S.remote_held[m.key] = nil
+        local f = S.flying[bname]
+        if not f or f.b ~= b then
+            detach_here(b)
+            local tr = track_new(nil, { "P", "Yw", "R" })
+            if hand and #hand.list > 0 then
+                -- Thrown from the hands we were showing: the flight continues the carried path
+                -- (same clock), so it leaves the hand where it was instead of hopping.
+                tr.list, tr.off, tr.target, tr.at = hand.list, hand.off, hand.target, hand.at
+                freeze_and_move(b, nil)
+            else
+                freeze_and_move(b, pose_of(m))
+            end
+            set_book_hidden(b, false)
+            f = { b = b, tr = tr }
+            S.flying[bname] = f
+        end
+        f.t = S.clock
+        track_push(f.tr, m.ts, { X = m.x, Y = m.y, Z = m.z, P = m.p or 0, Yw = m.yw or 0, R = m.r or 0 })
+        return
+    end
+    S.flying[bname] = nil -- any other state ends a flight
+    S.landing[bname] = nil
 
     if m.st == "held" then
         S.remote_held[m.key] = m.from
         detach_here(b)
-        set_book_hidden(b, true)
+        -- The book they picked up is carried in front of them (move_carried); a book they picked
+        -- up before it goes into their bag, out of sight.
+        local prev = S.carried[m.from]
+        if prev and prev.name ~= bname and valid(prev.b) then set_book_hidden(prev.b, true) end
+        freeze_and_move(b, nil) -- also hides the floor copy, carried or not
+        if cfg.show_carried then
+            set_book_hidden(b, false)
+            pcall(function() b:SetActorEnableCollision(false) end)
+            S.carried[m.from] = { b = b, name = bname }
+        else
+            set_book_hidden(b, true)
+        end
 
     elseif m.st == "shelved" and m.case and m.idx then
         S.remote_held[m.key] = nil
@@ -421,9 +824,15 @@ local function apply_book(pawn, m)
             detach_here(b)
             -- Start the flight from the shelf's front so it doesn't cross the library.
             if m.x then freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 }) end
+            -- InsertBook starts the game's shelving animation (MoveToBookCase, timeline ToBookCase).
+            -- For a book that wasn't grabbed here the timeline may never run (seen in a trace: the
+            -- book stayed in mid-air), so make sure the book ticks, and shelve_tick checks on it.
+            pcall(function() b:SetActorTickEnabled(true) end)
+            pcall(function() b.ToBookCase:SetComponentTickEnabled(true) end)
+            S.shelving[bname] = { b = b, t = S.clock, from = book_pose(b) }
             local ok, err = applying(function() case:InsertBook(m.idx, b) end)
             inserted = ok
-            if not ok then log("InsertBook failed: " .. tostring(err)) end
+            if not ok then log("InsertBook failed: " .. tostring(err)); S.shelving[bname] = nil end
         end
         if not inserted and m.x then
             freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 })
@@ -434,19 +843,158 @@ local function apply_book(pawn, m)
     elseif m.st == "placed" and m.x then
         S.remote_held[m.key] = nil
         detach_here(b)
-        freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 })
         set_book_hidden(b, false)
+        local loc, r = pose_of(m)
+        if near_origin(loc) then return end -- a bad report (older version): leave the book where it is
+        -- Finish the landing with the game's own physics, as for a book you drop yourself: from a
+        -- hair above where it came to rest for the thrower, it settles on whatever lies there here
+        -- (other books included) instead of sinking into it. The game puts it to rest itself once
+        -- it stops (SetSimulate(false)); land_tick does it after 6 s if the game has not.
+        -- If the replayed flight already ended there (the usual case), it doesn't need lifting:
+        -- "snap" just leaves it at rest on that spot, "physics" lets it settle from a hair above.
+        local now = book_pose(b)
+        local close = now and math.abs(now.X - loc.X) + math.abs(now.Y - loc.Y) + math.abs(now.Z - loc.Z) < 3
+        if close and cfg.landing == "snap" then
+            freeze_and_move(b, loc, r)
+            settle_here(b)
+            return
+        end
+        freeze_and_move(b, { X = loc.X, Y = loc.Y, Z = loc.Z + (close and 1 or 8) }, r)
+        local ok = pcall(function() b:SetSimulate(true) end)
+        if ok then S.landing[bname] = { b = b, t = S.clock, loc = loc, r = r } else settle_here(b) end
+    end
+end
+
+--- Others' books going into a slot. The game's shelving animation can't be relied on for a book
+--- that wasn't grabbed here: in traces it either never started, or (when its timeline was
+--- restarted) it flew the book to the map origin, because the animation's start and end are
+--- set up by the grab. So: if the book hasn't moved after 0.3 s, slide it into the slot
+--- ourselves (to the slot transform the game's MoveToBookCase was given); and whatever moved it,
+--- once 0.8 s have passed make sure it rests in that slot, not elsewhere.
+local function shelve_tick()
+    for n, sh in pairs(S.shelving) do
+        local b = sh.b
+        local now, nowr
+        if valid(b) then now, nowr = book_pose(b) end
+        local age = S.clock - sh.t
+        if not valid(b) or age > 5 or not sh.target then
+            if age > 1 or not valid(b) then S.shelving[n] = nil end
+        elseif sh.anim then
+            local u = math.min(1, (S.clock - sh.anim) / 0.5)
+            local e = u * u * (3 - 2 * u)
+            local a, t = sh.from, sh.target
+            local p, y, r = slerp_rot(sh.fromr.Pitch, sh.fromr.Yaw, sh.fromr.Roll, t.P, t.Yw, t.R, e)
+            pcall(function() set_book_pose(b, { X = lerp(a.X, t.X, e), Y = lerp(a.Y, t.Y, e), Z = lerp(a.Z, t.Z, e) },
+                { Pitch = p, Yaw = y, Roll = r }) end)
+            keep_shown(b)
+            if u >= 1 then
+                S.shelving[n] = nil
+                -- At rest in the slot, as the game ends it. Show it first: SetSimulate(false) only
+                -- moves the floor copy when the book is shown, and the game may have swapped it
+                -- for its copy mid-slide (the copy then stayed short of the shelf).
+                pcall(function() b:SetActorVisible(true) end)
+                pcall(function() b:SetSimulate(false) end)
+                trace("shelving done by the mod: " .. short(n))
+            end
+        else
+            local t = sh.target
+            local moved = now and sh.from and math.abs(now.X - sh.from.X) + math.abs(now.Y - sh.from.Y) + math.abs(now.Z - sh.from.Z) > 1
+            if not moved and age > 0.3 then
+                sh.from = now or sh.from
+                sh.fromr = nowr or { Pitch = t.P, Yaw = t.Yw, Roll = t.R }
+                sh.anim = S.clock
+                trace("shelving: the game's animation did not start for " .. short(n) .. ", sliding it in")
+            elseif moved and age > 0.8 then
+                S.shelving[n] = nil
+                local off = not now or math.abs(now.X - t.X) + math.abs(now.Y - t.Y) + math.abs(now.Z - t.Z) > 5
+                if off then
+                    freeze_and_move(b, { X = t.X, Y = t.Y, Z = t.Z }, { Pitch = t.P, Yaw = t.Yw, Roll = t.R })
+                    pcall(function() b:SetSimulate(false) end)
+                    trace(("shelving: %s ended at %s, not in its slot: moved it there"):format(short(n), now and fmt3(now) or "?"))
+                else
+                    trace("shelving: the game's animation put " .. short(n) .. " in its slot")
+                end
+            end
+        end
+    end
+end
+
+--- Books landing under physics: once at rest (the game's SetSimulate(false), or ours after 6 s),
+--- with landing = "snap" move them to exactly where they rest for the thrower.
+local function land_tick()
+    for n, l in pairs(S.landing) do
+        local sim; pcall(function() sim = l.b:IsSimulatePhysics() end)
+        if not valid(l.b) then
+            S.landing[n] = nil
+        elseif sim == false or S.clock - l.t > 6 then
+            S.landing[n] = nil
+            if cfg.landing == "snap" then
+                local now = book_pose(l.b)
+                if not now or math.abs(now.X - l.loc.X) + math.abs(now.Y - l.loc.Y) + math.abs(now.Z - l.loc.Z) > 1 then
+                    freeze_and_move(l.b, l.loc, l.r)
+                end
+                settle_here(l.b)
+            elseif sim ~= false then
+                settle_here(l.b)
+            end
+        end
+    end
+end
+
+--- Move the books others are dropping along their interpolated path (every tick).
+local function move_flying()
+    for n, f in pairs(S.flying) do
+        if not valid(f.b) or S.clock - f.t > 10 then
+            S.flying[n] = nil -- the thrower left or the final pose never came: let it fall here
+            if valid(f.b) then unfreeze(f.b) end
+        else
+            local v = track_sample(f.tr)
+            keep_shown(f.b)
+            if v then
+                pcall(function()
+                    set_book_pose(f.b, { X = v.X, Y = v.Y, Z = v.Z }, { Pitch = v.P, Yaw = v.Yw, Roll = v.R })
+                end)
+            end
+        end
+    end
+end
+
+--- Keep each book another player is carrying in front of their avatar, at hand height (every tick).
+local function move_carried()
+    for id, c in pairs(S.carried) do
+        local p = S.peers[id]
+        if not valid(c.b) then
+            S.carried[id] = nil
+        elseif c.tr and #c.tr.list > 0 then
+            -- Streamed from the holder's game: exactly where it is in their hands.
+            local v = track_sample(c.tr)
+            keep_shown(c.b)
+            if v then set_book_pose(c.b, { X = v.X, Y = v.Y, Z = v.Z }, { Pitch = v.P, Yaw = v.Yw, Roll = v.R }) end
+        elseif p and p.cur and p.pose and p.pose.map == S.map then
+            local face = math.rad((p.cur.yaw or 0) + 90) -- the mesh faces 90 degrees off the actor
+            local x, y = (p.cur.tx or p.cur.x), (p.cur.ty or p.cur.y)
+            local z = (p.cur.tz or p.cur.z) - 105 + 15     -- tag is 105 above the actor centre
+            keep_shown(c.b)
+            set_book_pose(c.b, { X = x + math.cos(face) * 45, Y = y + math.sin(face) * 45, Z = z },
+                { Pitch = 0, Yaw = (p.cur.yaw or 0) + 180, Roll = 0 })
+        end
     end
 end
 
 --- Show again the books a player was carrying when they left or the connection dropped.
 local function release_held(pawn, who)
+    for id, c in pairs(S.carried) do
+        if who == nil or id == who then
+            S.carried[id] = nil
+            if valid(c.b) then unfreeze(c.b) end -- it drops where they stood
+        end
+    end
     for k, holder in pairs(S.remote_held) do
         if who == nil or holder == who then
             S.remote_held[k] = nil
             if pawn then
                 for _, b in ipairs(find_books(k, false)) do
-                    if not in_my_bag(pawn, b) then set_book_hidden(b, false) end
+                    if not in_my_bag(pawn, b) then set_book_hidden(b, false); unfreeze(b) end
                 end
             end
         end
@@ -457,10 +1005,15 @@ end
 local function send_book(m)
     S.sent_state = S.sent_state or {}
     local sig = table.concat({ m.st, tostring(m.case), tostring(m.idx),
-        m.st == "placed" and tostring(m.x) .. tostring(m.y) or "" }, "|")
+        (m.st == "placed" or m.st == "fly" or m.st == "carry") and table.concat({ tostring(m.x), tostring(m.y), tostring(m.z),
+            tostring(m.p), tostring(m.yw), tostring(m.r) }, ",") or "" }, "|")
     if S.sent_state[m.key] == sig then return end
     S.sent_state[m.key] = sig
     send(m)
+    if trace_f then
+        trace(("-> %s %s %s"):format(m.st, short(m.obj), m.x and ("%.0f,%.0f,%.0f"):format(m.x, m.y, m.z) or ""))
+        for _, c in ipairs(find_books(m.key, false)) do if m.obj and (full_name(c) or ""):sub(-#m.obj) == m.obj then trace_watch(c) end end
+    end
 end
 
 local function shelved_msg(b, case_name, idx)
@@ -469,7 +1022,7 @@ local function shelved_msg(b, case_name, idx)
     local m = { t = "book", key = k, st = "shelved", obj = (full_name(b) or ""):match("([^%.:]+)$"),
                 case = case_name, idx = idx }
     pcall(function()
-        local loc, r = v3(b:K2_GetActorLocation()), rot(b:K2_GetActorRotation())
+        local loc, r = book_pose(b)
         if loc and r then
             m.x, m.y, m.z, m.p, m.yw, m.r = r1(loc.X), r1(loc.Y), r1(loc.Z), r1(r.Pitch), r1(r.Yaw), r1(r.Roll)
         end
@@ -484,6 +1037,7 @@ local function on_insert_book(case, idx, b)
     local m = shelved_msg(b, full_name(case), idx)
     if m then
         S.settling[full_name(b)] = nil
+        S.just_shelved[full_name(b)] = S.clock
         send_book(m)
     end
 end
@@ -502,36 +1056,84 @@ local function track_my_books(pawn)
         end
     end
     for n, k in pairs(S.bag) do
-        if not now_bag[n] then S.settling[n] = { key = k, t0 = S.clock, last = nil } end
+        -- Shelved straight from the bag: the shelve hook already reported it, nothing falls.
+        local js = S.just_shelved[n]
+        if not now_bag[n] and not (js and S.clock - js < 1) then S.settling[n] = { key = k, t0 = S.clock } end
     end
     S.bag = now_bag
+end
 
+--- Follow the books I just dropped or threw (runs at pose rate): while one moves, stream its pose
+--- ("fly") so the others see it fall; once it rests (or after 6 s), send where it ended up.
+--- Stream where the book in my hands is (runs at pose rate), so others show it exactly there and
+--- a throw leaves from the same spot. Books in the bag but not in hand are hidden: skipped.
+local function follow_carry(pawn)
+    if not cfg.show_carried then return end
+    S.carry_sent = S.carry_sent or {}
+    local seen = {}
+    for _, b in ipairs(bag_items(pawn)) do
+        local n, k = full_name(b), book_key(b)
+        local hidden; pcall(function() hidden = b.bHidden end)
+        local js = S.just_shelved[n]
+        if n and k and hidden ~= true and not (js and S.clock - js < 2) then
+            seen[n] = true
+            local loc, r = book_pose(b)
+            local sent = S.carry_sent[n]
+            if loc and r and (not sent
+                or math.abs(loc.X - sent.X) + math.abs(loc.Y - sent.Y) + math.abs(loc.Z - sent.Z) > 0.5
+                or math.abs(r.Pitch - sent.P) + math.abs(r.Yaw - sent.Yw) + math.abs(r.Roll - sent.R) > 1) then
+                S.carry_sent[n] = { X = loc.X, Y = loc.Y, Z = loc.Z, P = r.Pitch, Yw = r.Yaw, R = r.Roll }
+                send_book({ t = "book", key = k, st = "carry", obj = n:match("([^%.:]+)$"),
+                            ts = math.floor(S.clock * 1000 + 0.5) / 1000,
+                            x = r1(loc.X), y = r1(loc.Y), z = r1(loc.Z), p = r1(r.Pitch), yw = r1(r.Yaw), r = r1(r.Roll) })
+            end
+        end
+    end
+    for n in pairs(S.carry_sent) do if not seen[n] then S.carry_sent[n] = nil end end
+end
+
+local function follow_drops()
     for n, st in pairs(S.settling) do
-        local age = S.clock - st.t0
-        if age > 0.8 then
-            local b
+        local b = st.b
+        if not valid(b) then
+            b = nil
             for _, c in ipairs(find_books(st.key, false)) do if full_name(c) == n then b = c end end
-            if not b then
-                S.settling[n] = nil
-            else
-                local loc, r
-                pcall(function() loc = v3(b:K2_GetActorLocation()); r = rot(b:K2_GetActorRotation()) end)
-                if loc and r then
-                    local still = st.last and math.abs(loc.X - st.last.X) + math.abs(loc.Y - st.last.Y)
-                        + math.abs(loc.Z - st.last.Z) < 0.5
-                    st.last = loc
-                    if still or age > 6 then
-                        local _, cname, idx = find_case_slot(b)
-                        if cname then
-                            send_book(shelved_msg(b, cname, idx))
-                        else
-                            send_book({ t = "book", key = st.key, st = "placed", obj = n:match("([^%.:]+)$"),
-                                        x = r1(loc.X), y = r1(loc.Y), z = r1(loc.Z),
-                                        p = r1(r.Pitch), yw = r1(r.Yaw), r = r1(r.Roll) })
-                        end
-                        S.settling[n] = nil
+            st.b = b
+        end
+        local loc, r
+        if b then loc, r = book_pose(b) end
+        if not b then
+            S.settling[n] = nil
+        elseif not (loc and r) then
+            -- No usable pose this time (e.g. at the origin while the game moves it): try again.
+            if S.clock - st.t0 > 6 then S.settling[n] = nil end
+        else
+            local obj = n:match("([^%.:]+)$")
+            local age = S.clock - st.t0
+            local hidden; pcall(function() hidden = b.bHidden end)
+            local sent = st.sent
+            if cfg.live_drops and hidden ~= true and (not sent
+                or math.abs(loc.X - sent.X) + math.abs(loc.Y - sent.Y) + math.abs(loc.Z - sent.Z) > 0.5
+                or math.abs(r.Pitch - sent.P) + math.abs(r.Yaw - sent.Yw) + math.abs(r.Roll - sent.R) > 1) then
+                st.sent = { X = loc.X, Y = loc.Y, Z = loc.Z, P = r.Pitch, Yw = r.Yaw, R = r.Roll }
+                send_book({ t = "book", key = st.key, st = "fly", obj = obj, ts = math.floor(S.clock * 1000 + 0.5) / 1000,
+                            x = r1(loc.X), y = r1(loc.Y), z = r1(loc.Z),
+                            p = r1(r.Pitch), yw = r1(r.Yaw), r = r1(r.Roll) })
+            end
+            -- At rest: under 0.5 units of movement over 0.2 s, checked from 0.8 s after the drop.
+            if S.clock - (st.chk or -1e9) >= 0.2 then
+                local still = st.last and math.abs(loc.X - st.last.X) + math.abs(loc.Y - st.last.Y)
+                    + math.abs(loc.Z - st.last.Z) < 0.5
+                st.last, st.chk = loc, S.clock
+                if (still and age > 0.8) or age > 6 then
+                    local _, cname, idx = find_case_slot(b)
+                    if cname then
+                        send_book(shelved_msg(b, cname, idx))
+                    else
+                        send_book({ t = "book", key = st.key, st = "placed", obj = obj,
+                                    x = r1(loc.X), y = r1(loc.Y), z = r1(loc.Z),
+                                    p = r1(r.Pitch), yw = r1(r.Yaw), r = r1(r.Roll) })
                     end
-                else
                     S.settling[n] = nil
                 end
             end
@@ -585,8 +1187,13 @@ local function handle(pawn, m)
         local p = peer(m.from)
         p.map = m.map
         p.pose = m
-        if not p.cur then p.cur = { x = m.x, y = m.y, z = m.z, yaw = m.yaw, tx = m.tx, ty = m.ty, tz = m.tz } end
-    elseif t == "book" and m.from then
+        if type(m.x) == "number" and type(m.yaw) == "number" then
+            p.track = p.track or track_new({ yaw = true })
+            track_push(p.track, m.ts, { x = m.x, y = m.y, z = m.z, yaw = m.yaw,
+                                        tx = m.tx or m.x, ty = m.ty or m.y, tz = m.tz or m.z })
+            if not p.cur then p.cur = track_sample(p.track) end
+        end
+    elseif t == "book" and m.from and m.from ~= S.my_id then
         if pawn then apply_book(pawn, m) else S.pending[#S.pending + 1] = m end
     end
 end
@@ -680,6 +1287,8 @@ end
 -- ------------------------------------------------------------------ the tick
 local shelf_hooked, shelf_hook_asked = false, false
 local hook_shelf -- defined with the other hooks below
+local vis_hooked, vis_hook_asked = false, false
+local hook_visible -- defined with the other hooks below
 
 local function tick(pawn, dt)
     S.clock = S.clock + dt
@@ -688,6 +1297,7 @@ local function tick(pawn, dt)
     local wkey = (full_name(world) or "?") .. "@" .. tostring(full_name(pawn))
     if wkey ~= S.world_key then
         S.world_key = wkey
+        S.world_t = S.clock
         drop_world_cache()
         local m = full_name(world) or "?"
         S.map = m:match("([^%.]+)$") or m
@@ -721,7 +1331,10 @@ local function tick(pawn, dt)
             local l = S.last_sent
             local moved = not l or math.abs(l.x - m.x) + math.abs(l.y - m.y) + math.abs(l.z - m.z) > 1
                 or math.abs(l.yaw - m.yaw) > 1 or S.clock - l.at > 1
-            if moved then m.at = nil; send(m); m.at = S.clock; S.last_sent = m end
+            if moved then
+                m.ts = math.floor(S.clock * 1000 + 0.5) / 1000 -- my clock, so others can space samples evenly
+                send(m); m.at = S.clock; S.last_sent = m
+            end
         end
     end
 
@@ -731,19 +1344,15 @@ local function tick(pawn, dt)
         local pc = pawn:GetController()
         cam_yaw = rot(pc.PlayerCameraManager:GetCameraRotation()).Yaw
     end)
-    local k = math.min(1, dt * 12)
     for id, p in pairs(S.peers) do
         local pose = p.pose
-        if pose and pose.map == S.map and world then
+        if pose and pose.map == S.map and world and p.track then
+            p.cur = track_sample(p.track) or p.cur
             if not valid(p.actor) and not p.spawn_failed then
                 make_avatar(pawn, world, p)
                 if not p.actor then p.spawn_failed = true end
             end
             local c = p.cur
-            c.x, c.y, c.z = lerp(c.x, pose.x, k), lerp(c.y, pose.y, k), lerp(c.z, pose.z, k)
-            c.yaw = lerp_yaw(c.yaw, pose.yaw, k)
-            c.tx, c.ty, c.tz = lerp(c.tx or pose.tx, pose.tx, k), lerp(c.ty or pose.ty, pose.ty, k),
-                lerp(c.tz or pose.tz, pose.tz, k)
             if valid(p.actor) then
                 pcall(function()
                     p.actor:K2_SetActorLocationAndRotation({ X = c.x, Y = c.y, Z = c.z + (p.body_z or 0) },
@@ -761,13 +1370,29 @@ local function tick(pawn, dt)
         end
     end
 
-    -- My books out (5x per second is plenty).
+    -- My books out: the bag 5x per second is plenty; dropped books at pose rate so the fall is smooth.
     S.book_acc = (S.book_acc or 0) + dt
     if S.my_id and S.book_acc >= 0.2 then
         S.book_acc = 0
         local ok, err = pcall(track_my_books, pawn)
         if not ok then log("book tracking error: " .. tostring(err)) end
     end
+    S.drop_acc = (S.drop_acc or 0) + dt
+    if S.my_id and cfg.sync_books and next(S.settling) and S.drop_acc >= 1 / (cfg.pose_hz or 15) then
+        S.drop_acc = 0
+        local ok, err = pcall(follow_drops)
+        if not ok then log("drop tracking error: " .. tostring(err)) end
+    end
+    S.carry_acc = (S.carry_acc or 0) + dt
+    if S.my_id and cfg.sync_books and next(S.bag) and S.carry_acc >= 1 / (cfg.pose_hz or 15) then
+        S.carry_acc = 0
+        local ok, err = pcall(follow_carry, pawn)
+        if not ok then log("carry tracking error: " .. tostring(err)) end
+    end
+    if next(S.flying) then pcall(move_flying) end
+    if next(S.carried) then pcall(move_carried) end
+    if next(S.landing) then pcall(land_tick) end
+    if next(S.shelving) then pcall(shelve_tick) end
 
     -- The bookcase blueprint loads with the library map; hook it from outside this tick.
     if not shelf_hooked and not shelf_hook_asked and valid(StaticFindObject(CASE_BP)) then
@@ -775,8 +1400,14 @@ local function tick(pawn, dt)
         ExecuteInGameThread(hook_shelf)
     end
 
+    if not vis_hooked and not vis_hook_asked and S.clock - (S.world_t or S.clock) > 3 and valid(StaticFindObject(BOOK_BP)) then
+        vis_hook_asked = true
+        ExecuteInGameThread(hook_visible)
+    end
+
     if S.want_dump then S.want_dump = false; pcall(discovery_dump, pawn) end
     if S.want_status then S.want_status = false; status_report() end
+    if trace_f or S.want_trace then pcall(trace_tick, pawn) end
 end
 
 -- ------------------------------------------------------------------ hooks
@@ -794,6 +1425,49 @@ hook_shelf = function()
     end)
     shelf_hooked = ok
     log(ok and "hooked bookcase InsertBook" or ("could not hook InsertBook: " .. tostring(err)))
+end
+
+-- The game swaps the book nearest the crosshair between actor and floor copy on its own
+-- (SetActorVisible). For a book another player throws or carries, that left a frozen floor copy
+-- hanging in mid-air for a few frames while the real book flew on (and bHidden doesn't always
+-- change, so the per-tick check missed it). This hook runs after the game's call and shows the
+-- book again at once.
+local function moved_by_us(name)
+    if S.flying[name] then return true end
+    local sh = S.shelving[name]
+    if sh and sh.anim then return true end
+    for _, c in pairs(S.carried) do if c.name == name then return true end end
+    return false
+end
+hook_visible = function()
+    if vis_hooked or not valid(StaticFindObject(BOOK_BP)) then return end
+    local ok, err = pcall(function()
+        RegisterHook(BOOK_BP .. ":SetActorVisible", function(self, bVisible)
+            if S.reshowing then return end
+            local v; pcall(function() v = bVisible:get() end)
+            if v ~= false then return end
+            local b; pcall(function() b = self:get() end)
+            if not valid(b) or not moved_by_us(full_name(b) or "") then return end
+            S.reshowing = true
+            pcall(function() b:SetActorVisible(true) end)
+            S.reshowing = false
+        end)
+    end)
+    vis_hooked = ok
+    log(ok and "hooked book SetActorVisible" or ("could not hook SetActorVisible: " .. tostring(err)))
+    pcall(function()
+        RegisterHook(BOOK_BP .. ":MoveToBookCase", function(self, TargetTransform)
+            local b; pcall(function() b = self:get() end)
+            local sh = valid(b) and S.shelving[full_name(b) or ""]
+            if not sh then return end
+            pcall(function()
+                local tf = TargetTransform:get()
+                local l, q = tf.Translation, tf.Rotation
+                local p, y, r = quat_to_rot({ q.X, q.Y, q.Z, q.W })
+                sh.target = { X = l.X, Y = l.Y, Z = l.Z, P = p, Yw = y, R = r }
+            end)
+        end)
+    end)
 end
 
 local tick_hooked = false
@@ -832,6 +1506,16 @@ end)
 
 RegisterKeyBind(Key.F7, { ModifierKey.CONTROL }, function() S.want_dump = true end)
 RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function() S.want_status = true end)
+RegisterKeyBind(Key.F9, { ModifierKey.CONTROL }, function() S.want_trace = true end)
+RegisterKeyBind(Key.F10, { ModifierKey.CONTROL }, function() S.want_mark = true end)
+-- Tracing from the start: "trace": true in config.json, or a file Mods/LibrarianMP/trace-on.txt
+-- (easy to add and delete while testing, without touching the config).
+local function trace_marker()
+    local f = io.open(ROOT .. "/trace-on.txt", "r")
+    if f then f:close(); return true end
+    return false
+end
+if cfg.trace or trace_marker() then S.want_trace = true end
 
 start_bridge()
 -- Late-loaded mod (hot reload): the character may already exist.

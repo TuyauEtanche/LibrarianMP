@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-VERSION = "py-0.3.1"
+VERSION = "py-0.3.3"
 
 
 def log(msg):
@@ -30,6 +30,12 @@ def game_running():
     out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Librarian-Win64-Shipping.exe", "/NH"],
                          capture_output=True, text=True).stdout
     return "Librarian-Win64-Shipping" in out
+
+
+def real_bridge_running():
+    """The mod's own LibrarianMP-Bridge-<ver>.exe (when Smart App Control lets it run)."""
+    out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
+    return any(line.lstrip('"').lower().startswith("librarianmp-bridge") for line in out.splitlines())
 
 
 def session():
@@ -94,6 +100,12 @@ def main():
     cfg = json.load(open(os.path.join(MOD, "config.json"), encoding="utf-8-sig"))
     servers = cfg.get("servers") or [{"server": cfg.get("server"), "tls": cfg.get("tls", False)}]
     sess = session()
+    if real_bridge_running():
+        # Two bridges on one session put you in the room twice: you see a copy of yourself and
+        # your own book messages come back to you.
+        print("The mod's own bridge (LibrarianMP-Bridge exe) is already running and connected,")
+        print("so this stand-in is not needed. Exiting without connecting.", flush=True)
+        return
     log(f"LibrarianMP python bridge {VERSION} session {sess}")
     sock = connect(servers)
     if not sock:
