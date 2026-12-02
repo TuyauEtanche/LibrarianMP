@@ -51,6 +51,8 @@ for r in A B; do
   echo "$line"
   case "$line" in *"slot1=true"*"inserts=4"*) ;; *) fail=1 ;; esac
   grep -q "undefined global" "$T/$r.out" && { grep "undefined global" "$T/$r.out"; fail=1; }
+  # The green placement preview is switched off after another player's placement.
+  grep -q "harness $r\] preview cleared=true" "$T/$r.out" || { echo "$r: placement preview not cleared"; fail=1; }
   # Both shelvings glow on both games: A's in its exact slot (yellow), B's in the wrong order (orange).
   line=$(grep "harness $r\] placement glows" "$T/$r.out" || true); echo "$line"
   case "$line" in *"book2=true,false") ;; *) fail=1 ;; esac
@@ -71,6 +73,7 @@ for k in 4 5; do m=$(echo "$line" | sed -n "s/.*book$k slot=[a-z]* at=[-0-9,]* m
 line=$(grep "harness B\] billboard" "$T/B.out" || true); echo "$line"
 case "$line" in *"tex=testpic.png mesh=Plane scale=0.9,1.8 "*"z=90") ;; *) fail=1 ;; esac
 grep -q "billboard for" "$T/A.out" && { echo "A drew a billboard it was not asked for"; fail=1; }
+grep -q "menu discovery written" "$T/B.out" || { echo "menu discovery did not run"; fail=1; }
 grep -q "connect: connecting to the other players" "$T/B.out" || { echo "B did not connect on its key"; fail=1; }
 grep -q "not connected; press Ctrl+F5" "$T/B.out" || { echo "B started the network at boot"; fail=1; }
 # Save sync: the player who joined second loads the other's save into slot 30, after backing up its own.

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.35
+- Billboard brightness: the picture was still too bright in 0.3.32/0.3.33, so the log now says
+  whether the tint was applied (read back from the material) and lists the material's parameters.
+  Diagnostic only; nothing else changes.
+
+## 0.3.34
+- Fix: the green outline that shows where a held book would go (a preview book in the slot the
+  player aims at) stayed on the shelf for a watching player after the other player placed the
+  book. The game clears it itself only when its own player places or puts away a book. Now,
+  0.3 s and 1.5 s after a book another player placed lands, the mod switches off the previews
+  (`EndLooking` on every bookcase), the matching-shelf highlight and the same-type highlight, unless
+  you hold a book yourself. The exact trigger is not proven (no trace of it yet): with the trace on
+  (Ctrl+F9) the game's `Looking`, `EndLooking` and `ToggleMeshEffectBP` calls are now logged too.
+- Ctrl+F4 writes `LibrarianMP-menu-discovery.txt` next to the game exe: the live widgets and the
+  tree of the title/main/pause menus. Press it on the title screen, to find where a "Join player"
+  button can go (read-only; no button yet).
+- Test: the fake bookcase counts `EndLooking`; both games must clear the preview.
+
 ## 0.3.33
 - The network no longer starts when the game boots. Load a level, then press **Ctrl+F5**: the
   mod connects (a friend who is hosting is joined, else you host; or the relay), and a joining
