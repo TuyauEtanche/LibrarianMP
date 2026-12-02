@@ -1527,9 +1527,9 @@ local function save_dump(pawn)
             pcall(function() out[#out + 1] = ("  .%s = %s"):format(f, tostring(nl[f])) end)
         end
     end)
-    local f = io.open(ROOT .. "/save-discovery.txt", "w")
+    local f = io.open("LibrarianMP-save-discovery.txt", "w")
     if f then f:write(table.concat(out, "\n")); f:close() end
-    log(("save discovery written to %s/save-discovery.txt (%d lines)"):format(ROOT, #out))
+    log(("save discovery written to LibrarianMP-save-discovery.txt (%d lines)"):format(#out))
 end
 
 local function status_report()
