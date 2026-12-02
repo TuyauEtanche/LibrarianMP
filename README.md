@@ -41,6 +41,12 @@ scripts/test.sh                           # Go tests + two simulated games (need
 For friend packages with your real relay settings, copy `mod/LibrarianMP/config.json` to
 `local/friend-config.json` and fill in `servers` and `password`. `local/` is gitignored.
 
+## Releases
+
+Merging a PR into `main` publishes a GitHub release (`.github/workflows/release.yml`) tagged with the
+mod version in `main.lua`, with that version's CHANGELOG section as notes and the mod zip, bridge exe
+and relay builds attached. A merge that doesn't bump the mod version publishes nothing.
+
 ## Config (`Mods/LibrarianMP/config.json`)
 
 | key | meaning |
