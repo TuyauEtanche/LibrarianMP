@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.24
+- Player models: other players can be drawn as a picture that always faces you (billboard), as
+  any static mesh, or as before (`3d`, the default). Models are named in config.json `models`
+  (pictures go in `Mods/LibrarianMP/models/`); `others_model` picks how you see everyone,
+  `player_models` how you see one player, and `model` how you would like to be seen (sent with
+  your position). A model that can't be shown falls back to `3d`. Built-in `placeholder` picture.
+- A billboard is the engine plane drawn with the 3D-widget material and the PNG loaded at
+  runtime; Ctrl+F6 cycles its orientation (0-7) in case it shows turned or mirrored.
+- Test: player A asks to be seen as `placeholder`; B must draw A as that billboard.
+
 ## 0.3.22
 - Fix: a book another player shelved could look stuck just short of the shelf. The game swapped
   it for its floor copy mid-slide (crosshair), and resting it afterwards didn't move that copy,
