@@ -2,7 +2,7 @@
 
 ## 0.3.24
 - Groundwork for sending the host's save to joining players: 5 s after the first level loads, the
-  mod writes `Mods/LibrarianMP/save-discovery.txt`, a list of the game's save/load functions and
+  mod writes `LibrarianMP-save-discovery.txt` next to the game exe (beside the trace log), a list of the game's save/load functions and
   save classes (also written by Ctrl+F7). Nothing else changes.
 
 ## 0.3.23
