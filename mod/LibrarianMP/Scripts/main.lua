@@ -11,15 +11,18 @@
 --   * Ctrl+F7 writes discovery.txt (the game's book/bookcase classes) for the next version;
 --   * Ctrl+F8 writes the connection status to the UE4SS log.
 --
--- Networking is done by LibrarianMP-Bridge.exe, which this mod starts; the two talk through files
--- in Mods/LibrarianMP/ipc. By default it uses Steam peer-to-peer (friends join whoever is hosting,
+-- Networking is done by the bridge: LibrarianMP-Net.dll loaded into the game (no separate program,
+-- since Smart App Control blocks new unsigned exes), or else LibrarianMP-Bridge.exe, which this mod
+-- starts. Either way the two talk through files in Mods/LibrarianMP/ipc. By default it uses Steam peer-to-peer (friends join whoever is hosting,
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.30"
+local VERSION = "0.3.31"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
+-- The bridge as a DLL loaded into the game (bridge/dll.go), with its own version too.
+local NET_VERSION = "0.1.0"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -54,6 +57,7 @@ local DEFAULTS = {
     interp_delay = 0.15,     -- seconds remote players and falling books are shown behind, to smooth them
     log_messages = false,    -- log every network message (debugging)
     trace = false,           -- write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it in game)
+    net = "auto",            -- the bridge: "dll" (inside the game), "exe" (separate program), "auto" (dll, else exe)
     save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
     coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into
 }
@@ -229,16 +233,46 @@ local function start_bridge()
         S.net, S.net_msg = "error", "set \"servers\" in Mods/LibrarianMP/config.json"
         log(S.net_msg); return
     end
-    -- Versioned name: a running game keeps the old exe locked, so updates never need to overwrite it.
-    local exe = (ROOT .. "/bridge/LibrarianMP-Bridge-" .. BRIDGE_VERSION .. ".exe"):gsub("/", "\\")
-    local cmd = ('start "" "%s" "%s" "%s" "%s"'):format(exe, (ROOT .. "/ipc"):gsub("/", "\\"), session,
-        (ROOT .. "/config.json"):gsub("/", "\\"))
-    local launched = pcall(function() os.execute(cmd) end)
+    local function native(path) -- Windows paths for the bridge (left alone off Windows, in tests)
+        if package.config:sub(1, 1) ~= "\\" then return path end
+        return (path:gsub("/", "\\"))
+    end
+    local ipc_dir, cfg_path = native(ROOT .. "/ipc"), native(ROOT .. "/config.json")
+    local how, launched = nil, false
+    if cfg.net ~= "exe" then
+        -- Versioned name: a running game keeps the loaded DLL locked, so updates never overwrite it.
+        local lib = cfg.net_lib or native(ROOT .. "/bridge/LibrarianMP-Net-" .. NET_VERSION .. ".dll")
+        local f = io.open(lib, "rb")
+        if f then
+            f:close()
+            local open, err = package.loadlib(lib, "luaopen_lmpnet")
+            if open then
+                local ok, r = pcall(open, "start", ipc_dir, session, cfg_path)
+                launched = ok and r == 0
+                how = "dll " .. NET_VERSION
+                if not launched then log("bridge DLL did not start: " .. tostring(r)) end
+            else
+                -- Smart App Control or antivirus refusing the DLL ends up here.
+                log("bridge DLL could not be loaded (" .. tostring(err) .. ")" .. (cfg.net == "dll" and "" or ", starting the exe"))
+            end
+        elseif cfg.net == "dll" then
+            log("bridge DLL not found: " .. lib)
+        end
+        if not launched and cfg.net == "dll" then how = how or ("dll " .. NET_VERSION) end
+    end
+    if not launched and cfg.net ~= "dll" then
+        -- Versioned name: a running game keeps the old exe locked, so updates never need to overwrite it.
+        local exe = native(ROOT .. "/bridge/LibrarianMP-Bridge-" .. BRIDGE_VERSION .. ".exe")
+        local cmd = ('start "" "%s" "%s" "%s" "%s"'):format(exe, ipc_dir, session, cfg_path)
+        launched = pcall(function() os.execute(cmd) end)
+        how = "exe " .. BRIDGE_VERSION
+    end
+    S.bridge = how
     local list = {}
     for _, e in ipairs(type(cfg.servers) == "table" and cfg.servers or {}) do list[#list + 1] = tostring(e.server) end
     if #list == 0 then list[1] = tostring(cfg.server) end
-    log(("v%s: bridge " .. BRIDGE_VERSION .. " %s (session %s, mode %s, relay %s, room %s, name %s)")
-        :format(VERSION, launched and "started" or "FAILED to start", session, tostring(cfg.mode),
+    log(("v%s: bridge %s %s (session %s, mode %s, relay %s, room %s, name %s)")
+        :format(VERSION, tostring(how), launched and "started" or "FAILED to start", session, tostring(cfg.mode),
             table.concat(list, ", "), cfg.room, cfg.name))
 end
 
@@ -1919,7 +1953,7 @@ local function status_report()
         names[#names + 1] = ("#%s %s%s"):format(tostring(id), tostring(p.name),
             (p.map and p.map ~= S.map) and " (other map)" or "")
     end
-    log(("status v%s: %s %s | me #%s | map %s | peers: %s"):format(VERSION, S.net, S.net_msg,
+    log(("status v%s (bridge %s): %s %s | me #%s | map %s | peers: %s"):format(VERSION, tostring(S.bridge), S.net, S.net_msg,
         tostring(S.my_id), S.map, #names > 0 and table.concat(names, ", ") or "none"))
 end
 

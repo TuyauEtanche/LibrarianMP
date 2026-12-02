@@ -55,6 +55,9 @@ jobs:
         run: |
           # luatex runs the two-game simulation; without it test.sh runs only the Go tests.
           sudo apt-get install -y -qq texlive-binaries >/dev/null || echo "::warning::luatex not installed"
+          # lua5.4 runs one simulated game with the bridge loaded in-process (the DLL as a .so);
+          # MinGW-w64 builds the Windows DLL.
+          sudo apt-get install -y -qq lua5.4 gcc-mingw-w64-x86-64 >/dev/null
           scripts/test.sh
 
       - name: Build the release files
@@ -71,4 +74,4 @@ jobs:
           if [ -n "$PR" ]; then printf '\nMerged in %s\n' "$PR" >> release/notes.md; fi
           gh release create "v$VERSION" --target "$SHA" --title "LibrarianMP $VERSION" \
             --notes-file release/notes.md \
-            release/*.zip release/*.exe release/LibrarianMP-Relay-*-linux-amd64
+            release/*.zip release/*.exe release/*.dll release/LibrarianMP-Relay-*-linux-amd64

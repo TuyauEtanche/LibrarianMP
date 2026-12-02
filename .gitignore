@@ -14,3 +14,4 @@ mod/LibrarianMP/discovery.txt
 # Player model pictures are local (only the placeholder is shipped)
 mod/LibrarianMP/models/*
 !mod/LibrarianMP/models/placeholder.png
+*.dll

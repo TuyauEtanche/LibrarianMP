@@ -10,13 +10,21 @@ in everyone's game with the bookcase's own `InsertBook`, so it counts toward eve
 ## How it fits together
 
 ```
-game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  LibrarianMP-Bridge.exe  <-- network -->  other players
+game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge  <-- network -->  other players
+                                                   (LibrarianMP-Net.dll inside the game,
+                                                    or LibrarianMP-Bridge.exe beside it)
 ```
 
 - **mod/LibrarianMP/Scripts** — the Lua mod. Hooks the character tick (all game-object work happens
   there, on the game thread), sends poses and book events, applies other players' events.
-- **bridge/** — Go, Windows exe, no cgo. UE4SS Lua has no sockets, so the mod and the bridge talk
-  through append-only JSON-lines files. Network modes:
+- **bridge/** — Go. UE4SS Lua has no sockets, so the mod and the bridge talk through append-only
+  JSON-lines files. Two builds of the same code:
+  - **DLL** (default, `LibrarianMP-Net-<ver>.dll`, cgo + MinGW-w64): a Lua C module the mod loads
+    with `package.loadlib`; it runs the bridge as goroutines inside the game (`dll.go`,
+    `lmpnet.c`). UE4SS exports no Lua API, so it links its own Lua 5.4.7 (`third_party/`).
+  - **exe** (`LibrarianMP-Bridge-<ver>.exe`, no cgo): started by the mod when the DLL can't load.
+
+  Network modes:
   - **steam** (default): loads the game's own `steam_api64.dll`, joins a Steam friend who is hosting
     (friends-only lobby) or hosts itself; traffic over `ISteamNetworkingMessages`. The host's bridge
     runs the room (`hub.go`).
@@ -30,7 +38,8 @@ game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  LibrarianMP-Bridge.
 
 ## Build
 
-Needs Go 1.22+ (cross-compiles the Windows exe from any OS) and `zip`.
+Needs Go 1.22+ (cross-compiles the Windows exe from any OS), `zip`, and for the DLL the MinGW-w64
+C compiler (`apt-get install gcc-mingw-w64-x86-64`). Tests also use `luatex` and `lua5.4`.
 
 ```sh
 scripts/build.sh                          # bridge exe into mod/LibrarianMP/bridge, relay into build/
@@ -52,6 +61,7 @@ and relay builds attached. A merge that doesn't bump the mod version publishes n
 | key | meaning |
 |---|---|
 | `mode` | `steam` (default, relay as fallback) or `relay` |
+| `net` | the bridge: `auto` (default: the DLL, else the exe), `dll` or `exe` |
 | `steam_host` | `auto` (join a friend's session, else host), `host`, or `join` |
 | `name` | name tag; empty = Steam name (or Windows user name in relay mode) |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |

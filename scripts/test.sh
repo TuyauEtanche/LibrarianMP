@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Tests: Go unit tests, then two simulated games (test/harness.lua, run with LuaTeX's Lua)
-# talking through real bridges and a local relay.
+# Tests: Go unit tests, then two simulated games (test/harness.lua) talking through real bridges
+# and a local relay. Game A runs under lua5.4 with the bridge loaded in-process as a Lua C module
+# (the DLL, built here as a Linux .so); game B runs under LuaTeX's Lua with the bridge exe.
+# Without lua5.4 both games use the exe.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -9,6 +11,16 @@ command -v luatex >/dev/null || { echo "luatex not found: skipping the game simu
 luatex --luaonly test/savesync_test.lua mod/LibrarianMP/Scripts
 T=$(mktemp -d); trap 'pkill -f "$T/" 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $T" || rm -rf "$T"' EXIT
 (cd bridge && go build -o "$T/bridge" .); (cd relay && go build -o "$T/relay" .)
+DLL=; LUA_A=luatex
+if command -v lua5.4 >/dev/null; then
+  mkdir -p "$T/lua"
+  for f in third_party/lua-5.4.7/*.c; do gcc -O2 -fPIC -fvisibility=hidden -c "$f" -o "$T/lua/$(basename "$f" .c).o"; done
+  ar rcs "$T/lua/liblua.a" "$T"/lua/*.o
+  (cd bridge && CGO_ENABLED=1 CGO_LDFLAGS="$T/lua/liblua.a -lm" go build -tags dll -buildmode=c-shared -o "$T/lmpnet.so" .)
+  DLL="$T/lmpnet.so"; LUA_A=lua5.4
+else
+  echo "lua5.4 not found: game A uses the bridge exe instead of the in-process DLL"
+fi
 LMP_PASSWORD=pw "$T/relay" -addr 127.0.0.1:17999 > "$T/relay.log" 2>&1 &
 for r in A B; do
   mkdir -p "$T/$r/Mods/LibrarianMP/ipc"; cp -r mod/LibrarianMP/models "$T/$r/Mods/LibrarianMP/"
@@ -16,15 +28,21 @@ for r in A B; do
   model=; [ $r = A ] && model=',"model":"testpic"'
   # B has testpic.png with no definition: the file name alone makes it a model.
   [ $r = B ] && cp mod/LibrarianMP/models/placeholder.png "$T/$r/Mods/LibrarianMP/models/testpic.png"
-  echo '{"mode":"relay","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t","name":"Player'$r'","trace":true'$model'}' \
+  net=',"net":"exe"'; lua="luatex --luaonly"; secs=14
+  # A's network ends with its process (the bridge is inside it), and the Go threads make its
+  # os.clock run ahead: keep it running a little longer so B still sees A at its end.
+  [ $r = A ] && [ -n "$DLL" ] && { net=',"net":"dll","net_lib":"'$DLL'"'; lua=lua5.4; secs=18; }
+  echo '{"mode":"relay","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t","name":"Player'$r'","trace":true'$model$net'}' \
     > "$T/$r/Mods/LibrarianMP/config.json"
-  (cd "$T/$r" && timeout 34 luatex --luaonly "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r 14 > "$T/$r.out" 2>&1 &)
+  (cd "$T/$r" && timeout 34 $lua "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $secs > "$T/$r.out" 2>&1 &)
 done
 for i in $(seq 50); do [ -f "$T/A/Mods/LibrarianMP/ipc/session.txt" ] && [ -f "$T/B/Mods/LibrarianMP/ipc/session.txt" ] && break; sleep 0.1; done
 for r in A B; do
+  [ $r = A ] && [ -n "$DLL" ] && continue # A's bridge runs inside its game
   (cd "$T/$r" && "$T/bridge" Mods/LibrarianMP/ipc "$(cat Mods/LibrarianMP/ipc/session.txt)" Mods/LibrarianMP/config.json &)
 done
-sleep 15
+# Wait for both games to finish (each prints its save sync result last).
+for i in $(seq 300); do grep -q "harness A\] save sync" "$T/A.out" 2>/dev/null && grep -q "harness B\] save sync" "$T/B.out" 2>/dev/null && break; sleep 0.1; done
 fail=0
 for r in A B; do
   line=$(grep "harness $r\] book2" "$T/$r.out" || true)
@@ -61,4 +79,9 @@ esac
 [ $ok = 1 ] || fail=1
 n=$(grep -c "mesh=" "$T/B/LibrarianMP-trace.log" 2>/dev/null || echo 0); echo "trace lines with book state on B: $n"
 [ "$n" -ge 20 ] || fail=1
+if [ -n "$DLL" ]; then
+  line=$(grep "bridge dll" "$T/A.out" | head -1 || true); echo "$line"
+  case "$line" in *"bridge dll "*" started"*) ;; *) fail=1 ;; esac
+  grep -q "(dll) session" "$T/A/Mods/LibrarianMP/ipc/bridge.log" || { echo "A's bridge.log does not show the DLL"; fail=1; }
+fi
 [ $fail = 0 ] && echo "game simulation: OK" || { echo "game simulation: FAILED"; exit 1; }

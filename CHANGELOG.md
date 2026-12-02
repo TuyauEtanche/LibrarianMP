@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.31 (bridge DLL 0.1.0; bridge exe stays 0.3.10)
+- The network bridge can now run inside the game as a DLL, `bridge/LibrarianMP-Net-0.1.0.dll`,
+  loaded by the mod as a Lua C module (as the Archipelago mod loads lua-apclientpp.dll). No
+  separate program is started, so Windows Smart App Control's block on new unsigned exes no
+  longer stops multiplayer, unless it blocks the DLL too. The DLL is the same Go bridge code, with
+  Lua 5.4.7 (the version UE4SS embeds) linked in because UE4SS exports no Lua API.
+- New config key `net`: `"auto"` (default) loads the DLL and falls back to the exe
+  `LibrarianMP-Bridge-0.3.10.exe` when the DLL is missing or Windows refuses to load it; `"dll"`
+  or `"exe"` force one. The UE4SS log says which one started; Ctrl+F8 shows it too.
+- Inside the game, Steam mode leaves Steam's callbacks to the game: lobby results are polled and
+  sessions accepted for the lobby's members. Steam's "Join game" from the friends list is not seen
+  in DLL mode (friends' sessions are still found and joined automatically).
+- The exe's behaviour is unchanged, so it keeps version 0.3.10 and the copy Smart App Control
+  already allows.
+- Tests: simulated game A now runs under lua5.4 with the bridge loaded in-process (built as a
+  Linux .so) against game B with the exe; a Go test checks a reload or quit ends the in-process
+  run without closing the game. `scripts/build.sh` builds the DLL with MinGW-w64.
+
 ## 0.3.30
 - Billboard pictures were shown a quarter turn counter-clockwise: the default orientation is now 3
   (a quarter turn clockwise from before). A model can still set its own `orient` (0-7), and Ctrl+F6
