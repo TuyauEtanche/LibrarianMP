@@ -12,6 +12,10 @@
 // is gone (closed or crashed) or a newer session replaced it.
 //
 // Usage: LibrarianMP-Bridge.exe <ipc-dir> <session-id> <config.json>
+//
+// The same code also builds as LibrarianMP-Net-<NetVersion>.dll (build tag "dll", see dll.go): a
+// Lua C module the mod loads into the game process, which avoids starting an unsigned exe. In
+// that mode nothing may call os.Exit (it would close the game): stopRun ends the run instead.
 package main
 
 import (
@@ -31,7 +35,8 @@ import (
 )
 
 const (
-	Version     = "0.3.10"
+	Version     = "0.3.10" // the exe (main.lua BRIDGE_VERSION)
+	NetVersion  = "0.3.0"  // the DLL (main.lua NET_VERSION)
 	rotateBytes = 1 << 20
 )
 
@@ -41,7 +46,7 @@ type endpoint struct {
 }
 
 type config struct {
-	Mode       string     `json:"mode"`        // "steam" (default, relay as fallback) or "relay"
+	Mode       string     `json:"mode"`        // "both" (default: Steam and relay at once), "steam" (relay as fallback) or "relay"
 	SteamHost  string     `json:"steam_host"`  // "auto" (default), "host" or "join"
 	SteamAppID uint32     `json:"steam_appid"` // 0 = detect
 	Server     string     `json:"server"`      // host:port (used when servers is empty)
@@ -50,6 +55,7 @@ type config struct {
 	Password   string     `json:"password"`
 	Room       string     `json:"room"`
 	Name       string     `json:"name"`
+	HostAfter  float64    `json:"host_after"` // seconds to look for a session before hosting (0 = 6-9 s)
 }
 
 var (
@@ -60,7 +66,61 @@ var (
 	inGen = 1
 	inF   *os.File
 	inLen int64
+
+	// inProcess is true when running inside the game as the DLL.
+	inProcess bool
+
+	runMu sync.Mutex
+	cur   *run // the current run; an older run's goroutines see it replaced and stop
 )
+
+// run is one session of the bridge: its goroutines end when stop is closed.
+type run struct {
+	stop chan struct{}
+	once sync.Once
+}
+
+func (r *run) end() { r.once.Do(func() { close(r.stop) }) }
+func (r *run) stopped() bool {
+	select {
+	case <-r.stop:
+		return true
+	default:
+		return false
+	}
+}
+
+// sleep waits d, or less if the run ends; it reports whether the run is still going.
+func (r *run) sleep(d time.Duration) bool {
+	select {
+	case <-r.stop:
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+// stopRun ends the current run: the exe exits, the DLL stops its goroutines and stays loaded.
+func stopRun(why string) {
+	log.Printf("stopping: %s", why)
+	if !inProcess {
+		os.Exit(0)
+	}
+	runMu.Lock()
+	r := cur
+	runMu.Unlock()
+	if r != nil {
+		r.end()
+	}
+}
+
+// ver is the version this build reports to the mod and the other players.
+func ver() string {
+	if inProcess {
+		return NetVersion
+	}
+	return Version
+}
 
 func pathIn(g int) string  { return filepath.Join(ipcDir, fmt.Sprintf("in.%d.jsonl", g)) }
 func pathOut(g int) string { return filepath.Join(ipcDir, fmt.Sprintf("out.%d.jsonl", g)) }
@@ -96,20 +156,20 @@ func toLua(line []byte) {
 }
 
 func status(state, msg string) {
-	b, _ := json.Marshal(map[string]any{"t": "net", "state": state, "msg": msg, "bridge": Version})
+	b, _ := json.Marshal(map[string]any{"t": "net", "state": state, "msg": msg, "bridge": ver()})
 	toLua(b)
 }
 
 // tailOut follows the mod's outbox files and hands complete lines to send.
-func tailOut(send func([]byte)) {
+func tailOut(r *run, send func([]byte)) {
 	gen := 1
 	var off int64
 	var partial []byte
 	buf := make([]byte, 64*1024)
-	for {
+	for !r.stopped() {
 		f, err := os.Open(pathOut(gen))
 		if err != nil {
-			time.Sleep(50 * time.Millisecond)
+			r.sleep(50 * time.Millisecond)
 			continue
 		}
 		f.Seek(off, io.SeekStart)
@@ -147,7 +207,7 @@ func tailOut(send func([]byte)) {
 			off, partial = 0, nil
 			continue
 		}
-		time.Sleep(15 * time.Millisecond)
+		r.sleep(15 * time.Millisecond)
 	}
 }
 
@@ -172,23 +232,21 @@ func handleLocal(line []byte, gen *int) bool {
 			return true
 		}
 	case "quit":
-		log.Printf("mod asked bridge to quit")
-		os.Exit(0)
+		stopRun("mod asked the bridge to quit")
 	}
 	return false
 }
 
-func watchdog() {
-	for {
-		time.Sleep(2 * time.Second)
-		b, err := os.ReadFile(filepath.Join(ipcDir, "session.txt"))
-		if err == nil && strings.TrimSpace(string(b)) != session {
-			log.Printf("session changed, exiting")
-			os.Exit(0)
+func watchdog(r *run, dir, sess string) {
+	for r.sleep(2 * time.Second) {
+		b, err := os.ReadFile(filepath.Join(dir, "session.txt"))
+		if err == nil && strings.TrimSpace(string(b)) != sess {
+			stopRun("session changed")
+			return
 		}
-		if !gameRunning() {
-			log.Printf("game is no longer running, exiting")
-			os.Exit(0)
+		if !inProcess && !gameRunning() {
+			stopRun("game is no longer running")
+			return
 		}
 	}
 }
@@ -198,15 +256,44 @@ func main() {
 		fmt.Println("LibrarianMP bridge " + Version + " - started by the LibrarianMP mod, not by hand.")
 		os.Exit(2)
 	}
-	ipcDir, session = os.Args[1], os.Args[2]
+	r, err := start(os.Args[1], os.Args[2], os.Args[3])
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	<-r.stop
+}
+
+// start begins a run of the bridge for one game session and returns at once. A run already
+// going (the DLL after a mod reload) is stopped first.
+func start(dir, sess, cfgPath string) (*run, error) {
+	runMu.Lock()
+	if cur != nil {
+		cur.end()
+	}
+	r := &run{stop: make(chan struct{})}
+	cur = r
+	runMu.Unlock()
+
+	inMu.Lock()
+	if inF != nil {
+		inF.Close()
+	}
+	ipcDir, session = dir, sess
+	inGen, inF, inLen = 1, nil, 0
+	inMu.Unlock()
+
 	lf, err := os.OpenFile(filepath.Join(ipcDir, "bridge.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err == nil {
 		log.SetOutput(lf)
 	}
-	log.Printf("LibrarianMP bridge %s session %s", Version, session)
+	kind := "exe"
+	if inProcess {
+		kind = "dll"
+	}
+	log.Printf("LibrarianMP bridge %s (%s) session %s", ver(), kind, session)
 
 	var cfg config
-	raw, err := os.ReadFile(os.Args[3])
+	raw, err := os.ReadFile(cfgPath)
 	if err == nil {
 		err = json.Unmarshal(raw, &cfg)
 	}
@@ -215,43 +302,56 @@ func main() {
 	}
 	if err != nil {
 		status("error", "config.json is missing or unreadable")
-		log.Fatalf("config: %v", err)
+		r.end()
+		return r, fmt.Errorf("config: %v", err)
 	}
 	if cfg.Room == "" {
 		cfg.Room = "default"
 	}
 	if cfg.Mode == "" {
-		cfg.Mode = "steam"
+		cfg.Mode = "both"
 	}
 
-	go watchdog()
+	go watchdog(r, dir, sess)
 
 	sendCh := make(chan []byte, 4096)
-	go tailOut(func(line []byte) {
+	go tailOut(r, func(line []byte) {
 		select {
 		case sendCh <- line:
 		default: // network unreachable and queue full: drop (poses are refreshed anyway)
 		}
 	})
 
-	if cfg.Mode == "steam" {
-		err := runSteam(cfg, sendCh) // returns only if Steam cannot be used
-		log.Printf("steam unavailable: %v", err)
-		if len(cfg.Servers) == 0 {
-			status("error", "Steam is unavailable ("+err.Error()+") and no relay server is set")
-			select {}
+	go func() {
+		// Steam and the relay together, and Steam inside the game: runRoom. The exe's Steam mode
+		// keeps its own loop (runSteam), unchanged since exe 0.3.10.
+		if cfg.Mode == "both" || (cfg.Mode == "steam" && inProcess) {
+			runRoom(r, cfg, sendCh)
+			return
 		}
-		status("fallback", "Steam unavailable ("+err.Error()+"), using the relay server")
-	}
-	if len(cfg.Servers) == 0 {
-		status("error", "config.json has no relay server")
-		select {}
-	}
-	runRelay(cfg, sendCh)
+		if cfg.Mode == "steam" {
+			err := runSteam(r, cfg, sendCh) // returns if Steam cannot be used or the run ends
+			if r.stopped() {
+				return
+			}
+			log.Printf("steam unavailable: %v", err)
+			if len(cfg.Servers) == 0 {
+				status("error", "Steam is unavailable ("+err.Error()+") and no relay server is set")
+				return
+			}
+			status("fallback", "Steam unavailable ("+err.Error()+"), using the relay server")
+		}
+		if len(cfg.Servers) == 0 {
+			status("error", "config.json has no relay server")
+			return
+		}
+		runRelay(r, cfg, sendCh)
+	}()
+	return r, nil
 }
 
-// runRelay connects to the relay server(s) in cfg and never returns.
-func runRelay(cfg config, sendCh chan []byte) {
+// runRelay connects to the relay server(s) in cfg until the run ends.
+func runRelay(r *run, cfg config, sendCh chan []byte) {
 	if strings.TrimSpace(cfg.Name) == "" {
 		cfg.Name = os.Getenv("USERNAME") // Windows account name when no name is set
 	}
@@ -260,7 +360,18 @@ func runRelay(cfg config, sendCh chan []byte) {
 
 	// Writer: drains sendCh to the current connection.
 	go func() {
-		for line := range sendCh {
+		for {
+			var line []byte
+			select {
+			case <-r.stop:
+				connMu.Lock()
+				if conn != nil {
+					conn.Close() // ends the reader below
+				}
+				connMu.Unlock()
+				return
+			case line = <-sendCh:
+			}
 			connMu.Lock()
 			c := conn
 			connMu.Unlock()
@@ -275,7 +386,7 @@ func runRelay(cfg config, sendCh chan []byte) {
 	}()
 
 	backoff := time.Second
-	for {
+	for !r.stopped() {
 		var c net.Conn
 		var errs []string
 		for _, ep := range cfg.Servers {
@@ -291,7 +402,7 @@ func runRelay(cfg config, sendCh chan []byte) {
 		}
 		if c == nil {
 			status("disconnected", strings.Join(errs, " | "))
-			time.Sleep(backoff)
+			r.sleep(backoff)
 			if backoff < 15*time.Second {
 				backoff *= 2
 			}
@@ -300,11 +411,14 @@ func runRelay(cfg config, sendCh chan []byte) {
 		if tc, ok := c.(*net.TCPConn); ok {
 			tc.SetNoDelay(true)
 		}
-		hello, _ := json.Marshal(map[string]any{"t": "hello", "room": cfg.Room, "pass": cfg.Password, "name": cfg.Name, "ver": Version})
+		hello, _ := json.Marshal(map[string]any{"t": "hello", "room": cfg.Room, "pass": cfg.Password, "name": cfg.Name, "ver": ver()})
 		c.Write(append(hello, '\n'))
 		connMu.Lock()
 		conn = c
 		connMu.Unlock()
+		if r.stopped() { // the writer may have missed this connection
+			c.Close()
+		}
 
 		stopPing := make(chan struct{})
 		go func() {
@@ -350,13 +464,16 @@ func runRelay(cfg config, sendCh chan []byte) {
 		conn = nil
 		connMu.Unlock()
 		c.Close()
+		if r.stopped() {
+			return
+		}
 		msg := "connection lost"
 		if err := sc.Err(); err != nil {
 			msg = err.Error()
 		}
 		log.Printf("disconnected: %s", msg)
 		status("disconnected", msg)
-		time.Sleep(backoff)
+		r.sleep(backoff)
 		if backoff < 15*time.Second {
 			backoff *= 2
 		}

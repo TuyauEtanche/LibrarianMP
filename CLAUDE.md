@@ -23,11 +23,28 @@ README.md for the layout. Things learned the hard way:
   don't send them back.
 
 ## Bridge
-- Windows build: `GOOS=windows`, `-H windowsgui`, no cgo. Steam is called through
+- Two builds of bridge/: the DLL (`-tags dll -buildmode=c-shared`, cgo, MinGW-w64; Lua C module
+  `luaopen_lmpnet`, see dll.go/lmpnet.c) loaded into the game by default, and the exe as fallback.
+  The DLL has its own version (`NetVersion` in bridge/main.go = `NET_VERSION` in main.lua). Inside
+  the game never call `os.Exit`/`log.Fatal` (it closes the game): use `stopRun`. Never use Steam
+  manual dispatch in-process (`inProcess`): it takes the game's callbacks.
+- UE4SS exports no Lua API: the DLL links its own Lua 5.4.7 (UE4SS's version) and uses it on the
+  game's state. Keep lmpnet.c to calls that allocate nothing (type checks, tolstring on strings,
+  pushinteger).
+- Exe build: `GOOS=windows`, `-H windowsgui`, no cgo. Steam is called through
   `syscall.LazyDLL` on the game's `Engine/Binaries/ThirdParty/Steamworks/Steamv157/Win64/steam_api64.dll`
   (SDK 1.57 flat API: `SteamUser_v021`, `SteamFriends_v017`, `SteamMatchmaking_v009`,
   `SteamNetworkingMessages_SteamAPI_v002`, manual callback dispatch). All Steam calls on one locked
   OS thread.
+- `"mode": "both"` (default) and Steam inside the game run `runRoom` (room.go): one bridge hosts
+  the hub; Steam friends reach it by lobby, relay players by the host's `lmphost` announcement and
+  `tun` messages through the relay. The exe's own Steam mode keeps the old `runSteam` loop.
+- The updater (bridge/update.go, DLL only) installs `LibrarianMP-<ver>-Mod.zip` from the latest
+  GitHub release, checked against the release's `SHA256SUMS.txt`: keep those asset names and the
+  zip's `Mods/LibrarianMP/` layout in scripts/release-assets.sh. It never writes config.json, ipc/,
+  or a bridge file that already exists (versioned names).
+- Changing shared bridge code: bump `NetVersion` (new DLL); bump the exe `Version` only if the exe's
+  behaviour changes.
 - The exe name carries the bridge's version (`LibrarianMP-Bridge-<ver>.exe`) because a running
   game keeps the old exe locked. The bridge has its OWN version, like the relay: bump `Version` in
   bridge/main.go and `BRIDGE_VERSION` in main.lua together, only when bridge/ changes
@@ -38,8 +55,9 @@ README.md for the layout. Things learned the hard way:
   expected.
 
 ## Testing
-- `scripts/test.sh`: hub unit tests and two fake games (test/harness.lua via `luatex --luaonly`)
-  through real bridges and a relay. Steam mode can only be tested on Windows with Steam running.
+- `scripts/test.sh`: hub unit tests and two fake games (test/harness.lua) through real bridges and
+  a relay, once in relay mode and once in both mode: A under `lua5.4` with the bridge in-process
+  (the DLL built as a .so), B under `luatex --luaonly` with the exe. Steam mode can only be tested on Windows with Steam running.
 
 ## Secrets
 - Never commit real relay addresses, passwords, LAN IPs or player names. They live in

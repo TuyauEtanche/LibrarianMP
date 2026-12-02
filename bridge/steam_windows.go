@@ -9,6 +9,11 @@ package main
 //   - carries every message over ISteamNetworkingMessages (Valve's relays, NAT traversal, no ports
 //     to open, no IP addresses shared).
 // Steam's "Join game" on a friend in the friends list also works (GameLobbyJoinRequested).
+//
+// Inside the game (the DLL) Steam is already the game's: switching it to manual callback dispatch
+// would take the game's own callbacks away. There the bridge polls instead: lobby results through
+// ISteamUtils call results, and sessions are accepted for the lobby's members (pollInProcess).
+// Steam's "Join game" invitation is not seen in that mode; friends' lobbies are still found.
 
 import (
 	"errors"
@@ -40,8 +45,6 @@ const (
 	lobbyFriendsOnly = 1
 	sendReliable     = 8 | 32 // k_nSteamNetworkingSend_Reliable | AutoRestartBrokenSession
 	friendFlagImmed  = 4      // k_EFriendFlagImmediate
-
-	lobbyKey = "librarianmp"
 )
 
 type steamAPI struct {
@@ -52,6 +55,14 @@ type steamAPI struct {
 	user, friends, mm, msgs, utils, sutils uintptr
 	me                                     uint64
 	appID                                  uint32
+
+	calls []pendingCall // in-process: lobby call results still to collect
+}
+
+type pendingCall struct {
+	h    uint64
+	id   int32
+	size uintptr
 }
 
 func (s *steamAPI) call(name string, args ...uintptr) uintptr {
@@ -146,7 +157,9 @@ func initSteam(cfg config) (*steamAPI, error) {
 	if !s.callBool("SteamAPI_Init") {
 		return nil, errors.New("SteamAPI_Init failed (is Steam running and logged in?)")
 	}
-	s.call("SteamAPI_ManualDispatch_Init")
+	if !inProcess {
+		s.call("SteamAPI_ManualDispatch_Init")
+	}
 	s.pipe = s.call("SteamAPI_GetHSteamPipe")
 	s.user = s.call("SteamAPI_SteamUser_v021")
 	s.friends = s.call("SteamAPI_SteamFriends_v017")
@@ -154,7 +167,7 @@ func initSteam(cfg config) (*steamAPI, error) {
 	s.msgs = s.call("SteamAPI_SteamNetworkingMessages_SteamAPI_v002")
 	s.utils = s.call("SteamAPI_SteamNetworkingUtils_SteamAPI_v004")
 	s.sutils = s.call("SteamAPI_SteamUtils_v010")
-	if s.user == 0 || s.friends == 0 || s.mm == 0 || s.msgs == 0 || s.utils == 0 {
+	if s.user == 0 || s.friends == 0 || s.mm == 0 || s.msgs == 0 || s.utils == 0 || (inProcess && s.sutils == 0) {
 		return nil, errors.New("a Steam interface is missing")
 	}
 	s.me = uint64(s.call("SteamAPI_ISteamUser_GetSteamID", s.user))
@@ -181,11 +194,6 @@ func (s *steamAPI) send(to uint64, line []byte) {
 	if int32(r) != 1 {
 		log.Printf("steam: send to %d failed (EResult %d)", to, int32(r))
 	}
-}
-
-type steamMsg struct {
-	from uint64
-	data []byte
 }
 
 func (s *steamAPI) receive() []steamMsg {
@@ -239,9 +247,56 @@ func (s *steamAPI) pump(handle func(id int32, p uintptr)) {
 	runtime.KeepAlive(&cb)
 }
 
-// --- lobbies ------------------------------------------------------------------------------
+// expect records a lobby call whose result pollInProcess collects (in-process only).
+func (s *steamAPI) expect(h uintptr, id int32, size uintptr) {
+	if inProcess && h != 0 {
+		s.calls = append(s.calls, pendingCall{h: uint64(h), id: id, size: size})
+	}
+}
 
-type lobbyCand struct{ friend, lobby uint64 }
+// pollInProcess stands in for pump inside the game: it collects finished lobby calls and accepts
+// Steam sessions from the given peers (sending to a peer would accept them too).
+func (s *steamAPI) pollInProcess(handle func(id int32, p uintptr), peers []uint64) {
+	keep := s.calls[:0]
+	for _, c := range s.calls {
+		var failed uint32
+		if !s.callBool("SteamAPI_ISteamUtils_IsAPICallCompleted", s.sutils, uintptr(c.h), uintptr(unsafe.Pointer(&failed))) {
+			keep = append(keep, c)
+			continue
+		}
+		buf := make([]uint64, (c.size+7)/8)
+		if s.callBool("SteamAPI_ISteamUtils_GetAPICallResult", s.sutils, uintptr(c.h), uintptr(unsafe.Pointer(&buf[0])),
+			c.size, uintptr(c.id), uintptr(unsafe.Pointer(&failed))) && failed&0xff == 0 {
+			handle(c.id, uintptr(unsafe.Pointer(&buf[0])))
+		} else {
+			log.Printf("steam: lobby call %d failed", c.id)
+			handle(c.id, 0)
+		}
+		runtime.KeepAlive(buf)
+	}
+	s.calls = keep
+	for _, p := range peers {
+		if p == 0 || p == s.me {
+			continue
+		}
+		id := new([24]uint64)
+		s.call("SteamAPI_SteamNetworkingIdentity_SetSteamID64", uintptr(unsafe.Pointer(id)), uintptr(p))
+		s.call("SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser", s.msgs, uintptr(unsafe.Pointer(id)))
+		runtime.KeepAlive(id)
+	}
+}
+
+// lobbyMembers lists who is in a lobby.
+func (s *steamAPI) lobbyMembers(lobby uint64) []uint64 {
+	var out []uint64
+	n := int(int32(s.call("SteamAPI_ISteamMatchmaking_GetNumLobbyMembers", s.mm, uintptr(lobby))))
+	for i := 0; i < n && i < 64; i++ {
+		out = append(out, uint64(s.call("SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex", s.mm, uintptr(lobby), uintptr(i))))
+	}
+	return out
+}
+
+// --- lobbies ------------------------------------------------------------------------------
 
 // friendLobbies lists friends playing this game from inside a lobby.
 func (s *steamAPI) friendLobbies(skip map[uint64]bool) []lobbyCand {
@@ -285,8 +340,9 @@ func (s *steamAPI) personaName(id uint64) string {
 
 // --- the session --------------------------------------------------------------------------
 
-func runSteam(cfg config, sendCh chan []byte) error {
+func runSteam(r *run, cfg config, sendCh chan []byte) error {
 	runtime.LockOSThread() // every Steam call from this one thread
+	defer runtime.UnlockOSThread()
 	s, err := initSteam(cfg)
 	if err != nil {
 		return err
@@ -318,7 +374,7 @@ func runSteam(cfg config, sendCh chan []byte) error {
 	setState := func(st int) { state, stateSince = st, time.Now() }
 	hello := func() {
 		lastHello = time.Now()
-		s.send(hostID, mustLine(map[string]any{"t": "hello", "name": cfg.Name, "ver": Version, "room": cfg.Room}))
+		s.send(hostID, mustLine(map[string]any{"t": "hello", "name": cfg.Name, "ver": ver(), "room": cfg.Room}))
 	}
 	leave := func(reason string) {
 		if lobby != 0 {
@@ -338,17 +394,20 @@ func runSteam(cfg config, sendCh chan []byte) error {
 		log.Printf("steam: joining lobby %d (%s)", l, why)
 		status("connecting", "Steam: joining "+why)
 		lobby = l
-		s.call("SteamAPI_ISteamMatchmaking_JoinLobby", s.mm, uintptr(l))
+		s.expect(s.call("SteamAPI_ISteamMatchmaking_JoinLobby", s.mm, uintptr(l)), cbLobbyEnter, 24)
 		setState(stJoining)
 	}
 	create := func() {
 		log.Printf("steam: creating a friends-only lobby")
 		status("connecting", "Steam: starting a session for your friends")
-		s.call("SteamAPI_ISteamMatchmaking_CreateLobby", s.mm, lobbyFriendsOnly, 16)
+		s.expect(s.call("SteamAPI_ISteamMatchmaking_CreateLobby", s.mm, lobbyFriendsOnly, 16), cbLobbyCreated, 16)
 		setState(stCreating)
 	}
 
 	onCallback := func(id int32, p uintptr) {
+		if p == 0 { // in-process: the call failed; the state's timeout moves on
+			return
+		}
 		switch id {
 		case cbLobbyCreated:
 			res := *(*int32)(unsafe.Pointer(p))
@@ -363,7 +422,7 @@ func runSteam(cfg config, sendCh chan []byte) error {
 				return
 			}
 			lobby, hostID = l, s.me
-			s.setLobbyData(l, lobbyKey, Version)
+			s.setLobbyData(l, lobbyKey, ver())
 			s.setLobbyData(l, "room", cfg.Room)
 			s.setLobbyData(l, "host", cfg.Name)
 			h = newHub(cfg.Name, s.send, toLua)
@@ -417,9 +476,33 @@ func runSteam(cfg config, sendCh chan []byte) error {
 	status("connecting", "Steam: looking for a friend's session")
 	log.Printf("steam: ready as %s, mode %s", cfg.Name, mode)
 	tick := time.NewTicker(15 * time.Millisecond)
-	for range tick.C {
+	defer tick.Stop()
+	var lastAccept time.Time
+	for {
+		select {
+		case <-r.stop:
+			if lobby != 0 {
+				s.call("SteamAPI_ISteamMatchmaking_LeaveLobby", s.mm, uintptr(lobby))
+			}
+			return errors.New("stopped")
+		case <-tick.C:
+		}
 		now := time.Now()
-		s.pump(onCallback)
+		if inProcess {
+			var peers []uint64
+			if now.Sub(lastAccept) >= 500*time.Millisecond {
+				lastAccept = now
+				switch state {
+				case stHost:
+					peers = s.lobbyMembers(lobby)
+				case stClient:
+					peers = []uint64{hostID}
+				}
+			}
+			s.pollInProcess(onCallback, peers)
+		} else {
+			s.pump(onCallback)
+		}
 
 		// Network in.
 		for _, m := range s.receive() {
@@ -517,18 +600,80 @@ func runSteam(cfg config, sendCh chan []byte) error {
 			}
 		}
 	}
-	return nil
 }
 
-// msgType pulls "t" out of a JSON line without a full decode.
-func msgType(line []byte) string {
-	i := strings.Index(string(line), `"t":"`)
-	if i < 0 {
-		return ""
+// --- steamNet (room.go) -------------------------------------------------------------------
+
+func openSteam(cfg config) (steamNet, error) {
+	s, err := initSteam(cfg)
+	if err != nil {
+		return nil, err
 	}
-	rest := string(line[i+5:])
-	if j := strings.IndexByte(rest, '"'); j >= 0 {
-		return rest[:j]
+	return s, nil
+}
+
+func (s *steamAPI) myID() uint64 { return s.me }
+
+func (s *steamAPI) joinLobby(l uint64) {
+	s.expect(s.call("SteamAPI_ISteamMatchmaking_JoinLobby", s.mm, uintptr(l)), cbLobbyEnter, 24)
+}
+
+func (s *steamAPI) createLobby() {
+	s.expect(s.call("SteamAPI_ISteamMatchmaking_CreateLobby", s.mm, lobbyFriendsOnly, 16), cbLobbyCreated, 16)
+}
+
+func (s *steamAPI) leaveLobby(l uint64) {
+	s.call("SteamAPI_ISteamMatchmaking_LeaveLobby", s.mm, uintptr(l))
+}
+
+func (s *steamAPI) closeSession(id uint64) {
+	ident := new([24]uint64)
+	s.call("SteamAPI_SteamNetworkingIdentity_SetSteamID64", uintptr(unsafe.Pointer(ident)), uintptr(id))
+	s.call("SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser", s.msgs, uintptr(unsafe.Pointer(ident)))
+	runtime.KeepAlive(ident)
+}
+
+func (s *steamAPI) lobbyOwner(l uint64) uint64 {
+	return uint64(s.call("SteamAPI_ISteamMatchmaking_GetLobbyOwner", s.mm, uintptr(l)))
+}
+
+func (s *steamAPI) events(peers []uint64, hosting bool) []steamEvent {
+	var out []steamEvent
+	handle := func(id int32, p uintptr) {
+		if p == 0 { // in-process: the call failed
+			if id == cbLobbyCreated {
+				out = append(out, steamEvent{kind: evLobbyCreated})
+			}
+			return
+		}
+		switch id {
+		case cbLobbyCreated:
+			res := *(*int32)(unsafe.Pointer(p))
+			l := *(*uint64)(unsafe.Pointer(p + 8))
+			out = append(out, steamEvent{kind: evLobbyCreated, lobby: l, ok: res == 1 && l != 0})
+		case cbLobbyEnter:
+			l := *(*uint64)(unsafe.Pointer(p))
+			resp := *(*uint32)(unsafe.Pointer(p + 16))
+			out = append(out, steamEvent{kind: evLobbyEntered, lobby: l, ok: resp == 1})
+		case cbGameLobbyJoinRequested:
+			out = append(out, steamEvent{kind: evLobbyInvite, lobby: *(*uint64)(unsafe.Pointer(p))})
+		case cbSessionRequest:
+			from := uint64(s.call("SteamAPI_SteamNetworkingIdentity_GetSteamID64", p))
+			ok := hosting
+			for _, q := range peers {
+				ok = ok || q == from
+			}
+			if ok {
+				s.callBool("SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser", s.msgs, p)
+			}
+		case cbSessionFailed:
+			log.Printf("steam: a connection failed")
+		}
 	}
-	return ""
+	if inProcess {
+		s.pollInProcess(handle, peers)
+	} else {
+		s.pump(handle)
+	}
+	return out
 }

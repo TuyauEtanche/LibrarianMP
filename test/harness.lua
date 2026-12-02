@@ -100,12 +100,14 @@ end
 case.BookDetached = function(self, b)
     for i, x in ipairs(self.PlacingBookInfo) do if x == b then self.PlacingBookInfo[i] = empty end end
 end
+-- Placement previews: the game's Looking shows a green preview; only EndLooking clears it.
+case.EndLooking = function(self) self.ended = (self.ended or 0) + 1 end
+case.ToggleCorrectBookCaseEffect = function() end
 case.SetPlacingBookInfo = function(self, idx, b) self.PlacingBookInfo[idx + 1] = b or empty end
 
 local spawned = {}
 local gi -- the game instance, made below
 local world = obj("World /Game/Maps/L_Library.L_Library", {
-    GetGameInstance = function() return gi end,
     SpawnActor = function(self, cls, loc)
         local a = obj(cls.__name .. "_spawn" .. (#spawned + 1), {
             SkeletalMeshComponent = { SetSkeletalMeshAsset = function() end, SetAnimInstanceClass = function() end },
@@ -179,10 +181,11 @@ function RegisterHook(path, fn)
     local prev = hooks[path]
     hooks[path] = prev and function(...) prev(...); return fn(...) end or fn
 end
-function RegisterKeyBind() end
+local keybinds = {}
+function RegisterKeyBind(key, mods, fn) keybinds[key] = fn end
 function RegisterLoadMapPostHook() end
 function ExecuteInGameThread(fn) fn() end
-Key = { F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4 }; ModifierKey = { CONTROL = 1 }
+Key = { F4 = 14, F5 = 15, F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4, F11 = 16 }; ModifierKey = { CONTROL = 1 }
 function FText(s) return s end
 function FName(s) return s end
 function StaticFindObject(path)
@@ -201,13 +204,15 @@ function StaticFindObject(path)
     return o
 end
 function FindFirstOf(n)
+    -- UWorld:GetGameInstance is not callable from Lua in the real game; the instance is found by class.
+    if n == "BP_LibrarianGameInstance_C" then return gi end
     if n == "BP_LibrarianCharacter_C" then return pawn end
     if n == "BP_BookCase_C" then return case end
     if n == "BP_GrabbingBook_C" then return books[1] end
 end
 function FindAllOf(n)
     if n == "BP_GrabbingBook_C" then return books end
-    if n == "BookCaseBase" then return { case } end
+    if n == "BookCaseBase" or n == "BP_BookCase_C" then return { case } end
 end
 os.execute = function(cmd)
     print("[harness] os.execute: " .. cmd)
@@ -240,6 +245,9 @@ local steps = {}                     -- B: per-frame movement of A's avatar whil
 local prev_av
 for f = 1, frames do
     local t = f / 30
+    -- B connects the way a player does, with the key; A connects at start (autoconnect).
+    if role == "B" and f == 2 then keybinds[Key.F5]() end
+    if role == "B" and f == 5 then keybinds[Key.F4]() end -- menu discovery must not fail with no widgets
     if role == "A" then
         pawn.loc.X = pawn.loc.X + 3          -- A walks
         -- Like the game: a picked-up book is shown in front of the player and moves with them.
@@ -348,6 +356,7 @@ for f = 1, frames do
     end
     sleep(1 / 30)
 end
+print(("[harness %s] preview cleared=%s"):format(role, tostring((case.ended or 0) > 0)))
 print(("[harness %s] placement glows on book2=%s"):format(role, table.concat(books[2].glows, ",")))
 print(("[harness %s] book2 hidden=%s loc=%d,%d,%d slot1=%s slot3=%s inserts=%d"):format(role, tostring(books[2].hidden),
     books[2].loc.X, books[2].loc.Y, books[2].loc.Z, tostring(case.PlacingBookInfo[1] == books[2]), tostring(case.PlacingBookInfo[3] == books[2]), case.inserts))

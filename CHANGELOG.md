@@ -1,5 +1,93 @@
 # Changelog
 
+## 0.3.37
+- Bridge DLL 0.3.0; the bridge exe stays 0.3.10.
+- Updates from GitHub: at start the mod looks at the latest release of TuyauEtanche/LibrarianMP.
+  When it is newer, a message in the level offers it: **Ctrl+F11** downloads the release's mod
+  zip, checks it against the release's `SHA256SUMS.txt`, saves the files it replaces in
+  `backup-<old version>/` and installs it (config.json is kept). A second message offers to
+  restart: **Ctrl+F11** again closes the game and starts it again through Steam; otherwise the new
+  version is used at the next start. `"auto_update": false` in config.json turns it off. Needs the
+  DLL (not the exe), and only releases newer than the installed version are offered.
+- Releases now include `SHA256SUMS.txt`.
+- The DLL takes all its calls through one entry point, `lmp(op, ...)` (start, stop, update_check,
+  update_apply, relaunch).
+- Test: Go test of the updater against a fake GitHub (install, kept settings, backup, refused
+  checksum); in the simulation game A's DLL is offered a newer release.
+
+## 0.3.36
+- Bridge DLL 0.2.0; the bridge exe stays 0.3.10.
+- Steam and the relay at the same time: new `"mode": "both"`, now the default (and in the shipped
+  config.json). One player hosts the session; Steam friends join it through Steam peer-to-peer and
+  everyone else through the relay, all in the same game. Players on the relay find the host by an
+  announcement it leaves in the relay room and talk to it through the relay ("tunnel" messages),
+  so the relay server needs no update. If two players start hosting at once, the one with the
+  lower Steam id keeps the session (players without Steam give way to those with it). `"steam"`
+  and `"relay"` work as before. Needs DLL 0.2.0 on every player in both mode: the installed exe
+  0.3.10 treats "both" as relay mode.
+- Inside the game, Steam mode now uses the same session code (with the relay only as fallback).
+- New config key `host_after`: seconds to look for a session before hosting (default 6-9 s).
+- Test: the two-game simulation runs twice, in relay mode and in both mode (A hosts, B joins it
+  through the relay tunnel).
+
+## 0.3.35
+- Billboard brightness: the picture was still too bright in 0.3.32/0.3.33, so the log now says
+  whether the tint was applied (read back from the material) and lists the material's parameters.
+  Diagnostic only; nothing else changes.
+
+## 0.3.34
+- Fix: the green outline that shows where a held book would go (a preview book in the slot the
+  player aims at) stayed on the shelf for a watching player after the other player placed the
+  book. The game clears it itself only when its own player places or puts away a book. Now,
+  0.3 s and 1.5 s after a book another player placed lands, the mod switches off the previews
+  (`EndLooking` on every bookcase), the matching-shelf highlight and the same-type highlight, unless
+  you hold a book yourself. The exact trigger is not proven (no trace of it yet): with the trace on
+  (Ctrl+F9) the game's `Looking`, `EndLooking` and `ToggleMeshEffectBP` calls are now logged too.
+- Ctrl+F4 writes `LibrarianMP-menu-discovery.txt` next to the game exe: the live widgets and the
+  tree of the title/main/pause menus. Press it on the title screen, to find where a "Join player"
+  button can go (read-only; no button yet).
+- Test: the fake bookcase counts `EndLooking`; both games must clear the preview.
+
+## 0.3.33
+- The network no longer starts when the game boots. Load a level, then press **Ctrl+F5**: the
+  mod connects (a friend who is hosting is joined, else you host; or the relay), and a joining
+  player's game then fetches the host's save as in 0.3.28. Nothing is fetched or loaded unless
+  you connect. `"autoconnect": true` in config.json brings back the old connect-at-boot. (The mod
+  only runs once a level is loaded, so the key works inside a level, not on the title screen.)
+- Fix (0.3.28): a host answered "no game loaded" to a joiner asking for its save, because the game
+  instance could not be reached through the world. It is now also looked up by class.
+- Test: game B connects with the key, game A with `autoconnect`; the fake world has no
+  `GetGameInstance`, as in the real game.
+
+## 0.3.32
+- Billboard pictures were far too bright (the 3D-widget material is unlit, so a white suit glowed
+  white). They are now drawn at 40% brightness by default. Set `"billboard_brightness"` in
+  config.json for all pictures, or `"brightness"` on a model definition for one (1 = as before).
+
+## 0.3.31
+- Bridge DLL 0.1.0 (new); the bridge exe stays 0.3.10.
+- The network bridge can now run inside the game as a DLL, `bridge/LibrarianMP-Net-0.1.0.dll`,
+  loaded by the mod as a Lua C module (as the Archipelago mod loads lua-apclientpp.dll). No
+  separate program is started, so Windows Smart App Control's block on new unsigned exes no
+  longer stops multiplayer, unless it blocks the DLL too. The DLL is the same Go bridge code, with
+  Lua 5.4.7 (the version UE4SS embeds) linked in because UE4SS exports no Lua API.
+- New config key `net`: `"auto"` (default) loads the DLL and falls back to the exe
+  `LibrarianMP-Bridge-0.3.10.exe` when the DLL is missing or Windows refuses to load it; `"dll"`
+  or `"exe"` force one. The UE4SS log says which one started; Ctrl+F8 shows it too.
+- Inside the game, Steam mode leaves Steam's callbacks to the game: lobby results are polled and
+  sessions accepted for the lobby's members. Steam's "Join game" from the friends list is not seen
+  in DLL mode (friends' sessions are still found and joined automatically).
+- The exe's behaviour is unchanged, so it keeps version 0.3.10 and the copy Smart App Control
+  already allows.
+- Tests: simulated game A now runs under lua5.4 with the bridge loaded in-process (built as a
+  Linux .so) against game B with the exe; a Go test checks a reload or quit ends the in-process
+  run without closing the game. `scripts/build.sh` builds the DLL with MinGW-w64.
+
+## 0.3.30
+- Billboard pictures were shown a quarter turn counter-clockwise: the default orientation is now 3
+  (a quarter turn clockwise from before). A model can still set its own `orient` (0-7), and Ctrl+F6
+  still cycles it in game.
+
 ## 0.3.29
 - Fix (0.3.23): books another player shelved still didn't glow. The 0.3.27 trace showed why: the
   game calls the book's `Correct` inside InsertBook, which only records the verdict; the glow

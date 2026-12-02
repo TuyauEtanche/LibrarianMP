@@ -9,17 +9,22 @@
 --   * other players are drawn with a model of your choice: the game's body, a picture that faces
 --     you (billboard) or any mesh (see "player models"); Ctrl+F6 turns billboard pictures;
 --   * Ctrl+F7 writes discovery.txt (the game's book/bookcase classes) for the next version;
+--   * Ctrl+F5 connects to the others (the network is not started at boot): joins a friend who is
+--     hosting, else hosts; then the host's save is fetched and loaded;
 --   * Ctrl+F8 writes the connection status to the UE4SS log.
 --
--- Networking is done by LibrarianMP-Bridge.exe, which this mod starts; the two talk through files
--- in Mods/LibrarianMP/ipc. By default it uses Steam peer-to-peer (friends join whoever is hosting,
+-- Networking is done by the bridge: LibrarianMP-Net.dll loaded into the game (no separate program,
+-- since Smart App Control blocks new unsigned exes), or else LibrarianMP-Bridge.exe, which this mod
+-- starts. Either way the two talk through files in Mods/LibrarianMP/ipc. By default it uses Steam peer-to-peer (friends join whoever is hosting,
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.29"
+local VERSION = "0.3.37"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
+-- The bridge as a DLL loaded into the game (bridge/dll.go), with its own version too.
+local NET_VERSION = "0.3.0"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -35,7 +40,8 @@ local function log(msg) print(("[%s] %s\n"):format(MOD, tostring(msg))) end
 -- ------------------------------------------------------------------ config
 local DEFAULTS = {
     server = "", tls = false, password = "", room = "library", name = "",
-    mode = "steam",          -- "steam": Steam peer-to-peer, relay servers as fallback; "relay": relay only
+    mode = "both",           -- "both": Steam friends and relay players in one session; "steam": Steam
+                             -- peer-to-peer, relay as fallback; "relay": relay only
     servers = nil,           -- list of { server = "host:port", tls = bool }, tried in order
     sync_books = true,       -- send/apply book pick-ups and put-downs
     real_shelving = true,    -- shelve other players' books with the game's own InsertBook (counts progress)
@@ -54,6 +60,9 @@ local DEFAULTS = {
     interp_delay = 0.15,     -- seconds remote players and falling books are shown behind, to smooth them
     log_messages = false,    -- log every network message (debugging)
     trace = false,           -- write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it in game)
+    net = "auto",            -- the bridge: "dll" (inside the game), "exe" (separate program), "auto" (dll, else exe)
+    autoconnect = false,     -- true: connect when the game starts; false: only when you press Ctrl+F5 in a level
+    auto_update = true,      -- look for a newer release on GitHub at start and offer it (Ctrl+F11)
     save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
     coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into
 }
@@ -70,7 +79,7 @@ end
 
 -- ------------------------------------------------------------------ state
 local S = {
-    net = "starting", net_msg = "", my_id = nil,
+    net = "off", net_msg = "", my_id = nil, started = false,
     peers = {},          -- id -> { name=, pose=, cur=, actor=, tag=, map=, last=os.clock() }
     world_key = nil,     -- changes when a new world loads: every cached object is dropped then
     map = "",
@@ -89,7 +98,7 @@ local S = {
     carried = {},        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
     flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
     pending = {},        -- book messages waiting for a world to apply into
-    want_dump = false, want_status = false, want_trace = false, want_mark = false,
+    want_dump = false, want_status = false, want_trace = false, want_mark = false, want_update = false,
     watch = {},          -- book full name -> { b=, till= }: books the trace follows
     clock = 0,
     -- Save sync (kept across level loads): phase nil | "ask" | "receiving" | "loading" | "done".
@@ -220,25 +229,68 @@ local function track_sample(tr)
 end
 
 -- ------------------------------------------------------------------ bridge start
+-- Windows paths for the bridge (left alone off Windows, in tests).
+local function native(path)
+    if package.config:sub(1, 1) ~= "\\" then return path end
+    return (path:gsub("/", "\\"))
+end
+
+-- The bridge DLL as a Lua function lmp(op, ...) (see bridge/dll.go), loaded once; nil, why when it
+-- is missing or Windows refuses it (Smart App Control).
+local net_lib_fn, net_lib_err
+local function net_lib()
+    if net_lib_fn or net_lib_err then return net_lib_fn, net_lib_err end
+    local lib = cfg.net_lib or native(ROOT .. "/bridge/LibrarianMP-Net-" .. NET_VERSION .. ".dll")
+    local f = io.open(lib, "rb")
+    if not f then net_lib_err = "not found: " .. lib; return nil, net_lib_err end
+    f:close()
+    local open, err = package.loadlib(lib, "luaopen_lmpnet")
+    if not open then net_lib_err = "could not be loaded (" .. tostring(err) .. ")" end
+    net_lib_fn = open
+    return net_lib_fn, net_lib_err
+end
+
 local function start_bridge()
     math.randomseed(os.time())
     local session = ("%d-%06d"):format(os.time(), math.random(0, 999999))
+    S.net = "starting"
     local ok, err = ipc.init(ROOT .. "/ipc", session)
     if not ok then log("IPC init failed: " .. tostring(err)); S.net = "error"; return end
     if cfg.mode == "relay" and (cfg.server or "") == "" and type(cfg.servers) ~= "table" then
         S.net, S.net_msg = "error", "set \"servers\" in Mods/LibrarianMP/config.json"
         log(S.net_msg); return
     end
-    -- Versioned name: a running game keeps the old exe locked, so updates never need to overwrite it.
-    local exe = (ROOT .. "/bridge/LibrarianMP-Bridge-" .. BRIDGE_VERSION .. ".exe"):gsub("/", "\\")
-    local cmd = ('start "" "%s" "%s" "%s" "%s"'):format(exe, (ROOT .. "/ipc"):gsub("/", "\\"), session,
-        (ROOT .. "/config.json"):gsub("/", "\\"))
-    local launched = pcall(function() os.execute(cmd) end)
+    local ipc_dir, cfg_path = native(ROOT .. "/ipc"), native(ROOT .. "/config.json")
+    local how, launched = nil, false
+    if cfg.net ~= "exe" then
+        -- Versioned name: a running game keeps the loaded DLL locked, so updates never overwrite it.
+        local open, err = net_lib()
+        if open then
+            local ok, r = pcall(open, "start", ipc_dir, session, cfg_path)
+            launched = ok and r == 0
+            how = "dll " .. NET_VERSION
+            if not launched then log("bridge DLL did not start: " .. tostring(r)) end
+        else
+            -- Smart App Control or antivirus refusing the DLL ends up here.
+            log("bridge DLL " .. tostring(err) .. (cfg.net == "dll" and "" or ", starting the exe"))
+        end
+        if not launched and cfg.net == "dll" then how = how or ("dll " .. NET_VERSION) end
+    end
+    if not launched and cfg.net ~= "dll" then
+        -- Versioned name: a running game keeps the old exe locked, so updates never need to overwrite it.
+        local exe = native(ROOT .. "/bridge/LibrarianMP-Bridge-" .. BRIDGE_VERSION .. ".exe")
+        local cmd = ('start "" "%s" "%s" "%s" "%s"'):format(exe, ipc_dir, session, cfg_path)
+        launched = pcall(function() os.execute(cmd) end)
+        how = "exe " .. BRIDGE_VERSION
+    end
+    S.bridge = how
+    S.started = launched
+    S.save.wanted = true
     local list = {}
     for _, e in ipairs(type(cfg.servers) == "table" and cfg.servers or {}) do list[#list + 1] = tostring(e.server) end
     if #list == 0 then list[1] = tostring(cfg.server) end
-    log(("v%s: bridge " .. BRIDGE_VERSION .. " %s (session %s, mode %s, relay %s, room %s, name %s)")
-        :format(VERSION, launched and "started" or "FAILED to start", session, tostring(cfg.mode),
+    log(("v%s: bridge %s %s (session %s, mode %s, relay %s, room %s, name %s)")
+        :format(VERSION, tostring(how), launched and "started" or "FAILED to start", session, tostring(cfg.mode),
             table.concat(list, ", "), cfg.room, cfg.name))
 end
 
@@ -317,10 +369,12 @@ end
 -- How another player is drawn. A model is a name, looked up in config "models" and then in the
 -- built-in list below. Types:
 --   { type = "3d" }  the game's character mesh, or the stand-in body when the pawn has none
---   { type = "billboard", image = "file.png", height = 180, z = 0, orient = 0 }
+--   { type = "billboard", image = "file.png", height = 180, z = 0, orient = 3, brightness = 0.4 }
 --       a picture (in Mods/LibrarianMP/models) standing on the floor and always turned to you;
 --       height in cm (width follows the picture), z raises it, orient 0-7 if it shows rotated or
 --       mirrored (Ctrl+F6 cycles it in game to find the right one)
+--       brightness 0-1+ scales the picture (it is unlit, so 1 glows; default config
+--       billboard_brightness, else 0.4)
 --   { type = "mesh", mesh = "/Game/Path/SM_Thing.SM_Thing", scale = { X = 1, Y = 1, Z = 1 }, z = 0, yaw = 0 }
 --       any static mesh the game has loaded or can load
 -- A name with no definition but a picture Mods/LibrarianMP/models/<name>.png is a 180 cm billboard
@@ -374,6 +428,9 @@ local BB_MATERIALS = {
 }
 -- The plane faces +Z. Each orientation turns it to face the actor's +X (toward you) with the
 -- plane's X axis up, down, left or right; 4-7 are the same mirrored.
+-- Orientation a picture gets without "orient": 3 is the plane turned a quarter clockwise from 0,
+-- which is how the engine plane's texture runs (checked in game 2026-12-02).
+local BB_DEFAULT_ORIENT = 3
 local BB_ORIENT = { { 90, 0, 180 }, { -90, 0, 0 }, { 0, 90, -90 }, { 0, -90, 90 } }
 
 local function game_dir()
@@ -425,7 +482,30 @@ local function make_billboard(world, loc, peer, def)
         assert(valid(mid), "no material instance")
         mid:SetTextureParameterValue(FName(param), tex)
         pcall(function() mid:SetScalarParameterValue(FName("OpacityFromTexture"), 1) end)
-        pcall(function() mid:SetVectorParameterValue(FName("TintColorAndOpacity"), { R = 1, G = 1, B = 1, A = 1 }) end)
+        -- The 3D-widget material is unlit, so the picture glows at full strength; the tint scales it.
+        local br = tonumber(def.brightness) or tonumber(cfg.billboard_brightness) or 0.4
+        local tint_ok, tint_err = pcall(function() mid:SetVectorParameterValue(FName("TintColorAndOpacity"), { R = br, G = br, B = br, A = 1 }) end)
+        -- Read it back and list the material's parameters, so the UE4SS log shows whether the tint took.
+        local rb
+        pcall(function()
+            local c = mid:K2_GetVectorParameterValue(FName("TintColorAndOpacity"))
+            rb = ("%.2f,%.2f,%.2f,%.2f"):format(c.R, c.G, c.B, c.A)
+        end)
+        local names = {}
+        pcall(function()
+            mid.VectorParameterValues:ForEach(function(_, v)
+                local n; pcall(function() n = v:get().ParameterInfo.Name:ToString() end)
+                names[#names + 1] = "vec:" .. tostring(n)
+            end)
+        end)
+        pcall(function()
+            mid.ScalarParameterValues:ForEach(function(_, v)
+                local n; pcall(function() n = v:get().ParameterInfo.Name:ToString() end)
+                names[#names + 1] = "scalar:" .. tostring(n)
+            end)
+        end)
+        log(("billboard tint %.2f: set %s%s, reads back %s; material params: %s"):format(br, tint_ok and "ok" or "FAILED",
+            tint_ok and "" or (" (" .. tostring(tint_err) .. ")"), tostring(rb), #names > 0 and table.concat(names, ", ") or "none listed"))
         peer.bb_tex = tex -- keep a hold of it while the avatar lives
     end)
     pcall(function() a:SetActorEnableCollision(false) end)
@@ -434,7 +514,7 @@ local function make_billboard(world, loc, peer, def)
         return nil, "material setup failed: " .. tostring(err)
     end
     local H = tonumber(def.height) or 180
-    peer.bb = { H = H, W = H * w / h, orient = tonumber(def.orient) or 0, z = tonumber(def.z) or 0 }
+    peer.bb = { H = H, W = H * w / h, orient = tonumber(def.orient) or BB_DEFAULT_ORIENT, z = tonumber(def.z) or 0 }
     log(("billboard for %s: %s (%dx%d, %s)"):format(peer.name, def.image, w, h, mat_path:match("([^%.]+)$")))
     return a
 end
@@ -806,13 +886,13 @@ local BOOK_BP = "/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBo
 local BOOK_FNS = { "SetActorVisible", "SetSimulate", "GrabFromPlayer", "HoldCancel", "DetachActor", "Cancel",
                    "AddImpulse", "MoveToSpaceArea", "SpawnBehindPlayer", "TeleportEffect", "SetBookInfo", "RefreshInfo",
                    "MoveToBookCase", "ToBookCase__FinishedFunc", "Correct", "CorrectEffect__FinishedFunc",
-                   "ToggleSameTypeEffect", "MoveToCaseWithSkill", "GrabFromSkill",
+                   "ToggleSameTypeEffect", "ToggleMeshEffectBP", "MoveToCaseWithSkill", "GrabFromSkill",
                    "BezierCurveMove__FinishedFunc", "GoToPath__FinishedFunc", "ToCenterPoint__FinishedFunc",
                    "RotateFromCenter__FinishedFunc" }
 -- Shelving: how the game animates a book into its slot is what a shelving from another player
 -- must reproduce.
 local CASE_FNS = { "InsertBook", "BookDetached", "SetPlacingBookInfo", "BookDonePlace_Event", "BackToCorrectPlace",
-                   "ToggleCorrectBookCaseEffect", "Shelve", "ReturnBookToCase" }
+                   "ToggleCorrectBookCaseEffect", "Shelve", "ReturnBookToCase", "Looking", "EndLooking" }
 -- Spells (Auto-Shelving): which of these the game calls, and in what order with the book calls.
 local CHAR_FNS = { "AutoShelve", "TryExecuteSkillBySlot", "MajorSkillUsed", "FinalSkillUsed" }
 local HISM_FNS = { "UpdateInstance", "UpdateWPO", "SetCustomData" }
@@ -983,6 +1063,34 @@ local function play_glow(b, sh)
         return
     end
     S.glowcheck[n] = { b = b, t = S.clock, pose = pose }
+end
+
+--- The game shows where a held book would go (a green preview book in the slot the player aims
+--- at, "Looking"/"EndLooking" on the bookcase; also the matching-shelf and same-type highlights)
+--- and clears it when the book is placed or put away. For a book another player places here that
+--- never happens, and the green preview stayed on the shelf. After each such placement, switch
+--- all of these off, unless I hold a book myself (then they are mine and right).
+local function schedule_clear()
+    S.clear_at = { S.clock + 0.3, S.clock + 1.5 }
+end
+
+local function clear_highlights(pawn)
+    if #bag_items(pawn) > 0 then return end
+    local nc, nb = 0, 0
+    for _, c in pairs(FindAllOf("BP_BookCase_C") or {}) do
+        if valid(c) then
+            pcall(function() c:EndLooking() end)
+            pcall(function() c:ToggleCorrectBookCaseEffect(false) end)
+            nc = nc + 1
+        end
+    end
+    for _, b in pairs(FindAllOf("BP_GrabbingBook_C") or {}) do
+        if valid(b) then
+            pcall(function() b:ToggleSameTypeEffect(false) end)
+            nb = nb + 1
+        end
+    end
+    trace(("cleared placement highlights on %d bookcases, %d books"):format(nc, nb))
 end
 
 --- 0.2 s after starting a glow, check its timeline runs; if not, try the game's animation end.
@@ -1193,6 +1301,7 @@ local function shelve_tick()
                 pcall(function() b:SetSimulate(false) end)
                 trace("shelving done by the mod: " .. short(n))
                 play_glow(b, sh)
+                schedule_clear()
             end
         else
             local t = sh.target
@@ -1211,9 +1320,11 @@ local function shelve_tick()
                     pcall(function() b:SetSimulate(false) end)
                     trace(("shelving: %s ended at %s, not in its slot: moved it there"):format(short(n), now and fmt3(now) or "?"))
                     play_glow(b, sh)
+                    schedule_clear()
                 else
                     trace("shelving: the game's animation put " .. short(n) .. " in its slot")
                     play_glow(b, sh) -- no-op if the game's own animation end played it
+                    schedule_clear()
                 end
             end
         end
@@ -1568,6 +1679,12 @@ local function game_instance(pawn)
     local gi
     pcall(function() gi = pawn:GetWorld():GetGameInstance() end)
     if valid(gi) then return gi end
+    -- UWorld:GetGameInstance is not always reachable from Lua (the 0.3.28 host answered "no game
+    -- loaded"); look the instance up by class, as the save dump does.
+    for _, cls in ipairs({ "BP_LibrarianGameInstance_C", "LibrarianGameInstanceBase" }) do
+        pcall(function() gi = FindFirstOf(cls) end)
+        if valid(gi) then return gi end
+    end
     return nil
 end
 
@@ -1705,7 +1822,7 @@ local function save_tick(pawn)
     if sv.out and S.clock >= sv.out.t then save_send_files(pawn) end
     if savesync.sending() then savesync.tick(send) end
     if not cfg.save_sync or sv.phase == "done" or sv.phase == "loading" then return end
-    if not S.my_id or S.net ~= "connected" then return end
+    if not sv.wanted or not S.my_id or S.net ~= "connected" then return end
     -- Only a joiner asks: the host is the lowest id in the room.
     local host = nil
     for id in pairs(S.peers) do if type(id) == "number" and (not host or id < host) then host = id end end
@@ -1910,13 +2027,147 @@ local function save_dump(pawn)
     log(("save discovery written to LibrarianMP-save-discovery.txt (%d lines)"):format(#out))
 end
 
+-- A short message on screen (game thread only).
+local function notify_net(text)
+    log("connect: " .. text)
+    pcall(function()
+        local gm = FindFirstOf("LibrarianGameMode")
+        if valid(gm) then gm:ShowNotification(FText("LibrarianMP: " .. text), 4.0) end
+    end)
+end
+
+-- ------------------------------------------------------------------ updater
+-- At start the DLL looks for a newer GitHub release (bridge/update.go) and writes its progress to
+-- update/state.json. In a level the player is asked: Ctrl+F11 installs it (the files the release
+-- replaces go to backup-<version>/; config.json is kept), then Ctrl+F11 again restarts the game
+-- through Steam. Not restarting is fine: the next start uses the new version.
+local UPD = { state = nil, version = nil, shown = nil, shown_n = 0, shown_t = -1e9, read_t = -1e9 }
+
+local function update_start()
+    if cfg.auto_update == false or cfg.net == "exe" then return end
+    local lmp, err = net_lib()
+    if not lmp then log("update check skipped: bridge DLL " .. tostring(err)); return end
+    local ok, r = pcall(lmp, "update_check", ROOT, VERSION, cfg.update_url or "")
+    if ok and r == 0 then UPD.state = "checking" else log("update check did not start: " .. tostring(r)) end
+end
+
+local UPDATE_TEXT = {
+    available = "version %s is available: press Ctrl+F11 to install it",
+    downloading = "downloading version %s...",
+    ready = "version %s is installed: press Ctrl+F11 to restart the game now (or it is used next time)",
+}
+
+-- Called from the tick: follows the updater and shows its prompts (a few times, a minute apart).
+local function update_poll(now)
+    if not UPD.state or now - UPD.read_t < 1 then return end
+    UPD.read_t = now
+    local f = io.open(ROOT .. "/update/state.json", "r")
+    local st = f and json.decode(f:read("a") or "") or nil
+    if f then f:close() end
+    if type(st) ~= "table" or type(st.state) ~= "string" then return end
+    if st.state ~= UPD.state then
+        local was = UPD.state
+        UPD.state, UPD.version = st.state, st.version
+        log(("update: %s %s %s"):format(st.state, tostring(st.version or ""), tostring(st.msg or "")))
+        if st.state == "error" and was == "downloading" then notify_net("the update failed: " .. tostring(st.msg)) end
+    end
+    local text = UPDATE_TEXT[UPD.state]
+    if not text then return end
+    if UPD.shown ~= UPD.state then UPD.shown, UPD.shown_n, UPD.shown_t = UPD.state, 0, -1e9 end
+    if UPD.state ~= "downloading" and UPD.shown_n < 3 and now - UPD.shown_t >= 60 then
+        UPD.shown_n, UPD.shown_t = UPD.shown_n + 1, now
+        notify_net(text:format(tostring(UPD.version)))
+    elseif UPD.state == "downloading" and UPD.shown_n == 0 then
+        UPD.shown_n = 1
+        notify_net(text:format(tostring(UPD.version)))
+    end
+end
+
+-- Ctrl+F11, on the game thread.
+local function update_key(pawn)
+    local lmp = net_lib()
+    if not lmp then return end
+    if UPD.state == "available" then
+        local ok, r = pcall(lmp, "update_apply")
+        if ok and r == 0 then UPD.state, UPD.shown = "downloading", nil; UPD.read_t = -1e9 end
+    elseif UPD.state == "ready" then
+        local ok, r = pcall(lmp, "relaunch")
+        log("update: restarting the game (relaunch " .. tostring(r) .. ")")
+        if ok and r == 0 then
+            pcall(function()
+                local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+                local pc = pawn.Controller
+                if valid(ksl) then ksl:QuitGame(pawn, valid(pc) and pc or nil, 0, false) end
+            end)
+        else
+            notify_net("restart the game yourself to use version " .. tostring(UPD.version))
+        end
+    end
+end
+
+-- Menu discovery (Ctrl+F4, press it on the title screen or with the pause menu open): lists the live
+-- widgets and the tree of the menu-like ones, to find where a "Join player" button can go.
+-- Read-only; it runs on the game thread (ExecuteInGameThread), since the character's tick does not
+-- run on the title screen.
+local function widget_tree(out, w, depth, seen)
+    if depth > 8 or not valid(w) or seen[w] then return end
+    seen[w] = true
+    local cname, label = "?", ""
+    pcall(function() cname = w:GetClass():GetFName():ToString() end)
+    pcall(function() label = (" text=%q"):format(w:GetText():ToString()) end)
+    local vis = ""
+    pcall(function() vis = " vis=" .. tostring(w:GetVisibility()) end)
+    out[#out + 1] = ("%s%s [%s]%s%s"):format(("  "):rep(depth), tostring(full_name(w)):match("([^%.:]+)$") or "?", cname, label, vis)
+    local n = 0
+    pcall(function() n = w:GetChildrenCount() end)
+    for i = 0, math.min(n, 40) - 1 do
+        local c; pcall(function() c = w:GetChildAt(i) end)
+        widget_tree(out, c, depth + 1, seen)
+    end
+    pcall(function()
+        local inner = w.WidgetTree
+        if valid(inner) and valid(inner.RootWidget) then widget_tree(out, inner.RootWidget, depth + 1, seen) end
+    end)
+    pcall(function()
+        local content = w:GetContent()
+        if valid(content) then widget_tree(out, content, depth + 1, seen) end
+    end)
+end
+
+local function menu_dump()
+    local out = { "LibrarianMP " .. VERSION .. " menu discovery " .. os.date() }
+    local all = FindAllOf("UserWidget") or {}
+    out[#out + 1] = ("## %d live widgets"):format(#all)
+    local menus = {}
+    for _, w in pairs(all) do
+        if valid(w) then
+            local cname = "?"; pcall(function() cname = w:GetClass():GetFName():ToString() end)
+            local shown = "?"; pcall(function() shown = tostring(w:IsInViewport()) end)
+            out[#out + 1] = ("%s [%s] inViewport=%s"):format(tostring(full_name(w)), cname, shown)
+            local lc = cname:lower()
+            if lc:find("title", 1, true) or lc:find("menu", 1, true) or lc:find("main", 1, true) or lc:find("pause", 1, true) then
+                menus[#menus + 1] = w
+            end
+        end
+    end
+    for _, w in ipairs(menus) do
+        out[#out + 1] = "## tree of " .. tostring(full_name(w))
+        widget_tree(out, w, 0, {})
+        local c; pcall(function() c = w:GetClass() end)
+        if valid(c) then dump_class(out, c, "class of " .. tostring(full_name(w))) end
+    end
+    local f = io.open("LibrarianMP-menu-discovery.txt", "w")
+    if f then f:write(table.concat(out, "\n")); f:close() end
+    log(("menu discovery written to LibrarianMP-menu-discovery.txt (%d lines)"):format(#out))
+end
+
 local function status_report()
     local names = {}
     for id, p in pairs(S.peers) do
         names[#names + 1] = ("#%s %s%s"):format(tostring(id), tostring(p.name),
             (p.map and p.map ~= S.map) and " (other map)" or "")
     end
-    log(("status v%s: %s %s | me #%s | map %s | peers: %s"):format(VERSION, S.net, S.net_msg,
+    log(("status v%s (bridge %s): %s %s | me #%s | map %s | peers: %s"):format(VERSION, tostring(S.bridge), S.net, S.net_msg,
         tostring(S.my_id), S.map, #names > 0 and table.concat(names, ", ") or "none"))
 end
 
@@ -1941,8 +2192,22 @@ local function tick(pawn, dt)
         log("world: " .. S.map)
     end
 
+    update_poll(S.clock)
+    if S.want_update then S.want_update = false; update_key(pawn) end
+
     -- Network in.
-    for _, m in ipairs(ipc.poll()) do
+    if S.want_connect then
+        S.want_connect = false
+        if S.started then
+            notify_net("already connecting or connected (" .. tostring(S.net) .. ")")
+        else
+            notify_net("connecting to the other players...")
+            S.save.phase, S.save.tries = nil, 0
+            start_bridge()
+            if not S.started then notify_net("could not start the network (see UE4SS.log)") end
+        end
+    end
+    for _, m in ipairs(S.started and ipc.poll() or {}) do
         local ok, err = pcall(handle, pawn, m)
         if not ok then log("message error: " .. tostring(err)) end
     end
@@ -2066,6 +2331,11 @@ local function tick(pawn, dt)
     if next(S.landing) then pcall(land_tick) end
     if next(S.shelving) then pcall(shelve_tick) end
     if next(S.glowcheck) then pcall(glow_tick) end
+    if S.clear_at and S.clock >= S.clear_at[1] then
+        table.remove(S.clear_at, 1)
+        if #S.clear_at == 0 then S.clear_at = nil end
+        pcall(clear_highlights, pawn)
+    end
 
     -- The bookcase blueprint loads with the library map; hook it from outside this tick.
     if not shelf_hooked and not shelf_hook_asked and valid(StaticFindObject(CASE_BP)) then
@@ -2201,11 +2471,16 @@ pcall(function()
     end)
 end)
 
+RegisterKeyBind(Key.F5, { ModifierKey.CONTROL }, function() S.want_connect = true end)
+RegisterKeyBind(Key.F4, { ModifierKey.CONTROL }, function()
+    ExecuteInGameThread(function() local ok, err = pcall(menu_dump); if not ok then log("menu discovery failed: " .. tostring(err)) end end)
+end)
 RegisterKeyBind(Key.F6, { ModifierKey.CONTROL }, function() S.want_orient = true end)
 RegisterKeyBind(Key.F7, { ModifierKey.CONTROL }, function() S.want_dump = true end)
 RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function() S.want_status = true end)
 RegisterKeyBind(Key.F9, { ModifierKey.CONTROL }, function() S.want_trace = true end)
 RegisterKeyBind(Key.F10, { ModifierKey.CONTROL }, function() S.want_mark = true end)
+pcall(function() RegisterKeyBind(Key.F11, { ModifierKey.CONTROL }, function() S.want_update = true end) end)
 -- Tracing from the start: "trace": true in config.json, or a file Mods/LibrarianMP/trace-on.txt
 -- (easy to add and delete while testing, without touching the config).
 local function trace_marker()
@@ -2215,6 +2490,7 @@ local function trace_marker()
 end
 if cfg.trace or trace_marker() then S.want_trace = true end
 
-start_bridge()
+update_start()
+if cfg.autoconnect then start_bridge() else log("v" .. VERSION .. ": not connected; press Ctrl+F5 in a level to connect") end
 -- Late-loaded mod (hot reload): the character may already exist.
 pcall(function() if valid(FindFirstOf("BP_LibrarianCharacter_C")) then ExecuteInGameThread(hook_tick) end end)
