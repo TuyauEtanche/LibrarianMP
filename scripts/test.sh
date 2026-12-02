@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 (cd bridge && go test ./...)
 command -v luatex >/dev/null || { echo "luatex not found: skipping the game simulation"; exit 0; }
+luatex --luaonly test/savesync_test.lua mod/LibrarianMP/Scripts
 T=$(mktemp -d); trap 'pkill -f "$T/" 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $T" || rm -rf "$T"' EXIT
 (cd bridge && go build -o "$T/bridge" .); (cd relay && go build -o "$T/relay" .)
 LMP_PASSWORD=pw "$T/relay" -addr 127.0.0.1:17999 > "$T/relay.log" 2>&1 &
@@ -50,6 +51,14 @@ for k in 4 5; do m=$(echo "$line" | sed -n "s/.*book$k slot=[a-z]* at=[-0-9,]* m
 line=$(grep "harness B\] billboard" "$T/B.out" || true); echo "$line"
 case "$line" in *"tex=testpic.png mesh=Plane scale=1.8,0.9 "*"z=90") ;; *) fail=1 ;; esac
 grep -q "billboard for" "$T/A.out" && { echo "A drew a billboard it was not asked for"; fail=1; }
+# Save sync: the player who joined second loads the other's save into slot 30, after backing up its own.
+a=$(grep "harness A\] save sync" "$T/A.out" || true); b=$(grep "harness B\] save sync" "$T/B.out" || true); echo "$a"; echo "$b"
+ok=0
+case "$a|$b" in
+  *"A] save sync: coop=GAME-B| size=140000 slot=SLOT-B backup=OWN-A opened=L_Library next=30"*"B] save sync: coop=none"*) ok=1 ;;
+  *"A] save sync: coop=none"*"B] save sync: coop=GAME-A| size=140000 slot=SLOT-A backup=OWN-B opened=L_Library next=30"*) ok=1 ;;
+esac
+[ $ok = 1 ] || fail=1
 n=$(grep -c "mesh=" "$T/B/LibrarianMP-trace.log" 2>/dev/null || echo 0); echo "trace lines with book state on B: $n"
 [ "$n" -ge 20 ] || fail=1
 [ $fail = 0 ] && echo "game simulation: OK" || { echo "game simulation: FAILED"; exit 1; }

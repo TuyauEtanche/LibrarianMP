@@ -16,7 +16,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.28"
+local VERSION = "0.3.29"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -24,6 +24,7 @@ local MOD = "LibrarianMP"
 
 local json = require("json")
 local ipc = require("ipc")
+local savesync = require("savesync")
 
 local ROOT = "Mods/LibrarianMP"
 local CHAR_BP = "/Game/Librarian/Blueprints/Character/BP_LibrarianCharacter.BP_LibrarianCharacter_C"
@@ -53,6 +54,8 @@ local DEFAULTS = {
     interp_delay = 0.15,     -- seconds remote players and falling books are shown behind, to smooth them
     log_messages = false,    -- log every network message (debugging)
     trace = false,           -- write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it in game)
+    save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
+    coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into
 }
 local cfg = {}
 do
@@ -89,6 +92,8 @@ local S = {
     want_dump = false, want_status = false, want_trace = false, want_mark = false,
     watch = {},          -- book full name -> { b=, till= }: books the trace follows
     clock = 0,
+    -- Save sync (kept across level loads): phase nil | "ask" | "receiving" | "loading" | "done".
+    save = { phase = nil, asked_t = nil, tries = 0, host = nil, pct = 0, out = nil },
 }
 
 -- ------------------------------------------------------------------ helpers
@@ -1299,6 +1304,8 @@ end
 
 --- Send a book's state, skipping exact repeats (the shelve hook and the settle check both report).
 local function send_book(m)
+    -- Until the host's save is loaded here, my books are not the shared ones: keep them to myself.
+    if S.save.phase == "ask" or S.save.phase == "receiving" or S.save.phase == "loading" then return end
     S.sent_state = S.sent_state or {}
     local sig = table.concat({ m.st, tostring(m.case), tostring(m.idx),
         (m.st == "placed" or m.st == "fly" or m.st == "carry") and table.concat({ tostring(m.x), tostring(m.y), tostring(m.z),
@@ -1544,6 +1551,204 @@ local function peer(id, name)
     return p
 end
 
+-- ------------------------------------------------------------------ save sync
+-- A joiner asks the host (the lowest player id: the Steam host is #1) for its save. The host saves
+-- its current game into its newest autosave slot (the game rotates those anyway, so no manual
+-- save is touched), then sends that slot's two files. The joiner backs up its own saves to
+-- Mods/LibrarianMP/save-backups/<date>, writes the host's files into its co-op slot (coop_slot),
+-- and loads that slot. Once per game session; book events are held back until then.
+local SAVE_PATH_FOLDER, SAVE_PATH_GAMEDATA, SAVE_PATH_SLOTDATA = 0, 1, 2
+
+local function saves_dir()
+    local la = os.getenv("LOCALAPPDATA")
+    return la and (la:gsub("\\", "/") .. "/Librarian/Saved/SaveGames") or nil
+end
+
+local function game_instance(pawn)
+    local gi
+    pcall(function() gi = pawn:GetWorld():GetGameInstance() end)
+    if valid(gi) then return gi end
+    return nil
+end
+
+local function notify(text)
+    log("save sync: " .. text)
+    pcall(function()
+        local gm = FindFirstOf("LibrarianGameMode")
+        if valid(gm) then gm:ShowNotification(FText("LibrarianMP: " .. text), 4.0) end
+    end)
+end
+
+-- Folder of a slot, as an absolute path. Asks the game (GetSaveDataPath) and falls back to the
+-- layout seen on disk (Map01/Save01, Map01/AutoSave01).
+local function slot_folder(gi, map, slot, auto)
+    local base = saves_dir()
+    local got
+    pcall(function()
+        local r = gi:GetSaveDataPath(map, slot, SAVE_PATH_GAMEDATA, auto)
+        got = type(r) == "string" and r or r:ToString()
+    end)
+    if type(got) == "string" and got ~= "" then
+        got = got:gsub("\\", "/")
+        local dir = got:match("^(.*)/[^/]*$") or got
+        if dir:match("^%a:/") then return dir, got end
+        local rel = dir:match("SaveGames/(.*)$") or dir
+        if base then return base .. "/" .. rel, got end
+    end
+    if not base then return nil, got end
+    return ("%s/Map%02d/%s%02d"):format(base, map, auto and "AutoSave" or "Save", slot), got
+end
+
+local function read_slot(dir)
+    local g = savesync.read_file(dir .. "/GameData.sav")
+    local sd = savesync.read_file(dir .. "/SlotData.sav")
+    if not g or not sd then return nil end
+    return { { name = "GameData.sav", data = g }, { name = "SlotData.sav", data = sd } }
+end
+
+-- Host: a player asked for the save. Save now, read the files a moment later (save_tick).
+local function save_request(pawn, from)
+    local gi = game_instance(pawn)
+    if not gi then send({ t = "savefail", to = from, msg = "host has no game loaded" }); return end
+    local map, slot = 1, nil
+    pcall(function() map = gi.SelectedLevel end)
+    pcall(function()
+        local info = gi:ScanAutoSaveSlots()
+        slot = info.NewestSlot
+        if type(slot) ~= "number" or slot < 0 then slot = info.FirstEmptySlot end
+    end)
+    if type(slot) == "number" and slot >= 0 then
+        local ok, err = pcall(function() gi:SaveGameData(slot, true) end)
+        log(("save sync: #%s asked for the save; saved autosave slot %d of map %d (%s)")
+            :format(tostring(from), slot, map, ok and "ok" or tostring(err)))
+    else
+        log("save sync: no autosave slot to save into; sending the newest save as it is")
+    end
+    S.save.out = { to = from, t = S.clock + 1.5, map = map, slot = slot }
+end
+
+local function save_send_files(pawn)
+    local o = S.save.out
+    S.save.out = nil
+    local gi = game_instance(pawn)
+    local files, from
+    if gi and type(o.slot) == "number" and o.slot >= 0 then
+        local dir, raw = slot_folder(gi, o.map, o.slot, true)
+        log(("save sync: autosave %d is %s (game path %s)"):format(o.slot, tostring(dir), tostring(raw)))
+        files = dir and read_slot(dir)
+        from = dir
+    end
+    if not files and gi then
+        -- The game's own idea of the newest save.
+        pcall(function()
+            local nl = gi:GetNewestSaveSlot()
+            local dir = slot_folder(gi, o.map, nl.SlotNum, nl.AutoSave)
+            files = dir and read_slot(dir)
+            from = dir
+        end)
+    end
+    if not files then
+        send({ t = "savefail", to = o.to, msg = "host could not read its save" })
+        log("save sync: could not read a save to send")
+        return
+    end
+    savesync.queue(o.to, files, { map = o.map, ver = VERSION })
+    log(("save sync: sending %s to #%s (%d bytes)"):format(tostring(from), tostring(o.to), #files[1].data + #files[2].data))
+end
+
+-- Joiner: every file arrived. Back up, write the co-op slot, load it.
+local function save_install(pawn, files, map)
+    local gi = game_instance(pawn)
+    local base = saves_dir()
+    if not gi or not base then notify("cannot find the save folder; keeping your own game"); return false end
+    map = tonumber(map) or 1
+    local slot = tonumber(cfg.coop_slot) or 30
+    local slot_dirs = {}
+    for mi = 1, 4 do
+        for i = 1, 30 do slot_dirs[#slot_dirs + 1] = ("Map%02d/Save%02d"):format(mi, i) end
+        for i = 1, 3 do slot_dirs[#slot_dirs + 1] = ("Map%02d/AutoSave%02d"):format(mi, i) end
+    end
+    local broot = ROOT .. "/save-backups"
+    savesync.prune(broot, 9) -- with the new one, the 10 newest stay
+    local bdir = broot .. "/" .. os.date("%Y%m%d-%H%M%S")
+    local n, found = savesync.backup(base, bdir, slot_dirs, { "SystemSetting.sav", "Sav_Backup.sav" })
+    if n < found then notify(("backup incomplete (%d of %d files); keeping your own game"):format(n, found)); return false end
+    log(("save sync: backed up %d save files to %s"):format(n, bdir))
+    local dir = slot_folder(gi, map, slot, false)
+    local ok, err = savesync.install(dir, files)
+    if not ok then notify("could not write the host's save: " .. tostring(err)); return false end
+    log(("save sync: host's save written to %s"):format(dir))
+    -- Load it: the title menu's way, the next level load reads NextLoadSlotInfo.
+    local lvl
+    pcall(function() lvl = gi:GetPlayLevelName(map); lvl = type(lvl) == "string" and lvl or lvl:ToString() end)
+    pcall(function() gi.SelectedLevel = map end)
+    pcall(function() gi.StartNewGame = false end)
+    pcall(function() gi.NextLoadSlotInfo.SlotNum = slot end)
+    pcall(function() gi.NextLoadSlotInfo.AutoSave = false end)
+    local check = "?"
+    pcall(function() check = tostring(gi.NextLoadSlotInfo.SlotNum) end)
+    log(("save sync: loading slot %d of map %d (level %s, NextLoadSlotInfo.SlotNum=%s)"):format(slot, map, tostring(lvl), check))
+    if type(lvl) ~= "string" or lvl == "" then notify("saved the host's game in slot " .. slot .. "; load it from the menu"); return true end
+    notify("loading the host's game")
+    local okl, errl = pcall(function()
+        local gs = StaticFindObject("/Script/Engine.Default__GameplayStatics")
+        if not valid(gs) then error("no GameplayStatics") end
+        gs:OpenLevel(pawn, FName(lvl), true, "")
+    end)
+    if not okl then notify("saved the host's game in slot " .. slot .. "; load it from the menu (" .. tostring(errl) .. ")") end
+    return true
+end
+
+-- Called every tick.
+local function save_tick(pawn)
+    local sv = S.save
+    if sv.out and S.clock >= sv.out.t then save_send_files(pawn) end
+    if savesync.sending() then savesync.tick(send) end
+    if not cfg.save_sync or sv.phase == "done" or sv.phase == "loading" then return end
+    if not S.my_id or S.net ~= "connected" then return end
+    -- Only a joiner asks: the host is the lowest id in the room.
+    local host = nil
+    for id in pairs(S.peers) do if type(id) == "number" and (not host or id < host) then host = id end end
+    if not host or host > S.my_id then
+        if sv.phase == nil and next(S.peers) then sv.phase = "done" end -- I'm the host
+        return
+    end
+    if S.clock - (S.world_t or S.clock) < 1 then return end
+    if sv.phase == nil or (sv.phase == "ask" and S.clock - sv.asked_t > 20)
+        or (sv.phase == "receiving" and S.clock - sv.last_t > 30) then
+        if sv.tries >= 3 then sv.phase = "done"; notify("the host did not send its save; playing your own"); return end
+        sv.tries, sv.phase, sv.asked_t, sv.host = sv.tries + 1, "ask", S.clock, host
+        savesync.reset_incoming()
+        send({ t = "savereq", to = host, ver = VERSION })
+        log(("save sync: asked #%d for the save (try %d)"):format(host, sv.tries))
+    end
+end
+
+local function save_message(pawn, m)
+    if m.to ~= S.my_id then return end
+    if m.t == "savereq" then
+        if m.from then save_request(pawn, m.from) end
+    elseif m.t == "savefail" then
+        S.save.phase = "done"
+        notify("the host could not send its save (" .. tostring(m.msg) .. "); playing your own")
+    elseif m.t == "save" and S.save.phase ~= "done" and S.save.phase ~= "loading" then
+        S.save.phase, S.save.last_t = "receiving", S.clock
+        local done, res, prog = savesync.receive(m)
+        if done == true then
+            S.save.phase = "loading"
+            local ok, err = pcall(save_install, pawn, res, m.map)
+            if not ok then log("save sync: install error " .. tostring(err)) end
+            S.save.phase = "done"
+        elseif done == false then
+            S.save.phase = "ask"; S.save.asked_t = -1e9 -- ask again at once
+            log("save sync: " .. tostring(res))
+        elseif prog and math.floor(prog * 4) > S.save.pct then
+            S.save.pct = math.floor(prog * 4)
+            if S.save.pct < 4 then notify(("receiving the host's game %d%%"):format(S.save.pct * 25)) end
+        end
+    end
+end
+
 local function handle(pawn, m)
     if cfg.log_messages then log("<- " .. json.encode(m)) end
     local t = m.t
@@ -1565,6 +1770,8 @@ local function handle(pawn, m)
     elseif t == "error" then
         S.net, S.net_msg = "error", m.msg or ""
         log("relay refused: " .. tostring(m.msg))
+    elseif t == "savereq" or t == "save" or t == "savefail" then
+        save_message(pawn, m)
     elseif t == "join" then
         peer(m.id, m.name)
         log(tostring(m.name) .. " joined")
@@ -1871,6 +2078,10 @@ local function tick(pawn, dt)
         ExecuteInGameThread(hook_visible)
     end
 
+    do
+        local ok, err = pcall(save_tick, pawn)
+        if not ok then log("save sync error: " .. tostring(err)) end
+    end
     if S.want_dump then S.want_dump = false; pcall(discovery_dump, pawn); pcall(save_dump, pawn) end
     if not S.save_dumped and S.clock - (S.world_t or S.clock) > 5 then
         S.save_dumped = true

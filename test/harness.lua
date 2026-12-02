@@ -103,7 +103,9 @@ end
 case.SetPlacingBookInfo = function(self, idx, b) self.PlacingBookInfo[idx + 1] = b or empty end
 
 local spawned = {}
+local gi -- the game instance, made below
 local world = obj("World /Game/Maps/L_Library.L_Library", {
+    GetGameInstance = function() return gi end,
     SpawnActor = function(self, cls, loc)
         local a = obj(cls.__name .. "_spawn" .. (#spawned + 1), {
             SkeletalMeshComponent = { SetSkeletalMeshAsset = function() end, SetAnimInstanceClass = function() end },
@@ -128,6 +130,34 @@ local world = obj("World /Game/Maps/L_Library.L_Library", {
         spawned[#spawned + 1] = a
         return a
     end,
+})
+-- Save system: a game instance that saves into LAD/Librarian/Saved/SaveGames like the game does
+-- (Map01/AutoSave01/GameData.sav, ...). Each game's save says whose it is.
+local real_execute = os.execute
+local real_getenv = os.getenv
+os.getenv = function(k) if k == "LOCALAPPDATA" then return "LAD" end return real_getenv(k) end
+local SAVES = "LAD/Librarian/Saved/SaveGames"
+local function wfile(path, data)
+    real_execute('mkdir -p "' .. path:match("^(.*)/[^/]*$") .. '"')
+    local f = io.open(path, "wb"); f:write(data); f:close()
+end
+local function slot_rel(map, slot, auto) return ("Map%02d/%s%02d"):format(map, auto and "AutoSave" or "Save", slot) end
+-- My own manual save, which a joiner must back up before taking the host's.
+wfile(SAVES .. "/Map01/Save01/GameData.sav", "OWN-" .. role)
+wfile(SAVES .. "/Map01/Save01/SlotData.sav", "OWNSLOT-" .. role)
+local opened = {}
+gi = obj("BP_LibrarianGameInstance_C", {
+    SelectedLevel = 1, StartNewGame = true, NextLoadSlotInfo = { SlotNum = -1, AutoSave = false },
+    ScanAutoSaveSlots = function() return { NewestSlot = 2, FirstEmptySlot = 3 } end,
+    SaveGameData = function(self, slot, auto)
+        -- Large enough to need many chunks, with a marker of whose it is.
+        local big = ("GAME-" .. role .. "|"):rep(20000)
+        wfile(SAVES .. "/" .. slot_rel(1, slot, auto) .. "/GameData.sav", big)
+        wfile(SAVES .. "/" .. slot_rel(1, slot, auto) .. "/SlotData.sav", "SLOT-" .. role)
+    end,
+    GetSaveDataPath = function(self, map, slot, typ, auto) return slot_rel(map, slot, auto) .. "/GameData" end,
+    GetPlayLevelName = function(self, map) return "L_Library" end,
+    GetNewestSaveSlot = function() return { SlotNum = 1, AutoSave = false } end,
 })
 local bag = { Items = {} }
 local pawn = obj("BP_LibrarianCharacter_C /Game/Maps/L_Library.L_Library:PersistentLevel.Char_1", {
@@ -157,6 +187,9 @@ function FText(s) return s end
 function FName(s) return s end
 function StaticFindObject(path)
     local o = obj(path:match("([^%.]+)$"))
+    if path:find("GameplayStatics") then
+        o.OpenLevel = function(_, ctx, name) opened[#opened + 1] = name end
+    end
     if path:find("KismetRenderingLibrary") then
         -- Loads a picture from disk, as the engine does: only if the file is there.
         o.ImportFileAsTexture2D = function(_, w, file)
@@ -176,7 +209,11 @@ function FindAllOf(n)
     if n == "BP_GrabbingBook_C" then return books end
     if n == "BookCaseBase" then return { case } end
 end
-os.execute = function(cmd) print("[harness] os.execute: " .. cmd) end
+os.execute = function(cmd)
+    print("[harness] os.execute: " .. cmd)
+    -- The save backup makes folders with cmd's mkdir: make them here too.
+    for d in cmd:gmatch('mkdir "([^"]+)"') do real_execute('mkdir -p "' .. d:gsub("\\", "/") .. '"') end
+end
 
 local warned = {}
 setmetatable(_G, { __index = function(_, k)
@@ -334,4 +371,12 @@ for _, a in ipairs(spawned) do
             a.scale and a.scale.X or 0, a.scale and a.scale.Y or 0, r.Pitch or 0, r.Roll or 0, a.loc and a.loc.Z or 0))
     end
     if a.loc then print(("[harness %s] %s at %.0f,%.0f,%.0f dead=%s"):format(role, a.__name, a.loc.X, a.loc.Y, a.loc.Z, tostring(a.__dead))) end
+end
+do
+    local function rd(p) local f = io.open(p, "rb"); if not f then return "none" end; local d = f:read("a"); f:close(); return d end
+    local coop = rd(SAVES .. "/Map01/Save30/GameData.sav")
+    local p = io.popen('ls Mods/LibrarianMP/save-backups 2>/dev/null'); local bdir = p:read("l"); p:close()
+    local own = bdir and rd("Mods/LibrarianMP/save-backups/" .. bdir .. "/Map01/Save01/GameData.sav") or "none"
+    print(("[harness %s] save sync: coop=%s size=%d slot=%s backup=%s opened=%s next=%s"):format(role, coop:sub(1, 7), #coop,
+        rd(SAVES .. "/Map01/Save30/SlotData.sav"), own, table.concat(opened, ","), tostring(gi.NextLoadSlotInfo.SlotNum)))
 end

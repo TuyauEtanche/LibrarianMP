@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.28
+## 0.3.29
 - Fix (0.3.23): books another player shelved still didn't glow. The 0.3.27 trace showed why: the
   game calls the book's `Correct` inside InsertBook, which only records the verdict; the glow
   itself (timeline `CorrectEffect`, 1 s) starts when the shelving animation ends, and that never
@@ -11,6 +11,18 @@
   own animation ended (`ToBookCase__FinishedFunc`), or for a wrong bookcase.
 - Test: the fake game records the verdict in InsertBook and glows only when the shelving
   animation ends, as traced.
+
+## 0.3.28
+- A joining player gets the host's save. About a second after a joiner is in a level, their mod
+  asks the host (the lowest player id; the Steam host is #1). The host's game saves into its
+  newest autosave slot (no manual save is touched) and sends that slot's two files (about 3.8 MB,
+  in 48 KB pieces with a checksum, through the usual connection: no new bridge or relay). The
+  joiner backs up every save of theirs to `Mods/LibrarianMP/save-backups/<date>` (the 10 newest
+  backups are kept), writes the host's save into slot 30 (`coop_slot`), and loads it. Once per
+  game session; the joiner's book events wait until then. `"save_sync": false` turns it off.
+- New file `Scripts/savesync.lua` (transfer, backup, install), with its own test.
+- Test: the fake games save like the game; the second player must end up with the first one's
+  save in slot 30, its own save backed up, and the level reloaded.
 
 ## 0.3.27
 - Player models: a picture dropped in `Mods/LibrarianMP/models/` is a model by its file name with

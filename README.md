@@ -50,6 +50,8 @@ For friend packages with your real relay settings, copy `mod/LibrarianMP/config.
 | `name` | name tag; empty = Steam name (or Windows user name in relay mode) |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
 | `password`, `room` | relay password and room |
+| `save_sync` | a joiner loads the host's save (own saves backed up to `save-backups/` first) |
+| `coop_slot` | save slot the host's save goes into on a joiner's PC (default 30) |
 | `real_shelving` | shelve other players' books with the game's `InsertBook` (counts progress) |
 | `live_drops` | show a dropped or thrown book falling, frame by frame, on the other players' screens (default `true`) |
 | `landing` | another player's thrown book: `snap` (default) settles it under physics, then moves it to exactly where it rests for the thrower, the same for both players; `physics` leaves it where your own physics settled it |
