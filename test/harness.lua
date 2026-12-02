@@ -98,9 +98,21 @@ local world = obj("World /Game/Maps/L_Library.L_Library", {
             TextRender = { K2_SetText = function() end, SetHorizontalAlignment = function() end,
                            SetWorldSize = function() end, SetTextRenderColor = function() end },
             SetActorEnableCollision = function() end,
-            K2_SetActorLocationAndRotation = function(self, l) self.loc = l end,
+            SetActorScale3D = function(self, sc) self.scale = sc end,
+            K2_SetActorLocationAndRotation = function(self, l, r) self.loc = l; self.rot = r end,
             K2_DestroyActor = function(self) self.__dead = true end,
         })
+        -- Static mesh actors (stand-in bodies, billboards) take a mesh and a material instance.
+        a.StaticMeshComponent = { SetMobility = function() end, SetCollisionEnabled = function() end,
+            SetStaticMesh = function(_, m) a.mesh = m end, SetCastShadow = function() end,
+            CreateDynamicMaterialInstance = function(_, idx, parent)
+                local mid = obj("MID_" .. parent.__name, { params = {} })
+                mid.SetTextureParameterValue = function(self, n, t) self.params[n] = t end
+                mid.SetScalarParameterValue = function(self, n, v) self.params[n] = v end
+                mid.SetVectorParameterValue = function(self, n, v) self.params[n] = v end
+                a.mid = mid
+                return mid
+            end }
         spawned[#spawned + 1] = a
         return a
     end,
@@ -128,10 +140,21 @@ end
 function RegisterKeyBind() end
 function RegisterLoadMapPostHook() end
 function ExecuteInGameThread(fn) fn() end
-Key = { F7 = 1, F8 = 2, F9 = 3, F10 = 4 }; ModifierKey = { CONTROL = 1 }
+Key = { F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4 }; ModifierKey = { CONTROL = 1 }
 function FText(s) return s end
 function FName(s) return s end
-function StaticFindObject(path) return obj(path:match("([^%.]+)$")) end
+function StaticFindObject(path)
+    local o = obj(path:match("([^%.]+)$"))
+    if path:find("KismetRenderingLibrary") then
+        -- Loads a picture from disk, as the engine does: only if the file is there.
+        o.ImportFileAsTexture2D = function(_, w, file)
+            local f = io.open(file, "rb"); if not f then return nil end; f:close()
+            return obj("Texture2D " .. file, { Blueprint_GetSizeX = function() return 256 end,
+                                                Blueprint_GetSizeY = function() return 512 end })
+        end
+    end
+    return o
+end
 function FindFirstOf(n)
     if n == "BP_LibrarianCharacter_C" then return pawn end
     if n == "BP_BookCase_C" then return case end
@@ -292,5 +315,11 @@ if role == "B" then
     print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3)))
 end
 for _, a in ipairs(spawned) do
+    if a.mid and a.mid.params.SlateUI and not a.__dead then
+        local r = a.rot or {}
+        print(("[harness %s] billboard tex=%s mesh=%s scale=%.1f,%.1f pitch=%.0f roll=%.0f z=%.0f"):format(role,
+            tostring(a.mid.params.SlateUI.__name:match("[^/]+$")), tostring(a.mesh and a.mesh.__name),
+            a.scale and a.scale.X or 0, a.scale and a.scale.Y or 0, r.Pitch or 0, r.Roll or 0, a.loc and a.loc.Z or 0))
+    end
     if a.loc then print(("[harness %s] %s at %.0f,%.0f,%.0f dead=%s"):format(role, a.__name, a.loc.X, a.loc.Y, a.loc.Z, tostring(a.__dead))) end
 end
