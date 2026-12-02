@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.39
+- Bridge DLL 0.4.0; the bridge exe stays 0.3.10.
+- Test channel: pushes to the `test` branch that bump the mod version publish a GitHub
+  pre-release `v<version>-test` (`.github/workflows/prerelease.yml`, same files as a release).
+  Games with `"auto_update": "test"` now follow the newest release or pre-release and install it by
+  themselves; everyone else still gets only full releases (merges into main).
+- Test: Go test that the newest of a list of releases and pre-releases is picked (drafts never).
+
 ## 0.3.38
 - Updater test mode: `"auto_update": "test"` in config.json checks GitHub every 90 s while the game
   runs and, when a newer release appears, installs it and restarts the game through Steam by

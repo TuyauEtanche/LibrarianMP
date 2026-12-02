@@ -19,12 +19,12 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.38"
+local VERSION = "0.3.39"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
 -- The bridge as a DLL loaded into the game (bridge/dll.go), with its own version too.
-local NET_VERSION = "0.3.0"
+local NET_VERSION = "0.4.0"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -2045,12 +2045,15 @@ end
 local UPD = { state = nil, version = nil, shown = nil, shown_n = 0, shown_t = -1e9, read_t = -1e9, check_t = 0 }
 local UPDATE_TEST = cfg.auto_update == "test" -- testing: install and restart by itself
 local UPDATE_EVERY = 90 -- seconds between checks in test mode (GitHub allows 60 anonymous calls an hour)
+-- Normal players follow full releases; test mode also takes the pre-releases of the test branch.
+local UPDATE_URL = cfg.update_url
+    or (UPDATE_TEST and "https://api.github.com/repos/TuyauEtanche/LibrarianMP/releases?per_page=10" or "")
 
 local function update_start()
     if cfg.auto_update == false or cfg.net == "exe" then return end
     local lmp, err = net_lib()
     if not lmp then log("update check skipped: bridge DLL " .. tostring(err)); return end
-    local ok, r = pcall(lmp, "update_check", ROOT, VERSION, cfg.update_url or "")
+    local ok, r = pcall(lmp, "update_check", ROOT, VERSION, UPDATE_URL)
     if ok and r == 0 then UPD.state = "checking" else log("update check did not start: " .. tostring(r)) end
 end
 
@@ -2068,7 +2071,7 @@ local function update_poll(now, pawn)
     if UPDATE_TEST and (UPD.state == "none" or UPD.state == "error") and now - UPD.check_t >= UPDATE_EVERY then
         UPD.check_t = now
         local lmp = net_lib()
-        if lmp and pcall(lmp, "update_check", ROOT, VERSION, cfg.update_url or "") then UPD.state = "checking" end
+        if lmp and pcall(lmp, "update_check", ROOT, VERSION, UPDATE_URL) then UPD.state = "checking" end
     end
     if not UPD.state or now - UPD.read_t < 1 then return end
     UPD.read_t = now
