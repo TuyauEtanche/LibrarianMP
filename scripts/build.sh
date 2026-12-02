@@ -41,12 +41,13 @@ for f in dwmapi.dll UE4SS.dll LICENSE; do
 done
 STAGE=build/package
 rm -rf "$STAGE"; W="$STAGE/Librarian/Binaries/Win64"; M="$W/Mods/LibrarianMP"
-mkdir -p "$M/Scripts" "$M/bridge" "$M/ipc"
+mkdir -p "$M/Scripts" "$M/bridge" "$M/ipc" "$M/models"
 cp "$UE4SS/dwmapi.dll" "$UE4SS/UE4SS.dll" "$W/"
 cp "$UE4SS/LICENSE" "$W/UE4SS-LICENSE.txt"
 cp package/UE4SS-settings.ini "$W/"
 cp mod/LibrarianMP/Scripts/*.lua "$M/Scripts/"
 cp mod/LibrarianMP/bridge/*.exe "$M/bridge/"
+cp mod/LibrarianMP/models/*.png "$M/models/"
 cp mod/LibrarianMP/ipc/.keep "$M/ipc/"
 : > "$M/enabled.txt"
 if [ -f local/friend-config.json ]; then cp local/friend-config.json "$M/config.json"

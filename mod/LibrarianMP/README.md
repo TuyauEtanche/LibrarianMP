@@ -5,6 +5,7 @@ This folder goes in `Librarian/Binaries/Win64/Mods/`. It is loaded by UE4SS (ena
 
 - `Scripts/` — the Lua mod
 - `bridge/` — `LibrarianMP-Bridge-<version>.exe`, built by `scripts/build.sh`; the mod starts it
+- `models/` — pictures for billboard player models (`placeholder.png` is built in)
 - `ipc/` — files the mod and the bridge exchange at runtime
 - `config.json` — settings (see the repository README)
 

@@ -6,6 +6,8 @@
 --     ends up when you put it down (it moves there in theirs). A book you shelve is shelved in their
 --     game with the bookcase's own InsertBook, so it counts toward their rows and progress too;
 --   * streams a book you drop or throw while it falls, so the others see it fall live;
+--   * other players are drawn with a model of your choice: the game's body, a picture that faces
+--     you (billboard) or any mesh (see "player models"); Ctrl+F6 turns billboard pictures;
 --   * Ctrl+F7 writes discovery.txt (the game's book/bookcase classes) for the next version;
 --   * Ctrl+F8 writes the connection status to the UE4SS log.
 --
@@ -14,7 +16,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.24"
+local VERSION = "0.3.25"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -38,6 +40,10 @@ local DEFAULTS = {
     real_shelving = true,    -- shelve other players' books with the game's own InsertBook (counts progress)
     shelve_glow = true,      -- give others' shelved books the game's placement glow (yellow / faint orange)
     avatar_anim = true,      -- give avatars the character's animation blueprint (idle pose)
+    model = "3d",            -- how the others see me, if they have that model (see "player models")
+    others_model = "",       -- how I see everyone else; "" = each player's own "model"
+    player_models = nil,     -- { ["name"] = "model" }: how I see one player (wins over others_model)
+    models = nil,            -- { ["name"] = { type = ..., ... } }: my own models, beside the built-in ones
     pose_hz = 15,
     live_drops = true,
     show_carried = true,     -- show the book another player picked up in front of them (else hide it)       -- stream a dropped book's position while it falls (and show others' falling)
@@ -299,8 +305,156 @@ local function make_standin_body(world, loc, peer)
     return nil
 end
 
-local function make_avatar(pawn, world, peer)
-    local loc = peer.cur and { X = peer.cur.x, Y = peer.cur.y, Z = peer.cur.z } or { X = 0, Y = 0, Z = 0 }
+-- ------------------------------------------------------------------ player models
+-- How another player is drawn. A model is a name, looked up in config "models" and then in the
+-- built-in list below. Types:
+--   { type = "3d" }  the game's character mesh, or the stand-in body when the pawn has none
+--   { type = "billboard", image = "file.png", height = 180, z = 0, orient = 0 }
+--       a picture (in Mods/LibrarianMP/models) standing on the floor and always turned to you;
+--       height in cm (width follows the picture), z raises it, orient 0-7 if it shows rotated or
+--       mirrored (Ctrl+F6 cycles it in game to find the right one)
+--   { type = "mesh", mesh = "/Game/Path/SM_Thing.SM_Thing", scale = { X = 1, Y = 1, Z = 1 }, z = 0, yaw = 0 }
+--       any static mesh the game has loaded or can load
+-- Which model a player gets: config player_models[their name], else others_model, else the
+-- model they chose for themselves (sent with their position), else "3d". A model that can't be
+-- shown (missing picture, unknown name) falls back to "3d".
+local MODELS_DIR = ROOT .. "/models"
+local BUILTIN_MODELS = {
+    ["3d"] = { type = "3d" },
+    placeholder = { type = "billboard", image = "placeholder.png", height = 180 },
+}
+local function model_def(name)
+    if type(name) ~= "string" or name == "" then return nil end
+    local m = type(cfg.models) == "table" and cfg.models[name] or nil
+    if type(m) ~= "table" then m = BUILTIN_MODELS[name] end
+    if type(m) == "table" and type(m.type) == "string" then return m end
+    return nil
+end
+local function model_for(peer)
+    local choices = { type(cfg.player_models) == "table" and cfg.player_models[peer.name] or nil,
+                      cfg.others_model, peer.model }
+    for i = 1, 3 do
+        if model_def(choices[i]) then return choices[i] end
+    end
+    return "3d"
+end
+
+-- A billboard is the engine's 1 m plane mesh drawn with the material UWidgetComponent uses for
+-- 3D widgets: it takes any texture as "SlateUI" and uses its alpha as the cut-out. The picture is
+-- loaded from disk at runtime (ImportFileAsTexture2D). Override with "billboard_material" and
+-- "billboard_param" in config.json if a game lacks these.
+local BB_PLANE = "/Engine/BasicShapes/Plane.Plane"
+local BB_MATERIALS = {
+    "/Engine/EngineMaterials/Widget3DPassThrough_Masked.Widget3DPassThrough_Masked",
+    "/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent",
+    "/Engine/EngineMaterials/Widget3DPassThrough_Masked_OneSided.Widget3DPassThrough_Masked_OneSided",
+    "/Engine/EngineMaterials/Widget3DPassThrough_Translucent_OneSided.Widget3DPassThrough_Translucent_OneSided",
+    "/Engine/EngineMaterials/Widget3DPassThrough_Opaque.Widget3DPassThrough_Opaque",
+    "/Engine/EngineMaterials/Widget3DPassThrough.Widget3DPassThrough",
+}
+-- The plane faces +Z. Each orientation turns it to face the actor's +X (toward you) with the
+-- plane's X axis up, down, left or right; 4-7 are the same mirrored.
+local BB_ORIENT = { { 90, 0, 180 }, { -90, 0, 0 }, { 0, 90, -90 }, { 0, -90, 90 } }
+
+local function game_dir()
+    if S.game_dir == nil then
+        S.game_dir = false
+        pcall(function()
+            local dirs = rawget(_G, "IterateGameDirectories")()
+            local d = dirs.Game.Binaries.Win64.__absolute_path
+            if type(d) == "string" and d ~= "" then S.game_dir = d:gsub("\\", "/") end
+        end)
+    end
+    return S.game_dir
+end
+
+local function make_billboard(world, loc, peer, def)
+    if type(def.image) ~= "string" or def.image == "" then return nil, "no image set" end
+    local rel = MODELS_DIR .. "/" .. def.image
+    local f = io.open(rel, "rb")
+    if not f then return nil, "picture not found: " .. rel end
+    f:close()
+    local mesh = find_mesh(BB_PLANE)
+    if not mesh then return nil, "plane mesh not found" end
+    local mat, mat_path
+    local mats = type(cfg.billboard_material) == "string" and { cfg.billboard_material } or BB_MATERIALS
+    for _, mp in ipairs(mats) do
+        mat = find_mesh(mp)
+        if mat then mat_path = mp; break end
+    end
+    if not mat then return nil, "no billboard material found" end
+    local KRL = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+    if not valid(KRL) then return nil, "KismetRenderingLibrary not found" end
+    local path = game_dir() and (game_dir() .. "/" .. rel) or rel
+    local tex
+    pcall(function() tex = KRL:ImportFileAsTexture2D(world, path) end)
+    if not valid(tex) then return nil, "could not load " .. path end
+    local w, h
+    pcall(function() w, h = tex:Blueprint_GetSizeX(), tex:Blueprint_GetSizeY() end)
+    if type(w) ~= "number" or type(h) ~= "number" or w <= 0 or h <= 0 then w, h = 1, 2 end
+    local a = spawn(world, "/Script/Engine.StaticMeshActor", loc)
+    if not a then return nil, "could not spawn the billboard actor" end
+    local param = type(cfg.billboard_param) == "string" and cfg.billboard_param or "SlateUI"
+    local ok, err = pcall(function()
+        local comp = a.StaticMeshComponent
+        comp:SetMobility(2)
+        comp:SetStaticMesh(mesh)
+        comp:SetCollisionEnabled(0)
+        pcall(function() comp:SetCastShadow(false) end)
+        local mid = comp:CreateDynamicMaterialInstance(0, mat, FName("None"))
+        assert(valid(mid), "no material instance")
+        mid:SetTextureParameterValue(FName(param), tex)
+        pcall(function() mid:SetScalarParameterValue(FName("OpacityFromTexture"), 1) end)
+        pcall(function() mid:SetVectorParameterValue(FName("TintColorAndOpacity"), { R = 1, G = 1, B = 1, A = 1 }) end)
+        peer.bb_tex = tex -- keep a hold of it while the avatar lives
+    end)
+    pcall(function() a:SetActorEnableCollision(false) end)
+    if not ok then
+        pcall(function() a:K2_DestroyActor() end)
+        return nil, "material setup failed: " .. tostring(err)
+    end
+    local H = tonumber(def.height) or 180
+    peer.bb = { H = H, W = H * w / h, orient = tonumber(def.orient) or 0, z = tonumber(def.z) or 0 }
+    log(("billboard for %s: %s (%dx%d, %s)"):format(peer.name, def.image, w, h, mat_path:match("([^%.]+)$")))
+    return a
+end
+
+--- World rotation and scale of a billboard turned to face `yaw` (degrees).
+local function bb_pose(bb, yaw)
+    local o = math.floor(S.bb_orient or bb.orient or 0) % 8
+    local r = BB_ORIENT[o % 4 + 1]
+    local x_up = o % 4 < 2
+    local sx, sy = (x_up and bb.H or bb.W) / 100, (x_up and bb.W or bb.H) / 100
+    if o >= 4 then sy = -sy end
+    -- facing yaw applied after the plane's own turn: q = q_yaw * q_orient
+    local a, b = rot_to_quat(0, yaw, 0), rot_to_quat(r[1], r[2], r[3])
+    local q = { a[4] * b[1] + a[1] * b[4] + a[2] * b[3] - a[3] * b[2],
+                a[4] * b[2] - a[1] * b[3] + a[2] * b[4] + a[3] * b[1],
+                a[4] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[4],
+                a[4] * b[4] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3] }
+    local p, y, ro = quat_to_rot(q)
+    return { Pitch = p, Yaw = y, Roll = ro }, { X = sx, Y = sy, Z = 1 }
+end
+
+local function make_mesh_body(world, loc, peer, def)
+    local mesh = type(def.mesh) == "string" and find_mesh(def.mesh)
+    if not mesh then return nil, "mesh not found: " .. tostring(def.mesh) end
+    local a = spawn(world, "/Script/Engine.StaticMeshActor", loc)
+    if not a then return nil, "could not spawn the mesh actor" end
+    local ok = pcall(function()
+        local comp = a.StaticMeshComponent
+        comp:SetMobility(2)
+        comp:SetStaticMesh(mesh)
+        comp:SetCollisionEnabled(0)
+    end)
+    pcall(function() a:SetActorEnableCollision(false) end)
+    if not ok then pcall(function() a:K2_DestroyActor() end); return nil, "mesh setup failed" end
+    if type(def.scale) == "table" then pcall(function() a:SetActorScale3D(def.scale) end) end
+    peer.body_z, peer.body_yaw = tonumber(def.z) or 0, tonumber(def.yaw) or 0
+    return a
+end
+
+local function make_3d_body(pawn, world, loc, peer)
     local a = spawn(world, "/Script/Engine.SkeletalMeshActor", loc)
     if a then
         pcall(function() a:SetActorEnableCollision(false) end)
@@ -330,6 +484,27 @@ local function make_avatar(pawn, world, peer)
     else
         log("could not spawn an avatar for " .. tostring(peer.name))
     end
+    return a
+end
+
+local function make_avatar(pawn, world, peer)
+    local loc = peer.cur and { X = peer.cur.x, Y = peer.cur.y, Z = peer.cur.z } or { X = 0, Y = 0, Z = 0 }
+    local name = model_for(peer)
+    local def = model_def(name)
+    peer.model_shown = name
+    local a, why
+    if def.type == "billboard" then
+        a, why = make_billboard(world, loc, peer, def)
+    elseif def.type == "mesh" then
+        a, why = make_mesh_body(world, loc, peer, def)
+    elseif def.type ~= "3d" then
+        why = "unknown model type " .. tostring(def.type)
+    end
+    if not a then
+        if def.type ~= "3d" then log(("model %s for %s: %s; using 3d"):format(name, peer.name, tostring(why))) end
+        peer.bb = nil
+        a = make_3d_body(pawn, world, loc, peer)
+    end
     peer.actor = a
 
     local t = spawn(world, "/Script/Engine.TextRenderActor", loc)
@@ -354,6 +529,7 @@ local function drop_world_cache()
         if valid(peer.actor) then pcall(function() peer.actor:K2_DestroyActor() end) end
         if valid(peer.tag) then pcall(function() peer.tag:K2_DestroyActor() end) end
         peer.actor, peer.tag, peer.body_z, peer.spawn_failed = nil, nil, nil, nil
+        peer.bb, peer.bb_tex, peer.body_yaw, peer.model_shown, peer.bb_scale = nil, nil, nil, nil, nil
     end
     S.book_index, S.book_index_t = nil, -1e9
     S.bag, S.settling, S.cases, S.flying, S.carried, S.landing, S.shelving, S.glowed = {}, {}, nil, {}, {}, {}, {}, {}
@@ -363,6 +539,7 @@ local function destroy_avatar(peer)
     if valid(peer.actor) then pcall(function() peer.actor:K2_DestroyActor() end) end
     if valid(peer.tag) then pcall(function() peer.tag:K2_DestroyActor() end) end
     peer.actor, peer.tag, peer.body_z = nil, nil, nil
+    peer.bb, peer.bb_tex, peer.body_yaw, peer.model_shown, peer.bb_scale = nil, nil, nil, nil, nil
 end
 
 -- ------------------------------------------------------------------ books
@@ -1230,6 +1407,7 @@ local function handle(pawn, m)
         local p = peer(m.from)
         p.map = m.map
         p.pose = m
+        p.model = type(m.model) == "string" and m.model:sub(1, 64) or nil
         if type(m.x) == "number" and type(m.yaw) == "number" then
             p.track = p.track or track_new({ yaw = true })
             track_push(p.track, m.ts, { x = m.x, y = m.y, z = m.z, yaw = m.yaw,
@@ -1408,6 +1586,7 @@ local function tick(pawn, dt)
             local m = { t = "pose", key = "pose:" .. tostring(S.my_id), own = true, map = S.map,
                         x = r1(mesh_loc.X), y = r1(mesh_loc.Y), z = r1(mesh_loc.Z), yaw = r1(mesh_rot.Yaw),
                         tx = r1(act_loc.X), ty = r1(act_loc.Y), tz = r1(act_loc.Z + 105) }
+            if type(cfg.model) == "string" and cfg.model ~= "" and cfg.model ~= "3d" then m.model = cfg.model end
             local l = S.last_sent
             local moved = not l or math.abs(l.x - m.x) + math.abs(l.y - m.y) + math.abs(l.z - m.z) > 1
                 or math.abs(l.yaw - m.yaw) > 1 or S.clock - l.at > 1
@@ -1419,29 +1598,62 @@ local function tick(pawn, dt)
     end
 
     -- Avatars.
-    local cam_yaw
+    local cam_yaw, cam_loc
     pcall(function()
         local pc = pawn:GetController()
         cam_yaw = rot(pc.PlayerCameraManager:GetCameraRotation()).Yaw
+        cam_loc = v3(pc.PlayerCameraManager:GetCameraLocation())
     end)
+    if S.want_orient then
+        S.want_orient = false
+        local cur
+        for _, p in pairs(S.peers) do if p.bb then cur = cur or p.bb.orient end end
+        S.bb_orient = (math.floor(S.bb_orient or cur or 0) + 1) % 8
+        log(("billboard orientation %d (put \"orient\": %d in the model to keep it)"):format(S.bb_orient, S.bb_orient))
+        for _, p in pairs(S.peers) do
+            if valid(p.tag) then
+                pcall(function() p.tag.TextRender:K2_SetText(FText(("%s [%d]"):format(p.name, S.bb_orient))) end)
+            end
+        end
+    end
     for id, p in pairs(S.peers) do
         local pose = p.pose
         if pose and pose.map == S.map and world and p.track then
             p.cur = track_sample(p.track) or p.cur
+            if p.model_shown and p.model_shown ~= model_for(p) then
+                destroy_avatar(p) -- their model changed: build the new one
+                p.spawn_failed = nil
+            end
             if not valid(p.actor) and not p.spawn_failed then
                 make_avatar(pawn, world, p)
                 if not p.actor then p.spawn_failed = true end
             end
             local c = p.cur
-            if valid(p.actor) then
+            local tag_z = c.tz
+            if valid(p.actor) and p.bb then
+                -- Standing on the floor under the player (their actor is ~90 above it, tz 105
+                -- above that), turned to face my camera.
+                local bb = p.bb
+                local floor = c.tz - 195 + bb.z
+                local yaw = (cam_yaw or 0) + 180
+                if cam_loc then yaw = math.atan(cam_loc.Y - c.ty, cam_loc.X - c.tx) * R2D end
+                local r, sc = bb_pose(bb, yaw)
+                pcall(function()
+                    p.actor:K2_SetActorLocationAndRotation({ X = c.tx, Y = c.ty, Z = floor + bb.H / 2 }, r, false, {}, true)
+                    if not (p.bb_scale and p.bb_scale.X == sc.X and p.bb_scale.Y == sc.Y) then
+                        p.actor:SetActorScale3D(sc); p.bb_scale = sc
+                    end
+                end)
+                tag_z = math.max(c.tz, floor + bb.H + 15)
+            elseif valid(p.actor) then
                 pcall(function()
                     p.actor:K2_SetActorLocationAndRotation({ X = c.x, Y = c.y, Z = c.z + (p.body_z or 0) },
-                        { Pitch = 0, Yaw = c.yaw, Roll = 0 }, false, {}, true)
+                        { Pitch = 0, Yaw = c.yaw + (p.body_yaw or 0), Roll = 0 }, false, {}, true)
                 end)
             end
             if valid(p.tag) then
                 pcall(function()
-                    p.tag:K2_SetActorLocationAndRotation({ X = c.tx, Y = c.ty, Z = c.tz },
+                    p.tag:K2_SetActorLocationAndRotation({ X = c.tx, Y = c.ty, Z = tag_z },
                         { Pitch = 0, Yaw = (cam_yaw or 0) + 180, Roll = 0 }, false, {}, true)
                 end)
             end
@@ -1594,6 +1806,7 @@ pcall(function()
     end)
 end)
 
+RegisterKeyBind(Key.F6, { ModifierKey.CONTROL }, function() S.want_orient = true end)
 RegisterKeyBind(Key.F7, { ModifierKey.CONTROL }, function() S.want_dump = true end)
 RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function() S.want_status = true end)
 RegisterKeyBind(Key.F9, { ModifierKey.CONTROL }, function() S.want_trace = true end)

@@ -10,8 +10,10 @@ T=$(mktemp -d); trap 'pkill -f "$T/" 2>/dev/null; [ -n "${KEEP:-}" ] && echo "ke
 (cd bridge && go build -o "$T/bridge" .); (cd relay && go build -o "$T/relay" .)
 LMP_PASSWORD=pw "$T/relay" -addr 127.0.0.1:17999 > "$T/relay.log" 2>&1 &
 for r in A B; do
-  mkdir -p "$T/$r/Mods/LibrarianMP/ipc"
-  echo '{"mode":"relay","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t","name":"Player'$r'","trace":true}' \
+  mkdir -p "$T/$r/Mods/LibrarianMP/ipc"; cp -r mod/LibrarianMP/models "$T/$r/Mods/LibrarianMP/"
+  # A shows itself as the placeholder picture: B must draw A as that billboard.
+  model=; [ $r = A ] && model=',"model":"placeholder"'
+  echo '{"mode":"relay","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t","name":"Player'$r'","trace":true'$model'}' \
     > "$T/$r/Mods/LibrarianMP/config.json"
   (cd "$T/$r" && timeout 34 luatex --luaonly "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r 12 > "$T/$r.out" 2>&1 &)
 done
@@ -40,6 +42,9 @@ line=$(grep "harness B\] midair" "$T/B.out" || true); echo "$line"
 case "$line" in *"copies=0"*) ;; *) fail=1 ;; esac
 line=$(grep "harness B\] avatar steps" "$T/B.out" || true); echo "$line"
 case "$line" in *"smooth=true"*) ;; *) fail=1 ;; esac
+line=$(grep "harness B\] billboard" "$T/B.out" || true); echo "$line"
+case "$line" in *"tex=placeholder.png mesh=Plane scale=1.8,0.9 "*"z=90") ;; *) fail=1 ;; esac
+grep -q "billboard for" "$T/A.out" && { echo "A drew a billboard it was not asked for"; fail=1; }
 n=$(grep -c "mesh=" "$T/B/LibrarianMP-trace.log" 2>/dev/null || echo 0); echo "trace lines with book state on B: $n"
 [ "$n" -ge 20 ] || fail=1
 [ $fail = 0 ] && echo "game simulation: OK" || { echo "game simulation: FAILED"; exit 1; }
