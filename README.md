@@ -107,6 +107,7 @@ A picture in `models/` with no definition is a model by its file name (`joe.png`
 - **Ctrl+F6** — turn billboard pictures (orientation 0-7), if one shows sideways or mirrored
 
 - **Ctrl+F5** — connect to the other players (the network is off until you do; or set `autoconnect`)
+- **Ctrl+F4** — write `LibrarianMP-menu-discovery.txt` (menu widget tree, for a future Join button)
 - **Ctrl+F8** — connection status to `UE4SS.log`
 - **Ctrl+F9** — start/stop the book trace `LibrarianMP-trace.log` (next to the game exe); **Ctrl+F10** — mark the moment in it. To trace from the start, set `"trace": true` in config.json or create an empty `Mods/LibrarianMP/trace-on.txt`.
 - **Ctrl+F7** — write `Mods/LibrarianMP/discovery.txt` (class dump for development)

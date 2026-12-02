@@ -19,7 +19,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.34"
+local VERSION = "0.3.35"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -874,13 +874,13 @@ local BOOK_BP = "/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBo
 local BOOK_FNS = { "SetActorVisible", "SetSimulate", "GrabFromPlayer", "HoldCancel", "DetachActor", "Cancel",
                    "AddImpulse", "MoveToSpaceArea", "SpawnBehindPlayer", "TeleportEffect", "SetBookInfo", "RefreshInfo",
                    "MoveToBookCase", "ToBookCase__FinishedFunc", "Correct", "CorrectEffect__FinishedFunc",
-                   "ToggleSameTypeEffect", "MoveToCaseWithSkill", "GrabFromSkill",
+                   "ToggleSameTypeEffect", "ToggleMeshEffectBP", "MoveToCaseWithSkill", "GrabFromSkill",
                    "BezierCurveMove__FinishedFunc", "GoToPath__FinishedFunc", "ToCenterPoint__FinishedFunc",
                    "RotateFromCenter__FinishedFunc" }
 -- Shelving: how the game animates a book into its slot is what a shelving from another player
 -- must reproduce.
 local CASE_FNS = { "InsertBook", "BookDetached", "SetPlacingBookInfo", "BookDonePlace_Event", "BackToCorrectPlace",
-                   "ToggleCorrectBookCaseEffect", "Shelve", "ReturnBookToCase" }
+                   "ToggleCorrectBookCaseEffect", "Shelve", "ReturnBookToCase", "Looking", "EndLooking" }
 -- Spells (Auto-Shelving): which of these the game calls, and in what order with the book calls.
 local CHAR_FNS = { "AutoShelve", "TryExecuteSkillBySlot", "MajorSkillUsed", "FinalSkillUsed" }
 local HISM_FNS = { "UpdateInstance", "UpdateWPO", "SetCustomData" }
@@ -1051,6 +1051,34 @@ local function play_glow(b, sh)
         return
     end
     S.glowcheck[n] = { b = b, t = S.clock, pose = pose }
+end
+
+--- The game shows where a held book would go (a green preview book in the slot the player aims
+--- at, "Looking"/"EndLooking" on the bookcase; also the matching-shelf and same-type highlights)
+--- and clears it when the book is placed or put away. For a book another player places here that
+--- never happens, and the green preview stayed on the shelf. After each such placement, switch
+--- all of these off, unless I hold a book myself (then they are mine and right).
+local function schedule_clear()
+    S.clear_at = { S.clock + 0.3, S.clock + 1.5 }
+end
+
+local function clear_highlights(pawn)
+    if #bag_items(pawn) > 0 then return end
+    local nc, nb = 0, 0
+    for _, c in pairs(FindAllOf("BP_BookCase_C") or {}) do
+        if valid(c) then
+            pcall(function() c:EndLooking() end)
+            pcall(function() c:ToggleCorrectBookCaseEffect(false) end)
+            nc = nc + 1
+        end
+    end
+    for _, b in pairs(FindAllOf("BP_GrabbingBook_C") or {}) do
+        if valid(b) then
+            pcall(function() b:ToggleSameTypeEffect(false) end)
+            nb = nb + 1
+        end
+    end
+    trace(("cleared placement highlights on %d bookcases, %d books"):format(nc, nb))
 end
 
 --- 0.2 s after starting a glow, check its timeline runs; if not, try the game's animation end.
@@ -1261,6 +1289,7 @@ local function shelve_tick()
                 pcall(function() b:SetSimulate(false) end)
                 trace("shelving done by the mod: " .. short(n))
                 play_glow(b, sh)
+                schedule_clear()
             end
         else
             local t = sh.target
@@ -1279,9 +1308,11 @@ local function shelve_tick()
                     pcall(function() b:SetSimulate(false) end)
                     trace(("shelving: %s ended at %s, not in its slot: moved it there"):format(short(n), now and fmt3(now) or "?"))
                     play_glow(b, sh)
+                    schedule_clear()
                 else
                     trace("shelving: the game's animation put " .. short(n) .. " in its slot")
                     play_glow(b, sh) -- no-op if the game's own animation end played it
+                    schedule_clear()
                 end
             end
         end
@@ -1993,6 +2024,62 @@ local function notify_net(text)
     end)
 end
 
+-- Menu discovery (Ctrl+F4, press it on the title screen or with the pause menu open): lists the live
+-- widgets and the tree of the menu-like ones, to find where a "Join player" button can go.
+-- Read-only; it runs on the game thread (ExecuteInGameThread), since the character's tick does not
+-- run on the title screen.
+local function widget_tree(out, w, depth, seen)
+    if depth > 8 or not valid(w) or seen[w] then return end
+    seen[w] = true
+    local cname, label = "?", ""
+    pcall(function() cname = w:GetClass():GetFName():ToString() end)
+    pcall(function() label = (" text=%q"):format(w:GetText():ToString()) end)
+    local vis = ""
+    pcall(function() vis = " vis=" .. tostring(w:GetVisibility()) end)
+    out[#out + 1] = ("%s%s [%s]%s%s"):format(("  "):rep(depth), tostring(full_name(w)):match("([^%.:]+)$") or "?", cname, label, vis)
+    local n = 0
+    pcall(function() n = w:GetChildrenCount() end)
+    for i = 0, math.min(n, 40) - 1 do
+        local c; pcall(function() c = w:GetChildAt(i) end)
+        widget_tree(out, c, depth + 1, seen)
+    end
+    pcall(function()
+        local inner = w.WidgetTree
+        if valid(inner) and valid(inner.RootWidget) then widget_tree(out, inner.RootWidget, depth + 1, seen) end
+    end)
+    pcall(function()
+        local content = w:GetContent()
+        if valid(content) then widget_tree(out, content, depth + 1, seen) end
+    end)
+end
+
+local function menu_dump()
+    local out = { "LibrarianMP " .. VERSION .. " menu discovery " .. os.date() }
+    local all = FindAllOf("UserWidget") or {}
+    out[#out + 1] = ("## %d live widgets"):format(#all)
+    local menus = {}
+    for _, w in pairs(all) do
+        if valid(w) then
+            local cname = "?"; pcall(function() cname = w:GetClass():GetFName():ToString() end)
+            local shown = "?"; pcall(function() shown = tostring(w:IsInViewport()) end)
+            out[#out + 1] = ("%s [%s] inViewport=%s"):format(tostring(full_name(w)), cname, shown)
+            local lc = cname:lower()
+            if lc:find("title", 1, true) or lc:find("menu", 1, true) or lc:find("main", 1, true) or lc:find("pause", 1, true) then
+                menus[#menus + 1] = w
+            end
+        end
+    end
+    for _, w in ipairs(menus) do
+        out[#out + 1] = "## tree of " .. tostring(full_name(w))
+        widget_tree(out, w, 0, {})
+        local c; pcall(function() c = w:GetClass() end)
+        if valid(c) then dump_class(out, c, "class of " .. tostring(full_name(w))) end
+    end
+    local f = io.open("LibrarianMP-menu-discovery.txt", "w")
+    if f then f:write(table.concat(out, "\n")); f:close() end
+    log(("menu discovery written to LibrarianMP-menu-discovery.txt (%d lines)"):format(#out))
+end
+
 local function status_report()
     local names = {}
     for id, p in pairs(S.peers) do
@@ -2160,6 +2247,11 @@ local function tick(pawn, dt)
     if next(S.landing) then pcall(land_tick) end
     if next(S.shelving) then pcall(shelve_tick) end
     if next(S.glowcheck) then pcall(glow_tick) end
+    if S.clear_at and S.clock >= S.clear_at[1] then
+        table.remove(S.clear_at, 1)
+        if #S.clear_at == 0 then S.clear_at = nil end
+        pcall(clear_highlights, pawn)
+    end
 
     -- The bookcase blueprint loads with the library map; hook it from outside this tick.
     if not shelf_hooked and not shelf_hook_asked and valid(StaticFindObject(CASE_BP)) then
@@ -2296,6 +2388,9 @@ pcall(function()
 end)
 
 RegisterKeyBind(Key.F5, { ModifierKey.CONTROL }, function() S.want_connect = true end)
+RegisterKeyBind(Key.F4, { ModifierKey.CONTROL }, function()
+    ExecuteInGameThread(function() local ok, err = pcall(menu_dump); if not ok then log("menu discovery failed: " .. tostring(err)) end end)
+end)
 RegisterKeyBind(Key.F6, { ModifierKey.CONTROL }, function() S.want_orient = true end)
 RegisterKeyBind(Key.F7, { ModifierKey.CONTROL }, function() S.want_dump = true end)
 RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function() S.want_status = true end)
