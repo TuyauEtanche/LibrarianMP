@@ -49,7 +49,7 @@ line=$(grep "harness B\] spell" "$T/B.out" || true); echo "$line"
 case "$line" in *"book4 slot=true at=900,10,154"*"book5 slot=true at=900,10,155"*) ;; *) fail=1 ;; esac
 for k in 4 5; do m=$(echo "$line" | sed -n "s/.*book$k slot=[a-z]* at=[-0-9,]* moves=\([0-9]*\).*/\1/p"); [ "${m:-0}" -ge 8 ] || fail=1; done
 line=$(grep "harness B\] billboard" "$T/B.out" || true); echo "$line"
-case "$line" in *"tex=testpic.png mesh=Plane scale=1.8,0.9 "*"z=90") ;; *) fail=1 ;; esac
+case "$line" in *"tex=testpic.png mesh=Plane scale=0.9,1.8 "*"z=90") ;; *) fail=1 ;; esac
 grep -q "billboard for" "$T/A.out" && { echo "A drew a billboard it was not asked for"; fail=1; }
 # Save sync: the player who joined second loads the other's save into slot 30, after backing up its own.
 a=$(grep "harness A\] save sync" "$T/A.out" || true); b=$(grep "harness B\] save sync" "$T/B.out" || true); echo "$a"; echo "$b"

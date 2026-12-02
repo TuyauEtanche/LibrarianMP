@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.30
+- Billboard pictures were shown a quarter turn counter-clockwise: the default orientation is now 3
+  (a quarter turn clockwise from before). A model can still set its own `orient` (0-7), and Ctrl+F6
+  still cycles it in game.
+
 ## 0.3.29
 - Fix (0.3.23): books another player shelved still didn't glow. The 0.3.27 trace showed why: the
   game calls the book's `Correct` inside InsertBook, which only records the verdict; the glow

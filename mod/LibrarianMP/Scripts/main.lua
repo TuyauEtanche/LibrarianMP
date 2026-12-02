@@ -16,7 +16,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.29"
+local VERSION = "0.3.30"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -374,6 +374,9 @@ local BB_MATERIALS = {
 }
 -- The plane faces +Z. Each orientation turns it to face the actor's +X (toward you) with the
 -- plane's X axis up, down, left or right; 4-7 are the same mirrored.
+-- Orientation a picture gets without "orient": 3 is the plane turned a quarter clockwise from 0,
+-- which is how the engine plane's texture runs (checked in game 2026-12-02).
+local BB_DEFAULT_ORIENT = 3
 local BB_ORIENT = { { 90, 0, 180 }, { -90, 0, 0 }, { 0, 90, -90 }, { 0, -90, 90 } }
 
 local function game_dir()
@@ -434,7 +437,7 @@ local function make_billboard(world, loc, peer, def)
         return nil, "material setup failed: " .. tostring(err)
     end
     local H = tonumber(def.height) or 180
-    peer.bb = { H = H, W = H * w / h, orient = tonumber(def.orient) or 0, z = tonumber(def.z) or 0 }
+    peer.bb = { H = H, W = H * w / h, orient = tonumber(def.orient) or BB_DEFAULT_ORIENT, z = tonumber(def.z) or 0 }
     log(("billboard for %s: %s (%dx%d, %s)"):format(peer.name, def.image, w, h, mat_path:match("([^%.]+)$")))
     return a
 end
