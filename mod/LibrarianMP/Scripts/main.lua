@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.22"
+local VERSION = "0.3.23"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -1212,6 +1212,9 @@ local function dump_class(out, cls, label)
                 local pn, pc = "?", "?"
                 pcall(function() pn = prop:GetFName():ToString() end)
                 pcall(function() pc = prop:GetClass():GetFName():ToString() end)
+                if pc == "StructProperty" then
+                    pcall(function() pc = pc .. "<" .. prop:GetStruct():GetFName():ToString() .. ">" end)
+                end
                 out[#out + 1] = "    prop " .. pn .. " : " .. pc
             end)
         end)
@@ -1224,6 +1227,9 @@ local function dump_class(out, cls, label)
                         local pn, pc = "?", "?"
                         pcall(function() pn = prop:GetFName():ToString() end)
                         pcall(function() pc = prop:GetClass():GetFName():ToString() end)
+                        if pc == "StructProperty" then
+                            pcall(function() pc = pc .. "<" .. prop:GetStruct():GetFName():ToString() .. ">" end)
+                        end
                         params[#params + 1] = pn .. ":" .. pc
                     end)
                 end)
@@ -1272,6 +1278,37 @@ local function discovery_dump(pawn)
     local f = io.open(ROOT .. "/discovery.txt", "w")
     if f then f:write(table.concat(out, "\n")); f:close() end
     log(("discovery dump written to %s/discovery.txt (%d lines)"):format(ROOT, #out))
+end
+
+-- Save system dump (for the save sync work): the game instance's save/load functions and the save
+-- classes, written once per game session to save-discovery.txt shortly after a level loads.
+local function save_dump(pawn)
+    local out = { "LibrarianMP " .. VERSION .. " save discovery " .. os.date() }
+    local gi
+    pcall(function() gi = pawn:GetWorld():GetGameInstance() end)
+    if not valid(gi) then pcall(function() gi = FindFirstOf("LibrarianGameInstanceBase") end) end
+    out[#out + 1] = "game instance: " .. tostring(full_name(gi))
+    local gic; if valid(gi) then pcall(function() gic = gi:GetClass() end) end
+    dump_class(out, gic, "GameInstance")
+    for _, n in ipairs({ "LibrarianGameInstanceBase", "LibrarianSaveGame", "LibrarianSlotSaveGame",
+        "SystemSaveGame", "LibrarianSaveData", "LibrarianSaveMetadata", "BookSaveInfo", "GameProgressData",
+        "SaveSlotInfo", "LibrarianSlotInfo", "SlotInfo", "AutoSaveSlotInfo" }) do
+        dump_class(out, StaticFindObject("/Script/Librarian." .. n), n)
+    end
+    -- A few live values.
+    for _, pn in ipairs({ "MaxSaveSlots", "MaxAutoSaveSlots", "SaveGameName", "SelectedLevel" }) do
+        pcall(function() out[#out + 1] = ("value %s = %s"):format(pn, tostring(gi[pn])) end)
+    end
+    pcall(function()
+        local nl = gi.NextLoadSlotInfo
+        out[#out + 1] = "value NextLoadSlotInfo = " .. tostring(nl)
+        for _, f in ipairs({ "SlotIndex", "MapIndex", "IsAutoSave", "isAutoSave", "SlotNum", "AutoSave", "LevelIdx" }) do
+            pcall(function() out[#out + 1] = ("  .%s = %s"):format(f, tostring(nl[f])) end)
+        end
+    end)
+    local f = io.open(ROOT .. "/save-discovery.txt", "w")
+    if f then f:write(table.concat(out, "\n")); f:close() end
+    log(("save discovery written to %s/save-discovery.txt (%d lines)"):format(ROOT, #out))
 end
 
 local function status_report()
@@ -1405,7 +1442,11 @@ local function tick(pawn, dt)
         ExecuteInGameThread(hook_visible)
     end
 
-    if S.want_dump then S.want_dump = false; pcall(discovery_dump, pawn) end
+    if S.want_dump then S.want_dump = false; pcall(discovery_dump, pawn); pcall(save_dump, pawn) end
+    if not S.save_dumped and S.clock - (S.world_t or S.clock) > 5 then
+        S.save_dumped = true
+        pcall(save_dump, pawn)
+    end
     if S.want_status then S.want_status = false; status_report() end
     if trace_f or S.want_trace then pcall(trace_tick, pawn) end
 end

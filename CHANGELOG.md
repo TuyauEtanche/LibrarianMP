@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.23
+- Groundwork for sending the host's save to joining players: 5 s after the first level loads, the
+  mod writes `Mods/LibrarianMP/save-discovery.txt`, a list of the game's save/load functions and
+  save classes (also written by Ctrl+F7). Nothing else changes.
+
 ## 0.3.22
 - Fix: a book another player shelved could look stuck just short of the shelf. The game swapped
   it for its floor copy mid-slide (crosshair), and resting it afterwards didn't move that copy,
