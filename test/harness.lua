@@ -11,10 +11,10 @@ local function obj(name, fields)
     return o
 end
 
--- world: 3 books, one bookcase with 4 slots
+-- world: 5 books, one bookcase with 8 slots
 local books = {}
 local hooks = {} -- RegisterHook targets, by function path
-for i = 1, 3 do
+for i = 1, 5 do
     books[i] = obj("BP_GrabbingBook_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_GrabbingBook_C_" .. i, {
         ItemInfo = { AssetIdx = 10, Chapter = i - 1 },
         loc = { X = i * 100, Y = 0, Z = 0 }, hidden = false,
@@ -44,8 +44,26 @@ for i = 1, 3 do
         IsSimulatePhysics = function(self) return self.sim end,
         coll = true, SetActorEnableCollision = function(self, c) self.coll = c end,
         K2_GetRootComponent = function() return { SetSimulatePhysics = function() end } end,
+        -- As traced (0.3.27): InsertBook calls Correct(IsAbsCorrect) at once, which only sets the
+        -- verdict; the glow (timeline CorrectEffect) starts when the shelving animation ends
+        -- (ToBookCase__FinishedFunc). glows lists the colours played (true: yellow, false: orange).
+        glows = {},
+        Correct = function(self, abs)
+            self.NeedPlayCorrectEffect = true; self["Is Abs Correct"] = abs
+            local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:Correct"]
+            if h then h({ get = function() return self end }, { get = function() return abs end }) end
+        end,
+        ToBookCase__FinishedFunc = function(self)
+            if self.NeedPlayCorrectEffect then self.CorrectEffect:PlayFromStart() end
+            local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:ToBookCase__FinishedFunc"]
+            if h then h({ get = function() return self end }) end
+        end,
     })
     local b = books[i]
+    b.CorrectEffect = {
+        PlayFromStart = function() b.glows[#b.glows + 1] = tostring(b["Is Abs Correct"]); b.NeedPlayCorrectEffect = false; b.glowf = 0 end,
+        IsPlaying = function() return b.glowf ~= nil and b.glowf < 30 end,
+    }
     -- Physics is off until something turns it on: a thrown book must get it back where it lands.
     b.SM_Book_1 = obj("SM_Book_1", {
         K2_GetComponentLocation = function() return b.loc end,
@@ -58,13 +76,16 @@ end
 local CASE_HOOK = "/Game/Librarian/Gimmick/G01/Blueprint/BP_BookCase.BP_BookCase_C:InsertBook"
 local empty = obj("empty"); empty.__dead = true
 local case = obj("BP_BookCase_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_BookCase_C_7",
-    { PlacingBookInfo = { empty, empty, empty, empty }, RowStatus = { false }, inserts = 0 })
+    { PlacingBookInfo = { empty, empty, empty, empty, empty, empty, empty, empty }, RowStatus = { false }, inserts = 0 })
 case.InsertBook = function(self, idx, b)
     if hooks[CASE_HOOK] then
         hooks[CASE_HOOK]({ get = function() return self end }, { get = function() return idx end }, { get = function() return b end })
     end
     self.PlacingBookInfo[idx + 1] = b
     self.inserts = self.inserts + 1
+    -- The game's verdict: here this case is book 2's, and slot 3 (idx 2) is its exact place.
+    b.NeedPlayCorrectEffect = false
+    b:Correct(idx == 2)
     -- The game animates the book into the slot (MoveToBookCase). As seen in a trace, that
     -- animation never ran for a book shelved on behalf of another player (one not grabbed here).
     local mtb = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:MoveToBookCase"]
@@ -72,7 +93,8 @@ case.InsertBook = function(self, idx, b)
         local tf = { Translation = { X = 900, Y = 10, Z = 150 + idx }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 } }
         mtb({ get = function() return b end }, { get = function() return tf end })
     end
-    if b.grabbed then b.loc = { X = 900, Y = 10, Z = 150 + idx }; b.aloc = b.loc end
+    -- A book grabbed here: the game's own animation ends with its placement glow.
+    if b.grabbed then b.loc = { X = 900, Y = 10, Z = 150 + idx }; b.aloc = b.loc; b:ToBookCase__FinishedFunc() end
     b.grabbed = false
 end
 case.BookDetached = function(self, b)
@@ -81,19 +103,61 @@ end
 case.SetPlacingBookInfo = function(self, idx, b) self.PlacingBookInfo[idx + 1] = b or empty end
 
 local spawned = {}
+local gi -- the game instance, made below
 local world = obj("World /Game/Maps/L_Library.L_Library", {
+    GetGameInstance = function() return gi end,
     SpawnActor = function(self, cls, loc)
         local a = obj(cls.__name .. "_spawn" .. (#spawned + 1), {
             SkeletalMeshComponent = { SetSkeletalMeshAsset = function() end, SetAnimInstanceClass = function() end },
             TextRender = { K2_SetText = function() end, SetHorizontalAlignment = function() end,
                            SetWorldSize = function() end, SetTextRenderColor = function() end },
             SetActorEnableCollision = function() end,
-            K2_SetActorLocationAndRotation = function(self, l) self.loc = l end,
+            SetActorScale3D = function(self, sc) self.scale = sc end,
+            K2_SetActorLocationAndRotation = function(self, l, r) self.loc = l; self.rot = r end,
             K2_DestroyActor = function(self) self.__dead = true end,
         })
+        -- Static mesh actors (stand-in bodies, billboards) take a mesh and a material instance.
+        a.StaticMeshComponent = { SetMobility = function() end, SetCollisionEnabled = function() end,
+            SetStaticMesh = function(_, m) a.mesh = m end, SetCastShadow = function() end,
+            CreateDynamicMaterialInstance = function(_, idx, parent)
+                local mid = obj("MID_" .. parent.__name, { params = {} })
+                mid.SetTextureParameterValue = function(self, n, t) self.params[n] = t end
+                mid.SetScalarParameterValue = function(self, n, v) self.params[n] = v end
+                mid.SetVectorParameterValue = function(self, n, v) self.params[n] = v end
+                a.mid = mid
+                return mid
+            end }
         spawned[#spawned + 1] = a
         return a
     end,
+})
+-- Save system: a game instance that saves into LAD/Librarian/Saved/SaveGames like the game does
+-- (Map01/AutoSave01/GameData.sav, ...). Each game's save says whose it is.
+local real_execute = os.execute
+local real_getenv = os.getenv
+os.getenv = function(k) if k == "LOCALAPPDATA" then return "LAD" end return real_getenv(k) end
+local SAVES = "LAD/Librarian/Saved/SaveGames"
+local function wfile(path, data)
+    real_execute('mkdir -p "' .. path:match("^(.*)/[^/]*$") .. '"')
+    local f = io.open(path, "wb"); f:write(data); f:close()
+end
+local function slot_rel(map, slot, auto) return ("Map%02d/%s%02d"):format(map, auto and "AutoSave" or "Save", slot) end
+-- My own manual save, which a joiner must back up before taking the host's.
+wfile(SAVES .. "/Map01/Save01/GameData.sav", "OWN-" .. role)
+wfile(SAVES .. "/Map01/Save01/SlotData.sav", "OWNSLOT-" .. role)
+local opened = {}
+gi = obj("BP_LibrarianGameInstance_C", {
+    SelectedLevel = 1, StartNewGame = true, NextLoadSlotInfo = { SlotNum = -1, AutoSave = false },
+    ScanAutoSaveSlots = function() return { NewestSlot = 2, FirstEmptySlot = 3 } end,
+    SaveGameData = function(self, slot, auto)
+        -- Large enough to need many chunks, with a marker of whose it is.
+        local big = ("GAME-" .. role .. "|"):rep(20000)
+        wfile(SAVES .. "/" .. slot_rel(1, slot, auto) .. "/GameData.sav", big)
+        wfile(SAVES .. "/" .. slot_rel(1, slot, auto) .. "/SlotData.sav", "SLOT-" .. role)
+    end,
+    GetSaveDataPath = function(self, map, slot, typ, auto) return slot_rel(map, slot, auto) .. "/GameData" end,
+    GetPlayLevelName = function(self, map) return "L_Library" end,
+    GetNewestSaveSlot = function() return { SlotNum = 1, AutoSave = false } end,
 })
 local bag = { Items = {} }
 local pawn = obj("BP_LibrarianCharacter_C /Game/Maps/L_Library.L_Library:PersistentLevel.Char_1", {
@@ -118,10 +182,24 @@ end
 function RegisterKeyBind() end
 function RegisterLoadMapPostHook() end
 function ExecuteInGameThread(fn) fn() end
-Key = { F7 = 1, F8 = 2, F9 = 3, F10 = 4 }; ModifierKey = { CONTROL = 1 }
+Key = { F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4 }; ModifierKey = { CONTROL = 1 }
 function FText(s) return s end
 function FName(s) return s end
-function StaticFindObject(path) return obj(path:match("([^%.]+)$")) end
+function StaticFindObject(path)
+    local o = obj(path:match("([^%.]+)$"))
+    if path:find("GameplayStatics") then
+        o.OpenLevel = function(_, ctx, name) opened[#opened + 1] = name end
+    end
+    if path:find("KismetRenderingLibrary") then
+        -- Loads a picture from disk, as the engine does: only if the file is there.
+        o.ImportFileAsTexture2D = function(_, w, file)
+            local f = io.open(file, "rb"); if not f then return nil end; f:close()
+            return obj("Texture2D " .. file, { Blueprint_GetSizeX = function() return 256 end,
+                                                Blueprint_GetSizeY = function() return 512 end })
+        end
+    end
+    return o
+end
 function FindFirstOf(n)
     if n == "BP_LibrarianCharacter_C" then return pawn end
     if n == "BP_BookCase_C" then return case end
@@ -131,7 +209,11 @@ function FindAllOf(n)
     if n == "BP_GrabbingBook_C" then return books end
     if n == "BookCaseBase" then return { case } end
 end
-os.execute = function(cmd) print("[harness] os.execute: " .. cmd) end
+os.execute = function(cmd)
+    print("[harness] os.execute: " .. cmd)
+    -- The save backup makes folders with cmd's mkdir: make them here too.
+    for d in cmd:gmatch('mkdir "([^"]+)"') do real_execute('mkdir -p "' .. d:gsub("\\", "/") .. '"') end
+end
 
 local warned = {}
 setmetatable(_G, { __index = function(_, k)
@@ -142,6 +224,7 @@ hooks["/Script/Engine.PlayerController:ClientRestart"]()
 local tickfn = hooks["/Game/Librarian/Blueprints/Character/BP_LibrarianCharacter.BP_LibrarianCharacter_C:ReceiveTick"]
 assert(tickfn, "tick not hooked")
 
+local function lerp(a, b, t) return a + (b - a) * t end
 local function sleep(s) local t = os.clock() + s; while os.clock() < t do end end
 local self_w = { get = function() return pawn end }
 local dt_w = { get = function() return 1 / 30 end }
@@ -149,6 +232,10 @@ local frames = math.floor(secs * 30)
 local fall_z, fall_seen = {}, 0      -- B: heights book 3 is shown at while A's copy falls
 local midslide_swap = false
 local midair_copy = 0                  -- B: swaps that left book 3's floor copy showing mid-flight
+local SKILL_HOOK = "/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:MoveToCaseWithSkill"
+local spell_seen = { {}, {} }          -- B: distinct spots books 4 and 5 are shown at while A's spell shelves them
+local spell_n = { 0, 0 }
+local spell_from = {}                  -- A: where each spell book leaves the hand
 local steps = {}                     -- B: per-frame movement of A's avatar while A walks
 local prev_av
 for f = 1, frames do
@@ -165,6 +252,31 @@ for f = 1, frames do
         if f == 255 then bag.Items = {}; books[3]:SetActorVisible(true); books[3].sim = true -- throws it: physics
             books[3].aloc = { X = 300, Y = 0, Z = 250 } end                -- moves the mesh only
         if f == 290 then books[3]:SetSimulate(false) end                  -- at rest: floor copy
+        -- Auto-Shelving: A picks books 4 and 5 up (4 in hand, 5 in the bag, hidden), then casts the
+        -- spell. Each book flies to its slot. Book 4 is shown flying and inserted when it arrives;
+        -- book 5 is inserted at once (the spell's flag is up), then flies hidden.
+        if f == 290 then bag.Items = { books[4], books[5] }
+            for _, bk in ipairs(bag.Items) do bk.grabbed = true; bk:SetSimulate(false); bk:SetActorVisible(true) end
+            books[5]:SetActorHiddenInGame(true) end
+        if f == 300 then
+            bag.Items = {}
+            for i = 4, 5 do local bk = books[i]; spell_from[i] = { X = bk.loc.X, Y = bk.loc.Y, Z = bk.loc.Z }; bk.grabbed = false end
+            local h = hooks[SKILL_HOOK]
+            if h then h({ get = function() return books[4] end }) end
+            pawn.IsAutoShelving = true
+            case:InsertBook(5, books[5])
+            if h then h({ get = function() return books[5] end }) end
+        end
+        if f == 301 then pawn.IsAutoShelving = false end
+        if f > 300 and f <= 318 then
+            local u = (f - 300) / 18
+            for i = 4, 5 do
+                local bk, a = books[i], spell_from[i]
+                bk.loc = { X = lerp(a.X, 900, u), Y = lerp(a.Y, 10, u), Z = lerp(a.Z, 150 + i, u) + 60 * math.sin(math.pi * u) }
+                bk.aloc = bk.loc
+            end
+        end
+        if f == 318 then case:InsertBook(4, books[4]); books[4]:SetSimulate(false); books[5]:SetSimulate(false) end
         if f >= 255 and f <= 285 then                                     -- 1 s arc, then it rests
             local u = (f - 255) / 30
             books[3].loc = { X = 300 + 60 * u, Y = 0, Z = 250 + 100 * u - 330 * u * u }
@@ -209,6 +321,13 @@ for f = 1, frames do
     end
     tickfn(self_w, dt_w)
     if role == "B" then
+        for i = 4, 5 do
+            local bk = books[i]
+            if f >= 290 and not bk.hidden and not bk.copy then
+                local k = ("%.0f,%.0f,%.0f"):format(bk.loc.X, bk.loc.Y, bk.loc.Z)
+                if not spell_seen[i - 3][k] then spell_seen[i - 3][k] = true; spell_n[i - 3] = spell_n[i - 3] + 1 end
+            end
+        end
         if f >= 250 and f <= 330 and not books[3].hidden then
             local z = books[3].loc.Z
             if z > 21 and z < 349 and not fall_z[z] then fall_z[z] = true; fall_seen = fall_seen + 1 end
@@ -229,6 +348,7 @@ for f = 1, frames do
     end
     sleep(1 / 30)
 end
+print(("[harness %s] placement glows on book2=%s"):format(role, table.concat(books[2].glows, ",")))
 print(("[harness %s] book2 hidden=%s loc=%d,%d,%d slot1=%s slot3=%s inserts=%d"):format(role, tostring(books[2].hidden),
     books[2].loc.X, books[2].loc.Y, books[2].loc.Z, tostring(case.PlacingBookInfo[1] == books[2]), tostring(case.PlacingBookInfo[3] == books[2]), case.inserts))
 if role == "B" then
@@ -238,8 +358,25 @@ if role == "B" then
     print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d physics=%s solid=%s floorcopy=%s"):format(fall_seen, tostring(books[3].hidden),
         books[3].loc.X, books[3].loc.Y, books[3].loc.Z, tostring(books[3].sim), tostring(books[3].coll), tostring(books[3].copy)))
     print(("[harness B] midair floor copies=%d"):format(midair_copy))
+    print(("[harness B] spell: book4 slot=%s at=%.0f,%.0f,%.0f moves=%d | book5 slot=%s at=%.0f,%.0f,%.0f moves=%d | inserts=%d"):format(
+        tostring(case.PlacingBookInfo[5] == books[4]), books[4].loc.X, books[4].loc.Y, books[4].loc.Z, spell_n[1],
+        tostring(case.PlacingBookInfo[6] == books[5]), books[5].loc.X, books[5].loc.Y, books[5].loc.Z, spell_n[2], case.inserts))
     print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3)))
 end
 for _, a in ipairs(spawned) do
+    if a.mid and a.mid.params.SlateUI and not a.__dead then
+        local r = a.rot or {}
+        print(("[harness %s] billboard tex=%s mesh=%s scale=%.1f,%.1f pitch=%.0f roll=%.0f z=%.0f"):format(role,
+            tostring(a.mid.params.SlateUI.__name:match("[^/]+$")), tostring(a.mesh and a.mesh.__name),
+            a.scale and a.scale.X or 0, a.scale and a.scale.Y or 0, r.Pitch or 0, r.Roll or 0, a.loc and a.loc.Z or 0))
+    end
     if a.loc then print(("[harness %s] %s at %.0f,%.0f,%.0f dead=%s"):format(role, a.__name, a.loc.X, a.loc.Y, a.loc.Z, tostring(a.__dead))) end
+end
+do
+    local function rd(p) local f = io.open(p, "rb"); if not f then return "none" end; local d = f:read("a"); f:close(); return d end
+    local coop = rd(SAVES .. "/Map01/Save30/GameData.sav")
+    local p = io.popen('ls Mods/LibrarianMP/save-backups 2>/dev/null'); local bdir = p:read("l"); p:close()
+    local own = bdir and rd("Mods/LibrarianMP/save-backups/" .. bdir .. "/Map01/Save01/GameData.sav") or "none"
+    print(("[harness %s] save sync: coop=%s size=%d slot=%s backup=%s opened=%s next=%s"):format(role, coop:sub(1, 7), #coop,
+        rd(SAVES .. "/Map01/Save30/SlotData.sav"), own, table.concat(opened, ","), tostring(gi.NextLoadSlotInfo.SlotNum)))
 end

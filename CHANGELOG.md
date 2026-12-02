@@ -1,5 +1,78 @@
 # Changelog
 
+## 0.3.29
+- Fix (0.3.23): books another player shelved still didn't glow. The 0.3.27 trace showed why: the
+  game calls the book's `Correct` inside InsertBook, which only records the verdict; the glow
+  itself (timeline `CorrectEffect`, 1 s) starts when the shelving animation ends, and that never
+  happens for a book the mod slides in. 0.3.23 took the early `Correct` for "the game already
+  glowed it" and did nothing. Now, when the mod's slide ends, it starts the `CorrectEffect`
+  timeline (the game's verdict picks yellow or faint orange), checks 0.2 s later that it runs,
+  and if not runs the game's own end of the shelving animation instead. Skipped when the game's
+  own animation ended (`ToBookCase__FinishedFunc`), or for a wrong bookcase.
+- Test: the fake game records the verdict in InsertBook and glows only when the shelving
+  animation ends, as traced.
+
+## 0.3.28
+- A joining player gets the host's save. About a second after a joiner is in a level, their mod
+  asks the host (the lowest player id; the Steam host is #1). The host's game saves into its
+  newest autosave slot (no manual save is touched) and sends that slot's two files (about 3.8 MB,
+  in 48 KB pieces with a checksum, through the usual connection: no new bridge or relay). The
+  joiner backs up every save of theirs to `Mods/LibrarianMP/save-backups/<date>` (the 10 newest
+  backups are kept), writes the host's save into slot 30 (`coop_slot`), and loads it. Once per
+  game session; the joiner's book events wait until then. `"save_sync": false` turns it off.
+- New file `Scripts/savesync.lua` (transfer, backup, install), with its own test.
+- Test: the fake games save like the game; the second player must end up with the first one's
+  save in slot 30, its own save backed up, and the level reloaded.
+
+## 0.3.27
+- Player models: a picture dropped in `Mods/LibrarianMP/models/` is a model by its file name with
+  no config needed (`joe.png` makes `"joe"`, a 180 cm billboard). Another player who asks to be
+  seen as `joe` shows that way for everyone who has the picture.
+- Test: player A asks to be seen as `testpic`, which only exists as `models/testpic.png` on B.
+
+## 0.3.26
+- Auto-Shelving: every book the spell shelves now flies or slides into its slot on the other
+  players' screens, not only the one in your hand. The caster's mod recognises a spell's shelving
+  (the book's `MoveToCaseWithSkill`, or the character's/bookcase's auto-shelving flag) and follows
+  each book like a dropped one: its flight is streamed while it is shown, and "shelved" is sent
+  once it rests in its slot. Books still in the bag are no longer streamed as "carried" while the
+  spell flies them. A book shelved while hidden in the bag (never shown flying) slides in from the
+  caster's hands. A book shown flying goes into its slot from where it is, with no hop and no
+  0.3 s wait.
+- Trace: also logs the spell calls (`MoveToCaseWithSkill`, `GrabFromSkill`, the book's
+  `BezierCurveMove`/`GoToPath`/`ToCenterPoint`/`RotateFromCenter` ends, the bookcase's `Shelve`
+  and `ReturnBookToCase`, the character's `AutoShelve` and skill calls), with the auto-shelving
+  flags, to check the spell in a two-game test.
+- Test: the fake game casts the spell on two books (one shown flying and inserted on arrival, one
+  inserted at once and flying hidden); the other player must see both move and end in their slots.
+  test.sh waits for both fake games to start before starting the bridges.
+
+## 0.3.25
+- Player models: other players can be drawn as a picture that always faces you (billboard), as
+  any static mesh, or as before (`3d`, the default). Models are named in config.json `models`
+  (pictures go in `Mods/LibrarianMP/models/`); `others_model` picks how you see everyone,
+  `player_models` how you see one player, and `model` how you would like to be seen (sent with
+  your position). A model that can't be shown falls back to `3d`. Built-in `placeholder` picture.
+- A billboard is the engine plane drawn with the 3D-widget material and the PNG loaded at
+  runtime; Ctrl+F6 cycles its orientation (0-7) in case it shows turned or mirrored.
+- Test: player A asks to be seen as `placeholder`; B must draw A as that billboard.
+
+## 0.3.24
+- Groundwork for sending the host's save to joining players: 5 s after the first level loads, the
+  mod writes `LibrarianMP-save-discovery.txt` next to the game exe (beside the trace log), a list of the game's save/load functions and
+  save classes (also written by Ctrl+F7). Nothing else changes.
+
+## 0.3.23
+- A book another player shelves now gets the game's own placement glow on your screen too: yellow
+  in its exact slot, faint orange on the right bookcase in the wrong order, none on a wrong
+  bookcase. The game decides which (its InsertBook verdict, read off the book); since the mod slides
+  the book in itself, the game never ends its own animation for it, so the mod plays the game's
+  `Correct` effect when the slide ends, unless the game already played it. `"shelve_glow": false`
+  in config.json turns it off.
+- Trace: the game's `Correct`, `CorrectEffect` end, `ToggleSameTypeEffect` and the bookcase's
+  `ToggleCorrectBookCaseEffect` are logged, with the verdict for each remote shelving.
+- Test: the fake game glows a shelved book as the game does; both players must see both glows.
+
 ## Tools: local relay 0.2.0 (tools/ghost, mod unchanged)
 - Ghost is now opt-in. `ghost_relay.py` without flags is a plain local relay, so only real players
   show up when testing several games; `--ghost` adds Ghost back (`--books`/`--drops` imply it).

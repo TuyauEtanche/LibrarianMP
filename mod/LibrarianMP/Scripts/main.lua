@@ -6,6 +6,8 @@
 --     ends up when you put it down (it moves there in theirs). A book you shelve is shelved in their
 --     game with the bookcase's own InsertBook, so it counts toward their rows and progress too;
 --   * streams a book you drop or throw while it falls, so the others see it fall live;
+--   * other players are drawn with a model of your choice: the game's body, a picture that faces
+--     you (billboard) or any mesh (see "player models"); Ctrl+F6 turns billboard pictures;
 --   * Ctrl+F7 writes discovery.txt (the game's book/bookcase classes) for the next version;
 --   * Ctrl+F8 writes the connection status to the UE4SS log.
 --
@@ -14,7 +16,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.22"
+local VERSION = "0.3.29"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -22,6 +24,7 @@ local MOD = "LibrarianMP"
 
 local json = require("json")
 local ipc = require("ipc")
+local savesync = require("savesync")
 
 local ROOT = "Mods/LibrarianMP"
 local CHAR_BP = "/Game/Librarian/Blueprints/Character/BP_LibrarianCharacter.BP_LibrarianCharacter_C"
@@ -36,7 +39,12 @@ local DEFAULTS = {
     servers = nil,           -- list of { server = "host:port", tls = bool }, tried in order
     sync_books = true,       -- send/apply book pick-ups and put-downs
     real_shelving = true,    -- shelve other players' books with the game's own InsertBook (counts progress)
+    shelve_glow = true,      -- give others' shelved books the game's placement glow (yellow / faint orange)
     avatar_anim = true,      -- give avatars the character's animation blueprint (idle pose)
+    model = "3d",            -- how the others see me, if they have that model (see "player models")
+    others_model = "",       -- how I see everyone else; "" = each player's own "model"
+    player_models = nil,     -- { ["name"] = "model" }: how I see one player (wins over others_model)
+    models = nil,            -- { ["name"] = { type = ..., ... } }: my own models, beside the built-in ones
     pose_hz = 15,
     live_drops = true,
     show_carried = true,     -- show the book another player picked up in front of them (else hide it)       -- stream a dropped book's position while it falls (and show others' falling)
@@ -46,6 +54,8 @@ local DEFAULTS = {
     interp_delay = 0.15,     -- seconds remote players and falling books are shown behind, to smooth them
     log_messages = false,    -- log every network message (debugging)
     trace = false,           -- write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it in game)
+    save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
+    coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into
 }
 local cfg = {}
 do
@@ -70,7 +80,11 @@ local S = {
     book_index = nil, book_index_t = -1e9,
     remote_held = {},    -- key -> peer id holding it
     just_shelved = {},   -- book full name -> clock when my shelve hook reported it
-    shelving = {},       -- book full name -> { b=, t=, from=, target= }: others' books animating into a slot
+    skill = {},          -- book full name -> clock: my book sent to a shelf by a spell (Auto-Shelving)
+    shelve_queue = {},   -- book full name -> { m=, t=, b= }: my shelvings, sent a moment later (see flush_shelves)
+    shelving = {},       -- book full name -> { b=, t=, from=, target=, glow= }: others' books animating into a slot
+    glowed = {},         -- book full name -> clock the game's own shelving animation last ended on it
+    glowcheck = {},      -- book full name -> { b=, t=, pose=, tried= }: glows the mod started, checked once
     landing = {},        -- book full name -> { b=, t= }: others' books finishing their landing under physics
     carried = {},        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
     flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
@@ -78,6 +92,8 @@ local S = {
     want_dump = false, want_status = false, want_trace = false, want_mark = false,
     watch = {},          -- book full name -> { b=, till= }: books the trace follows
     clock = 0,
+    -- Save sync (kept across level loads): phase nil | "ask" | "receiving" | "loading" | "done".
+    save = { phase = nil, asked_t = nil, tries = 0, host = nil, pct = 0, out = nil },
 }
 
 -- ------------------------------------------------------------------ helpers
@@ -297,8 +313,168 @@ local function make_standin_body(world, loc, peer)
     return nil
 end
 
-local function make_avatar(pawn, world, peer)
-    local loc = peer.cur and { X = peer.cur.x, Y = peer.cur.y, Z = peer.cur.z } or { X = 0, Y = 0, Z = 0 }
+-- ------------------------------------------------------------------ player models
+-- How another player is drawn. A model is a name, looked up in config "models" and then in the
+-- built-in list below. Types:
+--   { type = "3d" }  the game's character mesh, or the stand-in body when the pawn has none
+--   { type = "billboard", image = "file.png", height = 180, z = 0, orient = 0 }
+--       a picture (in Mods/LibrarianMP/models) standing on the floor and always turned to you;
+--       height in cm (width follows the picture), z raises it, orient 0-7 if it shows rotated or
+--       mirrored (Ctrl+F6 cycles it in game to find the right one)
+--   { type = "mesh", mesh = "/Game/Path/SM_Thing.SM_Thing", scale = { X = 1, Y = 1, Z = 1 }, z = 0, yaw = 0 }
+--       any static mesh the game has loaded or can load
+-- A name with no definition but a picture Mods/LibrarianMP/models/<name>.png is a 180 cm billboard
+-- of that picture, so dropping joe.png in the folder makes "joe" a model.
+-- Which model a player gets: config player_models[their name], else others_model, else the
+-- model they chose for themselves (sent with their position), else "3d". A model that can't be
+-- shown (missing picture, unknown name) falls back to "3d".
+local MODELS_DIR = ROOT .. "/models"
+local BUILTIN_MODELS = {
+    ["3d"] = { type = "3d" },
+    placeholder = { type = "billboard", image = "placeholder.png", height = 180 },
+}
+local function model_def(name)
+    if type(name) ~= "string" or name == "" then return nil end
+    local m = type(cfg.models) == "table" and cfg.models[name] or nil
+    if type(m) ~= "table" then m = BUILTIN_MODELS[name] end
+    if type(m) == "table" and type(m.type) == "string" then return m end
+    -- No definition: a picture models/<name>.png is a billboard of that name.
+    if name:match("^[%w_%-]+$") then
+        local f = io.open(MODELS_DIR .. "/" .. name .. ".png", "rb")
+        if f then
+            f:close()
+            m = { type = "billboard", image = name .. ".png", height = 180 }
+            BUILTIN_MODELS[name] = m
+            return m
+        end
+    end
+    return nil
+end
+local function model_for(peer)
+    local choices = { type(cfg.player_models) == "table" and cfg.player_models[peer.name] or nil,
+                      cfg.others_model, peer.model }
+    for i = 1, 3 do
+        if model_def(choices[i]) then return choices[i] end
+    end
+    return "3d"
+end
+
+-- A billboard is the engine's 1 m plane mesh drawn with the material UWidgetComponent uses for
+-- 3D widgets: it takes any texture as "SlateUI" and uses its alpha as the cut-out. The picture is
+-- loaded from disk at runtime (ImportFileAsTexture2D). Override with "billboard_material" and
+-- "billboard_param" in config.json if a game lacks these.
+local BB_PLANE = "/Engine/BasicShapes/Plane.Plane"
+local BB_MATERIALS = {
+    "/Engine/EngineMaterials/Widget3DPassThrough_Masked.Widget3DPassThrough_Masked",
+    "/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent",
+    "/Engine/EngineMaterials/Widget3DPassThrough_Masked_OneSided.Widget3DPassThrough_Masked_OneSided",
+    "/Engine/EngineMaterials/Widget3DPassThrough_Translucent_OneSided.Widget3DPassThrough_Translucent_OneSided",
+    "/Engine/EngineMaterials/Widget3DPassThrough_Opaque.Widget3DPassThrough_Opaque",
+    "/Engine/EngineMaterials/Widget3DPassThrough.Widget3DPassThrough",
+}
+-- The plane faces +Z. Each orientation turns it to face the actor's +X (toward you) with the
+-- plane's X axis up, down, left or right; 4-7 are the same mirrored.
+local BB_ORIENT = { { 90, 0, 180 }, { -90, 0, 0 }, { 0, 90, -90 }, { 0, -90, 90 } }
+
+local function game_dir()
+    if S.game_dir == nil then
+        S.game_dir = false
+        pcall(function()
+            local dirs = rawget(_G, "IterateGameDirectories")()
+            local d = dirs.Game.Binaries.Win64.__absolute_path
+            if type(d) == "string" and d ~= "" then S.game_dir = d:gsub("\\", "/") end
+        end)
+    end
+    return S.game_dir
+end
+
+local function make_billboard(world, loc, peer, def)
+    if type(def.image) ~= "string" or def.image == "" then return nil, "no image set" end
+    local rel = MODELS_DIR .. "/" .. def.image
+    local f = io.open(rel, "rb")
+    if not f then return nil, "picture not found: " .. rel end
+    f:close()
+    local mesh = find_mesh(BB_PLANE)
+    if not mesh then return nil, "plane mesh not found" end
+    local mat, mat_path
+    local mats = type(cfg.billboard_material) == "string" and { cfg.billboard_material } or BB_MATERIALS
+    for _, mp in ipairs(mats) do
+        mat = find_mesh(mp)
+        if mat then mat_path = mp; break end
+    end
+    if not mat then return nil, "no billboard material found" end
+    local KRL = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+    if not valid(KRL) then return nil, "KismetRenderingLibrary not found" end
+    local path = game_dir() and (game_dir() .. "/" .. rel) or rel
+    local tex
+    pcall(function() tex = KRL:ImportFileAsTexture2D(world, path) end)
+    if not valid(tex) then return nil, "could not load " .. path end
+    local w, h
+    pcall(function() w, h = tex:Blueprint_GetSizeX(), tex:Blueprint_GetSizeY() end)
+    if type(w) ~= "number" or type(h) ~= "number" or w <= 0 or h <= 0 then w, h = 1, 2 end
+    local a = spawn(world, "/Script/Engine.StaticMeshActor", loc)
+    if not a then return nil, "could not spawn the billboard actor" end
+    local param = type(cfg.billboard_param) == "string" and cfg.billboard_param or "SlateUI"
+    local ok, err = pcall(function()
+        local comp = a.StaticMeshComponent
+        comp:SetMobility(2)
+        comp:SetStaticMesh(mesh)
+        comp:SetCollisionEnabled(0)
+        pcall(function() comp:SetCastShadow(false) end)
+        local mid = comp:CreateDynamicMaterialInstance(0, mat, FName("None"))
+        assert(valid(mid), "no material instance")
+        mid:SetTextureParameterValue(FName(param), tex)
+        pcall(function() mid:SetScalarParameterValue(FName("OpacityFromTexture"), 1) end)
+        pcall(function() mid:SetVectorParameterValue(FName("TintColorAndOpacity"), { R = 1, G = 1, B = 1, A = 1 }) end)
+        peer.bb_tex = tex -- keep a hold of it while the avatar lives
+    end)
+    pcall(function() a:SetActorEnableCollision(false) end)
+    if not ok then
+        pcall(function() a:K2_DestroyActor() end)
+        return nil, "material setup failed: " .. tostring(err)
+    end
+    local H = tonumber(def.height) or 180
+    peer.bb = { H = H, W = H * w / h, orient = tonumber(def.orient) or 0, z = tonumber(def.z) or 0 }
+    log(("billboard for %s: %s (%dx%d, %s)"):format(peer.name, def.image, w, h, mat_path:match("([^%.]+)$")))
+    return a
+end
+
+--- World rotation and scale of a billboard turned to face `yaw` (degrees).
+local function bb_pose(bb, yaw)
+    local o = math.floor(S.bb_orient or bb.orient or 0) % 8
+    local r = BB_ORIENT[o % 4 + 1]
+    local x_up = o % 4 < 2
+    local sx, sy = (x_up and bb.H or bb.W) / 100, (x_up and bb.W or bb.H) / 100
+    if o >= 4 then sy = -sy end
+    -- facing yaw applied after the plane's own turn: q = q_yaw * q_orient
+    local a, b = rot_to_quat(0, yaw, 0), rot_to_quat(r[1], r[2], r[3])
+    local q = { a[4] * b[1] + a[1] * b[4] + a[2] * b[3] - a[3] * b[2],
+                a[4] * b[2] - a[1] * b[3] + a[2] * b[4] + a[3] * b[1],
+                a[4] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[4],
+                a[4] * b[4] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3] }
+    local p, y, ro = quat_to_rot(q)
+    return { Pitch = p, Yaw = y, Roll = ro }, { X = sx, Y = sy, Z = 1 }
+end
+
+local function make_mesh_body(world, loc, peer, def)
+    local mesh = type(def.mesh) == "string" and find_mesh(def.mesh)
+    if not mesh then return nil, "mesh not found: " .. tostring(def.mesh) end
+    local a = spawn(world, "/Script/Engine.StaticMeshActor", loc)
+    if not a then return nil, "could not spawn the mesh actor" end
+    local ok = pcall(function()
+        local comp = a.StaticMeshComponent
+        comp:SetMobility(2)
+        comp:SetStaticMesh(mesh)
+        comp:SetCollisionEnabled(0)
+    end)
+    pcall(function() a:SetActorEnableCollision(false) end)
+    if not ok then pcall(function() a:K2_DestroyActor() end); return nil, "mesh setup failed" end
+    if type(def.scale) == "table" then pcall(function() a:SetActorScale3D(def.scale) end) end
+    peer.body_z, peer.body_yaw = tonumber(def.z) or 0, tonumber(def.yaw) or 0
+    return a
+end
+
+local function make_3d_body(pawn, world, loc, peer)
     local a = spawn(world, "/Script/Engine.SkeletalMeshActor", loc)
     if a then
         pcall(function() a:SetActorEnableCollision(false) end)
@@ -328,6 +504,27 @@ local function make_avatar(pawn, world, peer)
     else
         log("could not spawn an avatar for " .. tostring(peer.name))
     end
+    return a
+end
+
+local function make_avatar(pawn, world, peer)
+    local loc = peer.cur and { X = peer.cur.x, Y = peer.cur.y, Z = peer.cur.z } or { X = 0, Y = 0, Z = 0 }
+    local name = model_for(peer)
+    local def = model_def(name)
+    peer.model_shown = name
+    local a, why
+    if def.type == "billboard" then
+        a, why = make_billboard(world, loc, peer, def)
+    elseif def.type == "mesh" then
+        a, why = make_mesh_body(world, loc, peer, def)
+    elseif def.type ~= "3d" then
+        why = "unknown model type " .. tostring(def.type)
+    end
+    if not a then
+        if def.type ~= "3d" then log(("model %s for %s: %s; using 3d"):format(name, peer.name, tostring(why))) end
+        peer.bb = nil
+        a = make_3d_body(pawn, world, loc, peer)
+    end
     peer.actor = a
 
     local t = spawn(world, "/Script/Engine.TextRenderActor", loc)
@@ -352,15 +549,18 @@ local function drop_world_cache()
         if valid(peer.actor) then pcall(function() peer.actor:K2_DestroyActor() end) end
         if valid(peer.tag) then pcall(function() peer.tag:K2_DestroyActor() end) end
         peer.actor, peer.tag, peer.body_z, peer.spawn_failed = nil, nil, nil, nil
+        peer.bb, peer.bb_tex, peer.body_yaw, peer.model_shown, peer.bb_scale = nil, nil, nil, nil, nil
     end
     S.book_index, S.book_index_t = nil, -1e9
-    S.bag, S.settling, S.cases, S.flying, S.carried, S.landing, S.shelving = {}, {}, nil, {}, {}, {}, {}
+    S.bag, S.settling, S.cases, S.flying, S.carried, S.landing, S.shelving, S.glowed, S.glowcheck = {}, {}, nil, {}, {}, {}, {}, {}, {}
+    S.skill, S.shelve_queue, S.pawn = {}, {}, nil
 end
 
 local function destroy_avatar(peer)
     if valid(peer.actor) then pcall(function() peer.actor:K2_DestroyActor() end) end
     if valid(peer.tag) then pcall(function() peer.tag:K2_DestroyActor() end) end
     peer.actor, peer.tag, peer.body_z = nil, nil, nil
+    peer.bb, peer.bb_tex, peer.body_yaw, peer.model_shown, peer.bb_scale = nil, nil, nil, nil, nil
 end
 
 -- ------------------------------------------------------------------ books
@@ -605,10 +805,16 @@ end
 local BOOK_BP = "/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C"
 local BOOK_FNS = { "SetActorVisible", "SetSimulate", "GrabFromPlayer", "HoldCancel", "DetachActor", "Cancel",
                    "AddImpulse", "MoveToSpaceArea", "SpawnBehindPlayer", "TeleportEffect", "SetBookInfo", "RefreshInfo",
-                   "MoveToBookCase", "ToBookCase__FinishedFunc" }
+                   "MoveToBookCase", "ToBookCase__FinishedFunc", "Correct", "CorrectEffect__FinishedFunc",
+                   "ToggleSameTypeEffect", "MoveToCaseWithSkill", "GrabFromSkill",
+                   "BezierCurveMove__FinishedFunc", "GoToPath__FinishedFunc", "ToCenterPoint__FinishedFunc",
+                   "RotateFromCenter__FinishedFunc" }
 -- Shelving: how the game animates a book into its slot is what a shelving from another player
 -- must reproduce.
-local CASE_FNS = { "InsertBook", "BookDetached", "SetPlacingBookInfo", "BookDonePlace_Event", "BackToCorrectPlace" }
+local CASE_FNS = { "InsertBook", "BookDetached", "SetPlacingBookInfo", "BookDonePlace_Event", "BackToCorrectPlace",
+                   "ToggleCorrectBookCaseEffect", "Shelve", "ReturnBookToCase" }
+-- Spells (Auto-Shelving): which of these the game calls, and in what order with the book calls.
+local CHAR_FNS = { "AutoShelve", "TryExecuteSkillBySlot", "MajorSkillUsed", "FinalSkillUsed" }
 local HISM_FNS = { "UpdateInstance", "UpdateWPO", "SetCustomData" }
 local trace_hooked, trace_hook_asked = false, false
 local info_fields -- field names of the Info struct the floor-copy manager takes
@@ -661,14 +867,22 @@ local function register_trace_hooks()
                 local args = {}
                 for i, a in ipairs({ ... }) do args[i] = arg_str(a) end
                 local o; pcall(function() o = self:get() end)
-                trace(("game %s(%s) %s%s"):format(label, table.concat(args, ", "), short(full_name(o)),
-                    is_book and valid(o) and (" | " .. book_state(o)) or ""))
+                local extra = ""
+                if is_book == "case" and valid(o) then
+                    pcall(function() extra = (" | AutoShelving=%s AutoShelveNum=%s"):format(tostring(o.AutoShelving), tostring(o.AutoShelveNum)) end)
+                elseif is_book == "char" and valid(o) then
+                    pcall(function() extra = " | IsAutoShelving=" .. tostring(o.IsAutoShelving) end)
+                elseif is_book and valid(o) then
+                    extra = " | " .. book_state(o)
+                end
+                trace(("game %s(%s) %s%s"):format(label, table.concat(args, ", "), short(full_name(o)), extra))
             end)
         end)
         if not ok then trace("could not hook " .. label .. ": " .. tostring(err)) end
     end
     for _, f in ipairs(BOOK_FNS) do hook(BOOK_BP .. ":" .. f, f, true) end
-    for _, f in ipairs(CASE_FNS) do hook(CASE_BP .. ":" .. f, "case." .. f, false) end
+    for _, f in ipairs(CASE_FNS) do hook(CASE_BP .. ":" .. f, "case." .. f, "case") end
+    for _, f in ipairs(CHAR_FNS) do hook("/Script/Librarian.LibrarianCharacter:" .. f, "char." .. f, "char") end
     if hp then for _, f in ipairs(HISM_FNS) do hook(hp .. ":" .. f, "HISM." .. f, false) end end
     trace("game calls hooked")
 end
@@ -715,6 +929,78 @@ local function detach_here(b)
         applying(function() case:SetPlacingBookInfo(idx, nil) end)
     end
     return ok
+end
+
+--- The game's verdict on a book it has just been told to shelve. Traced (0.3.27): InsertBook calls
+--- the book's Correct(IsAbsCorrect) at once for the right bookcase, which sets NeedPlayCorrectEffect
+--- and "Is Abs Correct"; the glow itself (timeline CorrectEffect: yellow for the right slot, faint
+--- orange for the right bookcase in the wrong order) only starts when the shelving animation ends
+--- (ToBookCase__FinishedFunc) and lasts 1 s, after which the game draws the book as its floor copy.
+--- No Correct means a wrong bookcase: no glow.
+--- Returns "abs", "near", "none", or nil if the flags can't be read.
+local function placement_glow(b)
+    local need, abs
+    pcall(function() need = b.NeedPlayCorrectEffect end)
+    pcall(function() abs = b["Is Abs Correct"] end)
+    if type(need) ~= "boolean" then return nil end
+    if not need then return "none" end
+    return abs == true and "abs" or "near"
+end
+
+local function glow_playing(b)
+    local on; pcall(function() on = b.CorrectEffect:IsPlaying() end)
+    return on
+end
+
+--- Last resort: run the game's own end of the shelving animation, which starts the glow. Done
+--- only if starting the glow's timeline didn't work; the book is put back if it moved.
+local function finish_like_game(b, pose)
+    local ok, err = applying(function() b:ToBookCase__FinishedFunc() end)
+    local now = book_pose(b)
+    if pose and now and math.abs(now.X - pose.loc.X) + math.abs(now.Y - pose.loc.Y) + math.abs(now.Z - pose.loc.Z) > 5 then
+        freeze_and_move(b, pose.loc, pose.r)
+        trace("glow: the game's animation end moved " .. short(full_name(b)) .. " to " .. fmt3(now) .. ": put back")
+    end
+    return ok, err
+end
+
+--- Start the game's placement glow on another player's book that the mod slid into its slot: the
+--- game never ends its own shelving animation for it, so it never starts the glow. Skipped when
+--- the game's animation did end (it started the glow itself) or for a wrong bookcase.
+local function play_glow(b, sh)
+    local n = full_name(b) or ""
+    local g = sh.glow
+    if not cfg.shelve_glow or not valid(b) then return end
+    if (S.glowed[n] or -1) >= sh.t then trace("glow: the game's own animation ended on " .. short(n)); return end
+    if g ~= "abs" and g ~= "near" then trace(("glow: none for %s (%s)"):format(short(n), tostring(g))); return end
+    local loc, r = book_pose(b)
+    local pose = loc and { loc = loc, r = r }
+    local ok, err = pcall(function() b.CorrectEffect:PlayFromStart() end)
+    trace(("glow: %s on %s, CorrectEffect started%s"):format(g, short(n), ok and "" or (" failed: " .. tostring(err))))
+    if not ok then
+        local ok2, err2 = finish_like_game(b, pose)
+        trace("glow: ran the game's animation end instead" .. (ok2 and "" or (", failed: " .. tostring(err2))))
+        return
+    end
+    S.glowcheck[n] = { b = b, t = S.clock, pose = pose }
+end
+
+--- 0.2 s after starting a glow, check its timeline runs; if not, try the game's animation end.
+local function glow_tick()
+    for n, c in pairs(S.glowcheck) do
+        if not valid(c.b) then S.glowcheck[n] = nil
+        elseif S.clock - c.t > 0.2 then
+            S.glowcheck[n] = nil
+            local on = glow_playing(c.b)
+            if on == false and (S.glowed[n] or -1) < c.t then
+                local ok, err = finish_like_game(c.b, c.pose)
+                trace(("glow: CorrectEffect not playing on %s, ran the game's animation end%s"):format(short(n),
+                    ok and "" or (" failed: " .. tostring(err))))
+            else
+                trace(("glow: CorrectEffect playing on %s: %s"):format(short(n), tostring(on)))
+            end
+        end
+    end
 end
 
 local function pick_book(m)
@@ -793,6 +1079,7 @@ local function apply_book(pawn, m)
         track_push(f.tr, m.ts, { X = m.x, Y = m.y, Z = m.z, P = m.p or 0, Yw = m.yw or 0, R = m.r or 0 })
         return
     end
+    local was_flying = S.flying[bname] ~= nil
     S.flying[bname] = nil -- any other state ends a flight
     S.landing[bname] = nil
 
@@ -822,17 +1109,27 @@ local function apply_book(pawn, m)
         local inserted = false
         if valid(case) and cfg.real_shelving and not here then
             detach_here(b)
-            -- Start the flight from the shelf's front so it doesn't cross the library.
-            if m.x then freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 }) end
+            -- Start the flight from the shelf's front so it doesn't cross the library. A book shown
+            -- flying here (a spell's flight, streamed) goes on from where it is now, without a hop.
+            if was_flying and book_pose(b) then freeze_and_move(b, nil)
+            elseif m.x then freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 }) end
             -- InsertBook starts the game's shelving animation (MoveToBookCase, timeline ToBookCase).
             -- For a book that wasn't grabbed here the timeline may never run (seen in a trace: the
             -- book stayed in mid-air), so make sure the book ticks, and shelve_tick checks on it.
             pcall(function() b:SetActorTickEnabled(true) end)
             pcall(function() b.ToBookCase:SetComponentTickEnabled(true) end)
-            S.shelving[bname] = { b = b, t = S.clock, from = book_pose(b) }
+            local sh = { b = b, t = S.clock, from = book_pose(b), now = was_flying }
+            S.shelving[bname] = sh
+            -- Clear the game's verdict from an earlier shelving so a stale one can't glow this one.
+            pcall(function() b.NeedPlayCorrectEffect = false end)
+            pcall(function() b["Is Abs Correct"] = false end)
             local ok, err = applying(function() case:InsertBook(m.idx, b) end)
             inserted = ok
-            if not ok then log("InsertBook failed: " .. tostring(err)); S.shelving[bname] = nil end
+            if not ok then log("InsertBook failed: " .. tostring(err)); S.shelving[bname] = nil
+            else
+                sh.glow = placement_glow(b)
+                trace(("shelving %s for #%s: glow %s"):format(short(bname), tostring(m.from), tostring(sh.glow)))
+            end
         end
         if not inserted and m.x then
             freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 })
@@ -895,11 +1192,13 @@ local function shelve_tick()
                 pcall(function() b:SetActorVisible(true) end)
                 pcall(function() b:SetSimulate(false) end)
                 trace("shelving done by the mod: " .. short(n))
+                play_glow(b, sh)
             end
         else
             local t = sh.target
             local moved = now and sh.from and math.abs(now.X - sh.from.X) + math.abs(now.Y - sh.from.Y) + math.abs(now.Z - sh.from.Z) > 1
-            if not moved and age > 0.3 then
+            -- (A book that was flying here is already ours to move: no wait for the game's animation.)
+            if not moved and (age > 0.3 or sh.now) then
                 sh.from = now or sh.from
                 sh.fromr = nowr or { Pitch = t.P, Yaw = t.Yw, Roll = t.R }
                 sh.anim = S.clock
@@ -911,8 +1210,10 @@ local function shelve_tick()
                     freeze_and_move(b, { X = t.X, Y = t.Y, Z = t.Z }, { Pitch = t.P, Yaw = t.Yw, Roll = t.R })
                     pcall(function() b:SetSimulate(false) end)
                     trace(("shelving: %s ended at %s, not in its slot: moved it there"):format(short(n), now and fmt3(now) or "?"))
+                    play_glow(b, sh)
                 else
                     trace("shelving: the game's animation put " .. short(n) .. " in its slot")
+                    play_glow(b, sh) -- no-op if the game's own animation end played it
                 end
             end
         end
@@ -1003,6 +1304,8 @@ end
 
 --- Send a book's state, skipping exact repeats (the shelve hook and the settle check both report).
 local function send_book(m)
+    -- Until the host's save is loaded here, my books are not the shared ones: keep them to myself.
+    if S.save.phase == "ask" or S.save.phase == "receiving" or S.save.phase == "loading" then return end
     S.sent_state = S.sent_state or {}
     local sig = table.concat({ m.st, tostring(m.case), tostring(m.idx),
         (m.st == "placed" or m.st == "fly" or m.st == "carry") and table.concat({ tostring(m.x), tostring(m.y), tostring(m.z),
@@ -1030,15 +1333,92 @@ local function shelved_msg(b, case_name, idx)
     return m
 end
 
---- Hook target: the local player (or their skill) shelving a book.
+--- Where my hands are: the start of a spell's flight that the others can't be shown.
+local function hand_pose()
+    local pawn = S.pawn
+    if not valid(pawn) then return nil end
+    local loc, r
+    pcall(function()
+        local c = pawn:GetGrabItemPositionComp()
+        if valid(c) then loc = v3(c:K2_GetComponentLocation()); r = rot(c:K2_GetComponentRotation()) end
+    end)
+    if not loc then pcall(function() loc = v3(pawn:K2_GetActorLocation()) end) end
+    if loc and not near_origin(loc) then return loc, r or { Pitch = 0, Yaw = 0, Roll = 0 } end
+    return nil
+end
+
+--- Whether one of the book's own animations (a spell's flight, the slide into a slot) is playing.
+local SKILL_TIMELINES = { "ToBookCase", "BezierCurveMove", "GoToPath", "ToCenterPoint", "RotateFromCenter" }
+local function skill_moving(b)
+    for _, tl in ipairs(SKILL_TIMELINES) do
+        local playing = false
+        pcall(function()
+            local c = b[tl]
+            if valid(c) and c:IsPlaying() == true then playing = true end
+        end)
+        if playing then return true end
+    end
+    return false
+end
+
+--- A book of mine that a spell (Auto-Shelving) sends to a shelf: it flies there on its own, so it
+--- is followed like a dropped book (its flight streamed as "fly", "shelved" once it rests in its
+--- slot) instead of being reported shelved the moment the game inserts it.
+local function mark_skill(b)
+    local n, k = full_name(b), book_key(b)
+    if not (n and k) then return end
+    S.skill[n] = S.clock
+    S.shelve_queue[n] = nil
+    -- Already reported shelved (the spell's calls came in another order): let the final
+    -- "shelved" through again once it lands.
+    if S.sent_state then S.sent_state[k] = nil end
+    local st = S.settling[n]
+    if not (st and st.skill) then
+        local hl, hr = hand_pose()
+        S.settling[n] = { key = k, t0 = S.clock, b = b, skill = true, hand = hl, handr = hr }
+    end
+end
+
+local function auto_shelving(case)
+    local on = false
+    pcall(function() if S.pawn and S.pawn.IsAutoShelving == true then on = true end end)
+    pcall(function() if case.AutoShelving == true then on = true end end)
+    return on
+end
+
+--- Hook target: the local player (or their skill) shelving a book. Sent a moment later, from the
+--- tick (flush_shelves): the spell may call MoveToCaseWithSkill on the book just after.
 local function on_insert_book(case, idx, b)
     if S.applying or not S.my_id or not cfg.sync_books then return end
     if not (valid(case) and valid(b)) then return end
+    local n = full_name(b)
+    if not n then return end
+    if (S.skill[n] and S.clock - S.skill[n] < 10) or auto_shelving(case) then
+        mark_skill(b)
+        trace("spell shelving " .. short(n) .. ": following its flight")
+        return
+    end
     local m = shelved_msg(b, full_name(case), idx)
+    -- Shelved while hidden: it came out of the bag, not from my hand (a spell the hooks above
+    -- didn't recognise). The others slide it in from my hands.
+    local hidden; pcall(function() hidden = b.bHidden end)
+    if m and hidden == true then
+        local h, hr = hand_pose()
+        if h then m.x, m.y, m.z, m.p, m.yw, m.r = r1(h.X), r1(h.Y), r1(h.Z), r1(hr.Pitch), r1(hr.Yaw), r1(hr.Roll) end
+    end
     if m then
-        S.settling[full_name(b)] = nil
-        S.just_shelved[full_name(b)] = S.clock
-        send_book(m)
+        S.settling[n] = nil
+        S.just_shelved[n] = S.clock
+        S.shelve_queue[n] = { m = m, t = S.clock }
+    end
+end
+
+local function flush_shelves()
+    for n, q in pairs(S.shelve_queue) do
+        if S.clock - q.t >= 0.04 then
+            S.shelve_queue[n] = nil
+            send_book(q.m)
+        end
     end
 end
 
@@ -1058,7 +1438,8 @@ local function track_my_books(pawn)
     for n, k in pairs(S.bag) do
         -- Shelved straight from the bag: the shelve hook already reported it, nothing falls.
         local js = S.just_shelved[n]
-        if not now_bag[n] and not (js and S.clock - js < 1) then S.settling[n] = { key = k, t0 = S.clock } end
+        local sk = S.settling[n] and S.settling[n].skill
+        if not now_bag[n] and not (js and S.clock - js < 1) and not sk then S.settling[n] = { key = k, t0 = S.clock } end
     end
     S.bag = now_bag
 end
@@ -1075,7 +1456,8 @@ local function follow_carry(pawn)
         local n, k = full_name(b), book_key(b)
         local hidden; pcall(function() hidden = b.bHidden end)
         local js = S.just_shelved[n]
-        if n and k and hidden ~= true and not (js and S.clock - js < 2) then
+        local sk = n and S.skill[n] and S.clock - S.skill[n] < 10
+        if n and k and hidden ~= true and not (js and S.clock - js < 2) and not sk then
             seen[n] = true
             local loc, r = book_pose(b)
             local sent = S.carry_sent[n]
@@ -1106,7 +1488,7 @@ local function follow_drops()
             S.settling[n] = nil
         elseif not (loc and r) then
             -- No usable pose this time (e.g. at the origin while the game moves it): try again.
-            if S.clock - st.t0 > 6 then S.settling[n] = nil end
+            if S.clock - st.t0 > (st.skill and 10 or 6) then S.settling[n] = nil end
         else
             local obj = n:match("([^%.:]+)$")
             local age = S.clock - st.t0
@@ -1125,16 +1507,32 @@ local function follow_drops()
                 local still = st.last and math.abs(loc.X - st.last.X) + math.abs(loc.Y - st.last.Y)
                     + math.abs(loc.Z - st.last.Z) < 0.5
                 st.last, st.chk = loc, S.clock
-                if (still and age > 0.8) or age > 6 then
-                    local _, cname, idx = find_case_slot(b)
+                st.still_n = still and (st.still_n or 0) + 1 or 0
+                local _, cname, idx = find_case_slot(b)
+                -- A spell's flight can pause on the way (books gather before they fly): it is
+                -- over once the book rests in a slot (or after 4 s still, 10 s in all).
+                local done
+                if st.skill then
+                    done = (st.still_n >= 2 and not skill_moving(b) and (cname or age > 4)) or age > 10
+                else done = (still and age > 0.8) or age > 6 end
+                if done then
                     if cname then
-                        send_book(shelved_msg(b, cname, idx))
+                        local m = shelved_msg(b, cname, idx)
+                        -- Never shown flying (hidden all the way): the others slide it in from
+                        -- my hands, where they last saw it.
+                        if m and st.skill and not st.sent and st.hand then
+                            local h, hr = st.hand, st.handr or {}
+                            m.x, m.y, m.z = r1(h.X), r1(h.Y), r1(h.Z)
+                            m.p, m.yw, m.r = r1(hr.Pitch or 0), r1(hr.Yaw or 0), r1(hr.Roll or 0)
+                        end
+                        if m then S.just_shelved[n] = S.clock; send_book(m) end
                     else
                         send_book({ t = "book", key = st.key, st = "placed", obj = obj,
                                     x = r1(loc.X), y = r1(loc.Y), z = r1(loc.Z),
                                     p = r1(r.Pitch), yw = r1(r.Yaw), r = r1(r.Roll) })
                     end
                     S.settling[n] = nil
+                    S.skill[n] = nil
                 end
             end
         end
@@ -1151,6 +1549,204 @@ local function peer(id, name)
         p.name = name
     end
     return p
+end
+
+-- ------------------------------------------------------------------ save sync
+-- A joiner asks the host (the lowest player id: the Steam host is #1) for its save. The host saves
+-- its current game into its newest autosave slot (the game rotates those anyway, so no manual
+-- save is touched), then sends that slot's two files. The joiner backs up its own saves to
+-- Mods/LibrarianMP/save-backups/<date>, writes the host's files into its co-op slot (coop_slot),
+-- and loads that slot. Once per game session; book events are held back until then.
+local SAVE_PATH_FOLDER, SAVE_PATH_GAMEDATA, SAVE_PATH_SLOTDATA = 0, 1, 2
+
+local function saves_dir()
+    local la = os.getenv("LOCALAPPDATA")
+    return la and (la:gsub("\\", "/") .. "/Librarian/Saved/SaveGames") or nil
+end
+
+local function game_instance(pawn)
+    local gi
+    pcall(function() gi = pawn:GetWorld():GetGameInstance() end)
+    if valid(gi) then return gi end
+    return nil
+end
+
+local function notify(text)
+    log("save sync: " .. text)
+    pcall(function()
+        local gm = FindFirstOf("LibrarianGameMode")
+        if valid(gm) then gm:ShowNotification(FText("LibrarianMP: " .. text), 4.0) end
+    end)
+end
+
+-- Folder of a slot, as an absolute path. Asks the game (GetSaveDataPath) and falls back to the
+-- layout seen on disk (Map01/Save01, Map01/AutoSave01).
+local function slot_folder(gi, map, slot, auto)
+    local base = saves_dir()
+    local got
+    pcall(function()
+        local r = gi:GetSaveDataPath(map, slot, SAVE_PATH_GAMEDATA, auto)
+        got = type(r) == "string" and r or r:ToString()
+    end)
+    if type(got) == "string" and got ~= "" then
+        got = got:gsub("\\", "/")
+        local dir = got:match("^(.*)/[^/]*$") or got
+        if dir:match("^%a:/") then return dir, got end
+        local rel = dir:match("SaveGames/(.*)$") or dir
+        if base then return base .. "/" .. rel, got end
+    end
+    if not base then return nil, got end
+    return ("%s/Map%02d/%s%02d"):format(base, map, auto and "AutoSave" or "Save", slot), got
+end
+
+local function read_slot(dir)
+    local g = savesync.read_file(dir .. "/GameData.sav")
+    local sd = savesync.read_file(dir .. "/SlotData.sav")
+    if not g or not sd then return nil end
+    return { { name = "GameData.sav", data = g }, { name = "SlotData.sav", data = sd } }
+end
+
+-- Host: a player asked for the save. Save now, read the files a moment later (save_tick).
+local function save_request(pawn, from)
+    local gi = game_instance(pawn)
+    if not gi then send({ t = "savefail", to = from, msg = "host has no game loaded" }); return end
+    local map, slot = 1, nil
+    pcall(function() map = gi.SelectedLevel end)
+    pcall(function()
+        local info = gi:ScanAutoSaveSlots()
+        slot = info.NewestSlot
+        if type(slot) ~= "number" or slot < 0 then slot = info.FirstEmptySlot end
+    end)
+    if type(slot) == "number" and slot >= 0 then
+        local ok, err = pcall(function() gi:SaveGameData(slot, true) end)
+        log(("save sync: #%s asked for the save; saved autosave slot %d of map %d (%s)")
+            :format(tostring(from), slot, map, ok and "ok" or tostring(err)))
+    else
+        log("save sync: no autosave slot to save into; sending the newest save as it is")
+    end
+    S.save.out = { to = from, t = S.clock + 1.5, map = map, slot = slot }
+end
+
+local function save_send_files(pawn)
+    local o = S.save.out
+    S.save.out = nil
+    local gi = game_instance(pawn)
+    local files, from
+    if gi and type(o.slot) == "number" and o.slot >= 0 then
+        local dir, raw = slot_folder(gi, o.map, o.slot, true)
+        log(("save sync: autosave %d is %s (game path %s)"):format(o.slot, tostring(dir), tostring(raw)))
+        files = dir and read_slot(dir)
+        from = dir
+    end
+    if not files and gi then
+        -- The game's own idea of the newest save.
+        pcall(function()
+            local nl = gi:GetNewestSaveSlot()
+            local dir = slot_folder(gi, o.map, nl.SlotNum, nl.AutoSave)
+            files = dir and read_slot(dir)
+            from = dir
+        end)
+    end
+    if not files then
+        send({ t = "savefail", to = o.to, msg = "host could not read its save" })
+        log("save sync: could not read a save to send")
+        return
+    end
+    savesync.queue(o.to, files, { map = o.map, ver = VERSION })
+    log(("save sync: sending %s to #%s (%d bytes)"):format(tostring(from), tostring(o.to), #files[1].data + #files[2].data))
+end
+
+-- Joiner: every file arrived. Back up, write the co-op slot, load it.
+local function save_install(pawn, files, map)
+    local gi = game_instance(pawn)
+    local base = saves_dir()
+    if not gi or not base then notify("cannot find the save folder; keeping your own game"); return false end
+    map = tonumber(map) or 1
+    local slot = tonumber(cfg.coop_slot) or 30
+    local slot_dirs = {}
+    for mi = 1, 4 do
+        for i = 1, 30 do slot_dirs[#slot_dirs + 1] = ("Map%02d/Save%02d"):format(mi, i) end
+        for i = 1, 3 do slot_dirs[#slot_dirs + 1] = ("Map%02d/AutoSave%02d"):format(mi, i) end
+    end
+    local broot = ROOT .. "/save-backups"
+    savesync.prune(broot, 9) -- with the new one, the 10 newest stay
+    local bdir = broot .. "/" .. os.date("%Y%m%d-%H%M%S")
+    local n, found = savesync.backup(base, bdir, slot_dirs, { "SystemSetting.sav", "Sav_Backup.sav" })
+    if n < found then notify(("backup incomplete (%d of %d files); keeping your own game"):format(n, found)); return false end
+    log(("save sync: backed up %d save files to %s"):format(n, bdir))
+    local dir = slot_folder(gi, map, slot, false)
+    local ok, err = savesync.install(dir, files)
+    if not ok then notify("could not write the host's save: " .. tostring(err)); return false end
+    log(("save sync: host's save written to %s"):format(dir))
+    -- Load it: the title menu's way, the next level load reads NextLoadSlotInfo.
+    local lvl
+    pcall(function() lvl = gi:GetPlayLevelName(map); lvl = type(lvl) == "string" and lvl or lvl:ToString() end)
+    pcall(function() gi.SelectedLevel = map end)
+    pcall(function() gi.StartNewGame = false end)
+    pcall(function() gi.NextLoadSlotInfo.SlotNum = slot end)
+    pcall(function() gi.NextLoadSlotInfo.AutoSave = false end)
+    local check = "?"
+    pcall(function() check = tostring(gi.NextLoadSlotInfo.SlotNum) end)
+    log(("save sync: loading slot %d of map %d (level %s, NextLoadSlotInfo.SlotNum=%s)"):format(slot, map, tostring(lvl), check))
+    if type(lvl) ~= "string" or lvl == "" then notify("saved the host's game in slot " .. slot .. "; load it from the menu"); return true end
+    notify("loading the host's game")
+    local okl, errl = pcall(function()
+        local gs = StaticFindObject("/Script/Engine.Default__GameplayStatics")
+        if not valid(gs) then error("no GameplayStatics") end
+        gs:OpenLevel(pawn, FName(lvl), true, "")
+    end)
+    if not okl then notify("saved the host's game in slot " .. slot .. "; load it from the menu (" .. tostring(errl) .. ")") end
+    return true
+end
+
+-- Called every tick.
+local function save_tick(pawn)
+    local sv = S.save
+    if sv.out and S.clock >= sv.out.t then save_send_files(pawn) end
+    if savesync.sending() then savesync.tick(send) end
+    if not cfg.save_sync or sv.phase == "done" or sv.phase == "loading" then return end
+    if not S.my_id or S.net ~= "connected" then return end
+    -- Only a joiner asks: the host is the lowest id in the room.
+    local host = nil
+    for id in pairs(S.peers) do if type(id) == "number" and (not host or id < host) then host = id end end
+    if not host or host > S.my_id then
+        if sv.phase == nil and next(S.peers) then sv.phase = "done" end -- I'm the host
+        return
+    end
+    if S.clock - (S.world_t or S.clock) < 1 then return end
+    if sv.phase == nil or (sv.phase == "ask" and S.clock - sv.asked_t > 20)
+        or (sv.phase == "receiving" and S.clock - sv.last_t > 30) then
+        if sv.tries >= 3 then sv.phase = "done"; notify("the host did not send its save; playing your own"); return end
+        sv.tries, sv.phase, sv.asked_t, sv.host = sv.tries + 1, "ask", S.clock, host
+        savesync.reset_incoming()
+        send({ t = "savereq", to = host, ver = VERSION })
+        log(("save sync: asked #%d for the save (try %d)"):format(host, sv.tries))
+    end
+end
+
+local function save_message(pawn, m)
+    if m.to ~= S.my_id then return end
+    if m.t == "savereq" then
+        if m.from then save_request(pawn, m.from) end
+    elseif m.t == "savefail" then
+        S.save.phase = "done"
+        notify("the host could not send its save (" .. tostring(m.msg) .. "); playing your own")
+    elseif m.t == "save" and S.save.phase ~= "done" and S.save.phase ~= "loading" then
+        S.save.phase, S.save.last_t = "receiving", S.clock
+        local done, res, prog = savesync.receive(m)
+        if done == true then
+            S.save.phase = "loading"
+            local ok, err = pcall(save_install, pawn, res, m.map)
+            if not ok then log("save sync: install error " .. tostring(err)) end
+            S.save.phase = "done"
+        elseif done == false then
+            S.save.phase = "ask"; S.save.asked_t = -1e9 -- ask again at once
+            log("save sync: " .. tostring(res))
+        elseif prog and math.floor(prog * 4) > S.save.pct then
+            S.save.pct = math.floor(prog * 4)
+            if S.save.pct < 4 then notify(("receiving the host's game %d%%"):format(S.save.pct * 25)) end
+        end
+    end
 end
 
 local function handle(pawn, m)
@@ -1174,6 +1770,8 @@ local function handle(pawn, m)
     elseif t == "error" then
         S.net, S.net_msg = "error", m.msg or ""
         log("relay refused: " .. tostring(m.msg))
+    elseif t == "savereq" or t == "save" or t == "savefail" then
+        save_message(pawn, m)
     elseif t == "join" then
         peer(m.id, m.name)
         log(tostring(m.name) .. " joined")
@@ -1187,6 +1785,7 @@ local function handle(pawn, m)
         local p = peer(m.from)
         p.map = m.map
         p.pose = m
+        p.model = type(m.model) == "string" and m.model:sub(1, 64) or nil
         if type(m.x) == "number" and type(m.yaw) == "number" then
             p.track = p.track or track_new({ yaw = true })
             track_push(p.track, m.ts, { x = m.x, y = m.y, z = m.z, yaw = m.yaw,
@@ -1212,6 +1811,9 @@ local function dump_class(out, cls, label)
                 local pn, pc = "?", "?"
                 pcall(function() pn = prop:GetFName():ToString() end)
                 pcall(function() pc = prop:GetClass():GetFName():ToString() end)
+                if pc == "StructProperty" then
+                    pcall(function() pc = pc .. "<" .. prop:GetStruct():GetFName():ToString() .. ">" end)
+                end
                 out[#out + 1] = "    prop " .. pn .. " : " .. pc
             end)
         end)
@@ -1224,6 +1826,9 @@ local function dump_class(out, cls, label)
                         local pn, pc = "?", "?"
                         pcall(function() pn = prop:GetFName():ToString() end)
                         pcall(function() pc = prop:GetClass():GetFName():ToString() end)
+                        if pc == "StructProperty" then
+                            pcall(function() pc = pc .. "<" .. prop:GetStruct():GetFName():ToString() .. ">" end)
+                        end
                         params[#params + 1] = pn .. ":" .. pc
                     end)
                 end)
@@ -1274,6 +1879,37 @@ local function discovery_dump(pawn)
     log(("discovery dump written to %s/discovery.txt (%d lines)"):format(ROOT, #out))
 end
 
+-- Save system dump (for the save sync work): the game instance's save/load functions and the save
+-- classes, written once per game session to save-discovery.txt shortly after a level loads.
+local function save_dump(pawn)
+    local out = { "LibrarianMP " .. VERSION .. " save discovery " .. os.date() }
+    local gi
+    pcall(function() gi = pawn:GetWorld():GetGameInstance() end)
+    if not valid(gi) then pcall(function() gi = FindFirstOf("LibrarianGameInstanceBase") end) end
+    out[#out + 1] = "game instance: " .. tostring(full_name(gi))
+    local gic; if valid(gi) then pcall(function() gic = gi:GetClass() end) end
+    dump_class(out, gic, "GameInstance")
+    for _, n in ipairs({ "LibrarianGameInstanceBase", "LibrarianSaveGame", "LibrarianSlotSaveGame",
+        "SystemSaveGame", "LibrarianSaveData", "LibrarianSaveMetadata", "BookSaveInfo", "GameProgressData",
+        "SaveSlotInfo", "LibrarianSlotInfo", "SlotInfo", "AutoSaveSlotInfo" }) do
+        dump_class(out, StaticFindObject("/Script/Librarian." .. n), n)
+    end
+    -- A few live values.
+    for _, pn in ipairs({ "MaxSaveSlots", "MaxAutoSaveSlots", "SaveGameName", "SelectedLevel" }) do
+        pcall(function() out[#out + 1] = ("value %s = %s"):format(pn, tostring(gi[pn])) end)
+    end
+    pcall(function()
+        local nl = gi.NextLoadSlotInfo
+        out[#out + 1] = "value NextLoadSlotInfo = " .. tostring(nl)
+        for _, f in ipairs({ "SlotIndex", "MapIndex", "IsAutoSave", "isAutoSave", "SlotNum", "AutoSave", "LevelIdx" }) do
+            pcall(function() out[#out + 1] = ("  .%s = %s"):format(f, tostring(nl[f])) end)
+        end
+    end)
+    local f = io.open("LibrarianMP-save-discovery.txt", "w")
+    if f then f:write(table.concat(out, "\n")); f:close() end
+    log(("save discovery written to LibrarianMP-save-discovery.txt (%d lines)"):format(#out))
+end
+
 local function status_report()
     local names = {}
     for id, p in pairs(S.peers) do
@@ -1292,6 +1928,7 @@ local hook_visible -- defined with the other hooks below
 
 local function tick(pawn, dt)
     S.clock = S.clock + dt
+    S.pawn = pawn
 
     local world; pcall(function() world = pawn:GetWorld() end)
     local wkey = (full_name(world) or "?") .. "@" .. tostring(full_name(pawn))
@@ -1328,6 +1965,7 @@ local function tick(pawn, dt)
             local m = { t = "pose", key = "pose:" .. tostring(S.my_id), own = true, map = S.map,
                         x = r1(mesh_loc.X), y = r1(mesh_loc.Y), z = r1(mesh_loc.Z), yaw = r1(mesh_rot.Yaw),
                         tx = r1(act_loc.X), ty = r1(act_loc.Y), tz = r1(act_loc.Z + 105) }
+            if type(cfg.model) == "string" and cfg.model ~= "" and cfg.model ~= "3d" then m.model = cfg.model end
             local l = S.last_sent
             local moved = not l or math.abs(l.x - m.x) + math.abs(l.y - m.y) + math.abs(l.z - m.z) > 1
                 or math.abs(l.yaw - m.yaw) > 1 or S.clock - l.at > 1
@@ -1339,29 +1977,62 @@ local function tick(pawn, dt)
     end
 
     -- Avatars.
-    local cam_yaw
+    local cam_yaw, cam_loc
     pcall(function()
         local pc = pawn:GetController()
         cam_yaw = rot(pc.PlayerCameraManager:GetCameraRotation()).Yaw
+        cam_loc = v3(pc.PlayerCameraManager:GetCameraLocation())
     end)
+    if S.want_orient then
+        S.want_orient = false
+        local cur
+        for _, p in pairs(S.peers) do if p.bb then cur = cur or p.bb.orient end end
+        S.bb_orient = (math.floor(S.bb_orient or cur or 0) + 1) % 8
+        log(("billboard orientation %d (put \"orient\": %d in the model to keep it)"):format(S.bb_orient, S.bb_orient))
+        for _, p in pairs(S.peers) do
+            if valid(p.tag) then
+                pcall(function() p.tag.TextRender:K2_SetText(FText(("%s [%d]"):format(p.name, S.bb_orient))) end)
+            end
+        end
+    end
     for id, p in pairs(S.peers) do
         local pose = p.pose
         if pose and pose.map == S.map and world and p.track then
             p.cur = track_sample(p.track) or p.cur
+            if p.model_shown and p.model_shown ~= model_for(p) then
+                destroy_avatar(p) -- their model changed: build the new one
+                p.spawn_failed = nil
+            end
             if not valid(p.actor) and not p.spawn_failed then
                 make_avatar(pawn, world, p)
                 if not p.actor then p.spawn_failed = true end
             end
             local c = p.cur
-            if valid(p.actor) then
+            local tag_z = c.tz
+            if valid(p.actor) and p.bb then
+                -- Standing on the floor under the player (their actor is ~90 above it, tz 105
+                -- above that), turned to face my camera.
+                local bb = p.bb
+                local floor = c.tz - 195 + bb.z
+                local yaw = (cam_yaw or 0) + 180
+                if cam_loc then yaw = math.atan(cam_loc.Y - c.ty, cam_loc.X - c.tx) * R2D end
+                local r, sc = bb_pose(bb, yaw)
+                pcall(function()
+                    p.actor:K2_SetActorLocationAndRotation({ X = c.tx, Y = c.ty, Z = floor + bb.H / 2 }, r, false, {}, true)
+                    if not (p.bb_scale and p.bb_scale.X == sc.X and p.bb_scale.Y == sc.Y) then
+                        p.actor:SetActorScale3D(sc); p.bb_scale = sc
+                    end
+                end)
+                tag_z = math.max(c.tz, floor + bb.H + 15)
+            elseif valid(p.actor) then
                 pcall(function()
                     p.actor:K2_SetActorLocationAndRotation({ X = c.x, Y = c.y, Z = c.z + (p.body_z or 0) },
-                        { Pitch = 0, Yaw = c.yaw, Roll = 0 }, false, {}, true)
+                        { Pitch = 0, Yaw = c.yaw + (p.body_yaw or 0), Roll = 0 }, false, {}, true)
                 end)
             end
             if valid(p.tag) then
                 pcall(function()
-                    p.tag:K2_SetActorLocationAndRotation({ X = c.tx, Y = c.ty, Z = c.tz },
+                    p.tag:K2_SetActorLocationAndRotation({ X = c.tx, Y = c.ty, Z = tag_z },
                         { Pitch = 0, Yaw = (cam_yaw or 0) + 180, Roll = 0 }, false, {}, true)
                 end)
             end
@@ -1389,10 +2060,12 @@ local function tick(pawn, dt)
         local ok, err = pcall(follow_carry, pawn)
         if not ok then log("carry tracking error: " .. tostring(err)) end
     end
+    if next(S.shelve_queue) then pcall(flush_shelves) end
     if next(S.flying) then pcall(move_flying) end
     if next(S.carried) then pcall(move_carried) end
     if next(S.landing) then pcall(land_tick) end
     if next(S.shelving) then pcall(shelve_tick) end
+    if next(S.glowcheck) then pcall(glow_tick) end
 
     -- The bookcase blueprint loads with the library map; hook it from outside this tick.
     if not shelf_hooked and not shelf_hook_asked and valid(StaticFindObject(CASE_BP)) then
@@ -1405,7 +2078,15 @@ local function tick(pawn, dt)
         ExecuteInGameThread(hook_visible)
     end
 
-    if S.want_dump then S.want_dump = false; pcall(discovery_dump, pawn) end
+    do
+        local ok, err = pcall(save_tick, pawn)
+        if not ok then log("save sync error: " .. tostring(err)) end
+    end
+    if S.want_dump then S.want_dump = false; pcall(discovery_dump, pawn); pcall(save_dump, pawn) end
+    if not S.save_dumped and S.clock - (S.world_t or S.clock) > 5 then
+        S.save_dumped = true
+        pcall(save_dump, pawn)
+    end
     if S.want_status then S.want_status = false; status_report() end
     if trace_f or S.want_trace then pcall(trace_tick, pawn) end
 end
@@ -1456,6 +2137,12 @@ hook_visible = function()
     vis_hooked = ok
     log(ok and "hooked book SetActorVisible" or ("could not hook SetActorVisible: " .. tostring(err)))
     pcall(function()
+        RegisterHook(BOOK_BP .. ":ToBookCase__FinishedFunc", function(self)
+            local b; pcall(function() b = self:get() end)
+            if valid(b) then S.glowed[full_name(b) or ""] = S.clock end
+        end)
+    end)
+    pcall(function()
         RegisterHook(BOOK_BP .. ":MoveToBookCase", function(self, TargetTransform)
             local b; pcall(function() b = self:get() end)
             local sh = valid(b) and S.shelving[full_name(b) or ""]
@@ -1466,6 +2153,16 @@ hook_visible = function()
                 local p, y, r = quat_to_rot({ q.X, q.Y, q.Z, q.W })
                 sh.target = { X = l.X, Y = l.Y, Z = l.Z, P = p, Yw = y, R = r }
             end)
+        end)
+    end)
+    -- A spell (Auto-Shelving) flying one of my books to a shelf.
+    pcall(function()
+        RegisterHook(BOOK_BP .. ":MoveToCaseWithSkill", function(self)
+            if S.applying or not S.my_id or not cfg.sync_books then return end
+            local b; pcall(function() b = self:get() end)
+            if not valid(b) then return end
+            local n = full_name(b)
+            if n and (S.bag[n] or S.shelve_queue[n] or (S.pawn and in_my_bag(S.pawn, b))) then pcall(mark_skill, b) end
         end)
     end)
 end
@@ -1504,6 +2201,7 @@ pcall(function()
     end)
 end)
 
+RegisterKeyBind(Key.F6, { ModifierKey.CONTROL }, function() S.want_orient = true end)
 RegisterKeyBind(Key.F7, { ModifierKey.CONTROL }, function() S.want_dump = true end)
 RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function() S.want_status = true end)
 RegisterKeyBind(Key.F9, { ModifierKey.CONTROL }, function() S.want_trace = true end)

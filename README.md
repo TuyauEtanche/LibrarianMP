@@ -56,12 +56,44 @@ and relay builds attached. A merge that doesn't bump the mod version publishes n
 | `name` | name tag; empty = Steam name (or Windows user name in relay mode) |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
 | `password`, `room` | relay password and room |
+| `save_sync` | a joiner loads the host's save (own saves backed up to `save-backups/` first) |
+| `coop_slot` | save slot the host's save goes into on a joiner's PC (default 30) |
 | `real_shelving` | shelve other players' books with the game's `InsertBook` (counts progress) |
 | `live_drops` | show a dropped or thrown book falling, frame by frame, on the other players' screens (default `true`) |
 | `landing` | another player's thrown book: `snap` (default) settles it under physics, then moves it to exactly where it rests for the thrower, the same for both players; `physics` leaves it where your own physics settled it |
+| `model` | how the other players see you, if they have that model (default `3d`) |
+| `others_model` | how you see everyone else, e.g. `placeholder`; empty (default) = each player's own `model` |
+| `player_models` | how you see one player: `{ "Name": "model" }` (wins over `others_model`) |
+| `models` | your own models, beside the built-in `3d` and `placeholder` (see below) |
 | `interp_delay` | seconds other players and falling books are shown behind, so their motion stays smooth (default `0.15`) |
 
+## Player models
+
+Other players are drawn with a model. Built in: `3d` (the game's character, or a stand-in body
+when the game has none to copy) and `placeholder` (a picture of a figure). Add your own in
+`models`:
+
+```json
+"models": {
+  "joe":   { "type": "billboard", "image": "joe.png", "height": 180 },
+  "crate": { "type": "mesh", "mesh": "/Engine/BasicShapes/Cube.Cube", "scale": { "X": 0.6, "Y": 0.6, "Z": 0.6 } }
+},
+"others_model": "joe"
+```
+
+- `billboard`: a PNG in `Mods/LibrarianMP/models/` (transparency is cut out), standing on the
+  floor and always turned toward you. `height` in cm (width follows the picture), `z` raises it,
+  `orient` 0-7 if it shows turned or mirrored: **Ctrl+F6** cycles it in game and shows the number
+  next to the name tag.
+- `mesh`: any static mesh the game has (`scale`, `z`, `yaw` optional).
+
+A picture in `models/` with no definition is a model by its file name (`joe.png` → `"joe"`,
+180 cm tall). A model that can't be shown (missing file, unknown name) falls back to `3d`, with the reason in
+`UE4SS.log`. Each player needs the picture in their own `models` folder to see it.
+
 ## Keys in game
+
+- **Ctrl+F6** — turn billboard pictures (orientation 0-7), if one shows sideways or mirrored
 
 - **Ctrl+F8** — connection status to `UE4SS.log`
 - **Ctrl+F9** — start/stop the book trace `LibrarianMP-trace.log` (next to the game exe); **Ctrl+F10** — mark the moment in it. To trace from the start, set `"trace": true` in config.json or create an empty `Mods/LibrarianMP/trace-on.txt`.
