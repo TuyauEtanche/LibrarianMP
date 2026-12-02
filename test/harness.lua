@@ -11,10 +11,10 @@ local function obj(name, fields)
     return o
 end
 
--- world: 3 books, one bookcase with 4 slots
+-- world: 5 books, one bookcase with 8 slots
 local books = {}
 local hooks = {} -- RegisterHook targets, by function path
-for i = 1, 3 do
+for i = 1, 5 do
     books[i] = obj("BP_GrabbingBook_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_GrabbingBook_C_" .. i, {
         ItemInfo = { AssetIdx = 10, Chapter = i - 1 },
         loc = { X = i * 100, Y = 0, Z = 0 }, hidden = false,
@@ -58,7 +58,7 @@ end
 local CASE_HOOK = "/Game/Librarian/Gimmick/G01/Blueprint/BP_BookCase.BP_BookCase_C:InsertBook"
 local empty = obj("empty"); empty.__dead = true
 local case = obj("BP_BookCase_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_BookCase_C_7",
-    { PlacingBookInfo = { empty, empty, empty, empty }, RowStatus = { false }, inserts = 0 })
+    { PlacingBookInfo = { empty, empty, empty, empty, empty, empty, empty, empty }, RowStatus = { false }, inserts = 0 })
 case.InsertBook = function(self, idx, b)
     if hooks[CASE_HOOK] then
         hooks[CASE_HOOK]({ get = function() return self end }, { get = function() return idx end }, { get = function() return b end })
@@ -142,6 +142,7 @@ hooks["/Script/Engine.PlayerController:ClientRestart"]()
 local tickfn = hooks["/Game/Librarian/Blueprints/Character/BP_LibrarianCharacter.BP_LibrarianCharacter_C:ReceiveTick"]
 assert(tickfn, "tick not hooked")
 
+local function lerp(a, b, t) return a + (b - a) * t end
 local function sleep(s) local t = os.clock() + s; while os.clock() < t do end end
 local self_w = { get = function() return pawn end }
 local dt_w = { get = function() return 1 / 30 end }
@@ -149,6 +150,10 @@ local frames = math.floor(secs * 30)
 local fall_z, fall_seen = {}, 0      -- B: heights book 3 is shown at while A's copy falls
 local midslide_swap = false
 local midair_copy = 0                  -- B: swaps that left book 3's floor copy showing mid-flight
+local SKILL_HOOK = "/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:MoveToCaseWithSkill"
+local spell_seen = { {}, {} }          -- B: distinct spots books 4 and 5 are shown at while A's spell shelves them
+local spell_n = { 0, 0 }
+local spell_from = {}                  -- A: where each spell book leaves the hand
 local steps = {}                     -- B: per-frame movement of A's avatar while A walks
 local prev_av
 for f = 1, frames do
@@ -165,6 +170,31 @@ for f = 1, frames do
         if f == 255 then bag.Items = {}; books[3]:SetActorVisible(true); books[3].sim = true -- throws it: physics
             books[3].aloc = { X = 300, Y = 0, Z = 250 } end                -- moves the mesh only
         if f == 290 then books[3]:SetSimulate(false) end                  -- at rest: floor copy
+        -- Auto-Shelving: A picks books 4 and 5 up (4 in hand, 5 in the bag, hidden), then casts the
+        -- spell. Each book flies to its slot. Book 4 is shown flying and inserted when it arrives;
+        -- book 5 is inserted at once (the spell's flag is up), then flies hidden.
+        if f == 290 then bag.Items = { books[4], books[5] }
+            for _, bk in ipairs(bag.Items) do bk.grabbed = true; bk:SetSimulate(false); bk:SetActorVisible(true) end
+            books[5]:SetActorHiddenInGame(true) end
+        if f == 300 then
+            bag.Items = {}
+            for i = 4, 5 do local bk = books[i]; spell_from[i] = { X = bk.loc.X, Y = bk.loc.Y, Z = bk.loc.Z }; bk.grabbed = false end
+            local h = hooks[SKILL_HOOK]
+            if h then h({ get = function() return books[4] end }) end
+            pawn.IsAutoShelving = true
+            case:InsertBook(5, books[5])
+            if h then h({ get = function() return books[5] end }) end
+        end
+        if f == 301 then pawn.IsAutoShelving = false end
+        if f > 300 and f <= 318 then
+            local u = (f - 300) / 18
+            for i = 4, 5 do
+                local bk, a = books[i], spell_from[i]
+                bk.loc = { X = lerp(a.X, 900, u), Y = lerp(a.Y, 10, u), Z = lerp(a.Z, 150 + i, u) + 60 * math.sin(math.pi * u) }
+                bk.aloc = bk.loc
+            end
+        end
+        if f == 318 then case:InsertBook(4, books[4]); books[4]:SetSimulate(false); books[5]:SetSimulate(false) end
         if f >= 255 and f <= 285 then                                     -- 1 s arc, then it rests
             local u = (f - 255) / 30
             books[3].loc = { X = 300 + 60 * u, Y = 0, Z = 250 + 100 * u - 330 * u * u }
@@ -209,6 +239,13 @@ for f = 1, frames do
     end
     tickfn(self_w, dt_w)
     if role == "B" then
+        for i = 4, 5 do
+            local bk = books[i]
+            if f >= 290 and not bk.hidden and not bk.copy then
+                local k = ("%.0f,%.0f,%.0f"):format(bk.loc.X, bk.loc.Y, bk.loc.Z)
+                if not spell_seen[i - 3][k] then spell_seen[i - 3][k] = true; spell_n[i - 3] = spell_n[i - 3] + 1 end
+            end
+        end
         if f >= 250 and f <= 330 and not books[3].hidden then
             local z = books[3].loc.Z
             if z > 21 and z < 349 and not fall_z[z] then fall_z[z] = true; fall_seen = fall_seen + 1 end
@@ -238,6 +275,9 @@ if role == "B" then
     print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d physics=%s solid=%s floorcopy=%s"):format(fall_seen, tostring(books[3].hidden),
         books[3].loc.X, books[3].loc.Y, books[3].loc.Z, tostring(books[3].sim), tostring(books[3].coll), tostring(books[3].copy)))
     print(("[harness B] midair floor copies=%d"):format(midair_copy))
+    print(("[harness B] spell: book4 slot=%s at=%.0f,%.0f,%.0f moves=%d | book5 slot=%s at=%.0f,%.0f,%.0f moves=%d | inserts=%d"):format(
+        tostring(case.PlacingBookInfo[5] == books[4]), books[4].loc.X, books[4].loc.Y, books[4].loc.Z, spell_n[1],
+        tostring(case.PlacingBookInfo[6] == books[5]), books[5].loc.X, books[5].loc.Y, books[5].loc.Z, spell_n[2], case.inserts))
     print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3)))
 end
 for _, a in ipairs(spawned) do

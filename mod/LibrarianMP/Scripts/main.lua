@@ -14,7 +14,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.22"
+local VERSION = "0.3.23"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -70,6 +70,8 @@ local S = {
     book_index = nil, book_index_t = -1e9,
     remote_held = {},    -- key -> peer id holding it
     just_shelved = {},   -- book full name -> clock when my shelve hook reported it
+    skill = {},          -- book full name -> clock: my book sent to a shelf by a spell (Auto-Shelving)
+    shelve_queue = {},   -- book full name -> { m=, t=, b= }: my shelvings, sent a moment later (see flush_shelves)
     shelving = {},       -- book full name -> { b=, t=, from=, target= }: others' books animating into a slot
     landing = {},        -- book full name -> { b=, t= }: others' books finishing their landing under physics
     carried = {},        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
@@ -355,6 +357,7 @@ local function drop_world_cache()
     end
     S.book_index, S.book_index_t = nil, -1e9
     S.bag, S.settling, S.cases, S.flying, S.carried, S.landing, S.shelving = {}, {}, nil, {}, {}, {}, {}
+    S.skill, S.shelve_queue, S.pawn = {}, {}, nil
 end
 
 local function destroy_avatar(peer)
@@ -605,10 +608,15 @@ end
 local BOOK_BP = "/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C"
 local BOOK_FNS = { "SetActorVisible", "SetSimulate", "GrabFromPlayer", "HoldCancel", "DetachActor", "Cancel",
                    "AddImpulse", "MoveToSpaceArea", "SpawnBehindPlayer", "TeleportEffect", "SetBookInfo", "RefreshInfo",
-                   "MoveToBookCase", "ToBookCase__FinishedFunc" }
+                   "MoveToBookCase", "ToBookCase__FinishedFunc", "MoveToCaseWithSkill", "GrabFromSkill", "Correct",
+                   "BezierCurveMove__FinishedFunc", "GoToPath__FinishedFunc", "ToCenterPoint__FinishedFunc",
+                   "RotateFromCenter__FinishedFunc" }
 -- Shelving: how the game animates a book into its slot is what a shelving from another player
 -- must reproduce.
-local CASE_FNS = { "InsertBook", "BookDetached", "SetPlacingBookInfo", "BookDonePlace_Event", "BackToCorrectPlace" }
+local CASE_FNS = { "InsertBook", "BookDetached", "SetPlacingBookInfo", "BookDonePlace_Event", "BackToCorrectPlace",
+                   "Shelve", "ReturnBookToCase" }
+-- Spells (Auto-Shelving): which of these the game calls, and in what order with the book calls.
+local CHAR_FNS = { "AutoShelve", "TryExecuteSkillBySlot", "MajorSkillUsed", "FinalSkillUsed" }
 local HISM_FNS = { "UpdateInstance", "UpdateWPO", "SetCustomData" }
 local trace_hooked, trace_hook_asked = false, false
 local info_fields -- field names of the Info struct the floor-copy manager takes
@@ -661,14 +669,22 @@ local function register_trace_hooks()
                 local args = {}
                 for i, a in ipairs({ ... }) do args[i] = arg_str(a) end
                 local o; pcall(function() o = self:get() end)
-                trace(("game %s(%s) %s%s"):format(label, table.concat(args, ", "), short(full_name(o)),
-                    is_book and valid(o) and (" | " .. book_state(o)) or ""))
+                local extra = ""
+                if is_book == "case" and valid(o) then
+                    pcall(function() extra = (" | AutoShelving=%s AutoShelveNum=%s"):format(tostring(o.AutoShelving), tostring(o.AutoShelveNum)) end)
+                elseif is_book == "char" and valid(o) then
+                    pcall(function() extra = " | IsAutoShelving=" .. tostring(o.IsAutoShelving) end)
+                elseif is_book and valid(o) then
+                    extra = " | " .. book_state(o)
+                end
+                trace(("game %s(%s) %s%s"):format(label, table.concat(args, ", "), short(full_name(o)), extra))
             end)
         end)
         if not ok then trace("could not hook " .. label .. ": " .. tostring(err)) end
     end
     for _, f in ipairs(BOOK_FNS) do hook(BOOK_BP .. ":" .. f, f, true) end
-    for _, f in ipairs(CASE_FNS) do hook(CASE_BP .. ":" .. f, "case." .. f, false) end
+    for _, f in ipairs(CASE_FNS) do hook(CASE_BP .. ":" .. f, "case." .. f, "case") end
+    for _, f in ipairs(CHAR_FNS) do hook("/Script/Librarian.LibrarianCharacter:" .. f, "char." .. f, "char") end
     if hp then for _, f in ipairs(HISM_FNS) do hook(hp .. ":" .. f, "HISM." .. f, false) end end
     trace("game calls hooked")
 end
@@ -793,6 +809,7 @@ local function apply_book(pawn, m)
         track_push(f.tr, m.ts, { X = m.x, Y = m.y, Z = m.z, P = m.p or 0, Yw = m.yw or 0, R = m.r or 0 })
         return
     end
+    local was_flying = S.flying[bname] ~= nil
     S.flying[bname] = nil -- any other state ends a flight
     S.landing[bname] = nil
 
@@ -822,14 +839,16 @@ local function apply_book(pawn, m)
         local inserted = false
         if valid(case) and cfg.real_shelving and not here then
             detach_here(b)
-            -- Start the flight from the shelf's front so it doesn't cross the library.
-            if m.x then freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 }) end
+            -- Start the flight from the shelf's front so it doesn't cross the library. A book shown
+            -- flying here (a spell's flight, streamed) goes on from where it is now, without a hop.
+            if was_flying and book_pose(b) then freeze_and_move(b, nil)
+            elseif m.x then freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 }) end
             -- InsertBook starts the game's shelving animation (MoveToBookCase, timeline ToBookCase).
             -- For a book that wasn't grabbed here the timeline may never run (seen in a trace: the
             -- book stayed in mid-air), so make sure the book ticks, and shelve_tick checks on it.
             pcall(function() b:SetActorTickEnabled(true) end)
             pcall(function() b.ToBookCase:SetComponentTickEnabled(true) end)
-            S.shelving[bname] = { b = b, t = S.clock, from = book_pose(b) }
+            S.shelving[bname] = { b = b, t = S.clock, from = book_pose(b), now = was_flying }
             local ok, err = applying(function() case:InsertBook(m.idx, b) end)
             inserted = ok
             if not ok then log("InsertBook failed: " .. tostring(err)); S.shelving[bname] = nil end
@@ -899,7 +918,8 @@ local function shelve_tick()
         else
             local t = sh.target
             local moved = now and sh.from and math.abs(now.X - sh.from.X) + math.abs(now.Y - sh.from.Y) + math.abs(now.Z - sh.from.Z) > 1
-            if not moved and age > 0.3 then
+            -- (A book that was flying here is already ours to move: no wait for the game's animation.)
+            if not moved and (age > 0.3 or sh.now) then
                 sh.from = now or sh.from
                 sh.fromr = nowr or { Pitch = t.P, Yaw = t.Yw, Roll = t.R }
                 sh.anim = S.clock
@@ -1030,15 +1050,92 @@ local function shelved_msg(b, case_name, idx)
     return m
 end
 
---- Hook target: the local player (or their skill) shelving a book.
+--- Where my hands are: the start of a spell's flight that the others can't be shown.
+local function hand_pose()
+    local pawn = S.pawn
+    if not valid(pawn) then return nil end
+    local loc, r
+    pcall(function()
+        local c = pawn:GetGrabItemPositionComp()
+        if valid(c) then loc = v3(c:K2_GetComponentLocation()); r = rot(c:K2_GetComponentRotation()) end
+    end)
+    if not loc then pcall(function() loc = v3(pawn:K2_GetActorLocation()) end) end
+    if loc and not near_origin(loc) then return loc, r or { Pitch = 0, Yaw = 0, Roll = 0 } end
+    return nil
+end
+
+--- Whether one of the book's own animations (a spell's flight, the slide into a slot) is playing.
+local SKILL_TIMELINES = { "ToBookCase", "BezierCurveMove", "GoToPath", "ToCenterPoint", "RotateFromCenter" }
+local function skill_moving(b)
+    for _, tl in ipairs(SKILL_TIMELINES) do
+        local playing = false
+        pcall(function()
+            local c = b[tl]
+            if valid(c) and c:IsPlaying() == true then playing = true end
+        end)
+        if playing then return true end
+    end
+    return false
+end
+
+--- A book of mine that a spell (Auto-Shelving) sends to a shelf: it flies there on its own, so it
+--- is followed like a dropped book (its flight streamed as "fly", "shelved" once it rests in its
+--- slot) instead of being reported shelved the moment the game inserts it.
+local function mark_skill(b)
+    local n, k = full_name(b), book_key(b)
+    if not (n and k) then return end
+    S.skill[n] = S.clock
+    S.shelve_queue[n] = nil
+    -- Already reported shelved (the spell's calls came in another order): let the final
+    -- "shelved" through again once it lands.
+    if S.sent_state then S.sent_state[k] = nil end
+    local st = S.settling[n]
+    if not (st and st.skill) then
+        local hl, hr = hand_pose()
+        S.settling[n] = { key = k, t0 = S.clock, b = b, skill = true, hand = hl, handr = hr }
+    end
+end
+
+local function auto_shelving(case)
+    local on = false
+    pcall(function() if S.pawn and S.pawn.IsAutoShelving == true then on = true end end)
+    pcall(function() if case.AutoShelving == true then on = true end end)
+    return on
+end
+
+--- Hook target: the local player (or their skill) shelving a book. Sent a moment later, from the
+--- tick (flush_shelves): the spell may call MoveToCaseWithSkill on the book just after.
 local function on_insert_book(case, idx, b)
     if S.applying or not S.my_id or not cfg.sync_books then return end
     if not (valid(case) and valid(b)) then return end
+    local n = full_name(b)
+    if not n then return end
+    if (S.skill[n] and S.clock - S.skill[n] < 10) or auto_shelving(case) then
+        mark_skill(b)
+        trace("spell shelving " .. short(n) .. ": following its flight")
+        return
+    end
     local m = shelved_msg(b, full_name(case), idx)
+    -- Shelved while hidden: it came out of the bag, not from my hand (a spell the hooks above
+    -- didn't recognise). The others slide it in from my hands.
+    local hidden; pcall(function() hidden = b.bHidden end)
+    if m and hidden == true then
+        local h, hr = hand_pose()
+        if h then m.x, m.y, m.z, m.p, m.yw, m.r = r1(h.X), r1(h.Y), r1(h.Z), r1(hr.Pitch), r1(hr.Yaw), r1(hr.Roll) end
+    end
     if m then
-        S.settling[full_name(b)] = nil
-        S.just_shelved[full_name(b)] = S.clock
-        send_book(m)
+        S.settling[n] = nil
+        S.just_shelved[n] = S.clock
+        S.shelve_queue[n] = { m = m, t = S.clock }
+    end
+end
+
+local function flush_shelves()
+    for n, q in pairs(S.shelve_queue) do
+        if S.clock - q.t >= 0.04 then
+            S.shelve_queue[n] = nil
+            send_book(q.m)
+        end
     end
 end
 
@@ -1058,7 +1155,8 @@ local function track_my_books(pawn)
     for n, k in pairs(S.bag) do
         -- Shelved straight from the bag: the shelve hook already reported it, nothing falls.
         local js = S.just_shelved[n]
-        if not now_bag[n] and not (js and S.clock - js < 1) then S.settling[n] = { key = k, t0 = S.clock } end
+        local sk = S.settling[n] and S.settling[n].skill
+        if not now_bag[n] and not (js and S.clock - js < 1) and not sk then S.settling[n] = { key = k, t0 = S.clock } end
     end
     S.bag = now_bag
 end
@@ -1075,7 +1173,8 @@ local function follow_carry(pawn)
         local n, k = full_name(b), book_key(b)
         local hidden; pcall(function() hidden = b.bHidden end)
         local js = S.just_shelved[n]
-        if n and k and hidden ~= true and not (js and S.clock - js < 2) then
+        local sk = n and S.skill[n] and S.clock - S.skill[n] < 10
+        if n and k and hidden ~= true and not (js and S.clock - js < 2) and not sk then
             seen[n] = true
             local loc, r = book_pose(b)
             local sent = S.carry_sent[n]
@@ -1106,7 +1205,7 @@ local function follow_drops()
             S.settling[n] = nil
         elseif not (loc and r) then
             -- No usable pose this time (e.g. at the origin while the game moves it): try again.
-            if S.clock - st.t0 > 6 then S.settling[n] = nil end
+            if S.clock - st.t0 > (st.skill and 10 or 6) then S.settling[n] = nil end
         else
             local obj = n:match("([^%.:]+)$")
             local age = S.clock - st.t0
@@ -1125,16 +1224,32 @@ local function follow_drops()
                 local still = st.last and math.abs(loc.X - st.last.X) + math.abs(loc.Y - st.last.Y)
                     + math.abs(loc.Z - st.last.Z) < 0.5
                 st.last, st.chk = loc, S.clock
-                if (still and age > 0.8) or age > 6 then
-                    local _, cname, idx = find_case_slot(b)
+                st.still_n = still and (st.still_n or 0) + 1 or 0
+                local _, cname, idx = find_case_slot(b)
+                -- A spell's flight can pause on the way (books gather before they fly): it is
+                -- over once the book rests in a slot (or after 4 s still, 10 s in all).
+                local done
+                if st.skill then
+                    done = (st.still_n >= 2 and not skill_moving(b) and (cname or age > 4)) or age > 10
+                else done = (still and age > 0.8) or age > 6 end
+                if done then
                     if cname then
-                        send_book(shelved_msg(b, cname, idx))
+                        local m = shelved_msg(b, cname, idx)
+                        -- Never shown flying (hidden all the way): the others slide it in from
+                        -- my hands, where they last saw it.
+                        if m and st.skill and not st.sent and st.hand then
+                            local h, hr = st.hand, st.handr or {}
+                            m.x, m.y, m.z = r1(h.X), r1(h.Y), r1(h.Z)
+                            m.p, m.yw, m.r = r1(hr.Pitch or 0), r1(hr.Yaw or 0), r1(hr.Roll or 0)
+                        end
+                        if m then S.just_shelved[n] = S.clock; send_book(m) end
                     else
                         send_book({ t = "book", key = st.key, st = "placed", obj = obj,
                                     x = r1(loc.X), y = r1(loc.Y), z = r1(loc.Z),
                                     p = r1(r.Pitch), yw = r1(r.Yaw), r = r1(r.Roll) })
                     end
                     S.settling[n] = nil
+                    S.skill[n] = nil
                 end
             end
         end
@@ -1292,6 +1407,7 @@ local hook_visible -- defined with the other hooks below
 
 local function tick(pawn, dt)
     S.clock = S.clock + dt
+    S.pawn = pawn
 
     local world; pcall(function() world = pawn:GetWorld() end)
     local wkey = (full_name(world) or "?") .. "@" .. tostring(full_name(pawn))
@@ -1389,6 +1505,7 @@ local function tick(pawn, dt)
         local ok, err = pcall(follow_carry, pawn)
         if not ok then log("carry tracking error: " .. tostring(err)) end
     end
+    if next(S.shelve_queue) then pcall(flush_shelves) end
     if next(S.flying) then pcall(move_flying) end
     if next(S.carried) then pcall(move_carried) end
     if next(S.landing) then pcall(land_tick) end
@@ -1466,6 +1583,16 @@ hook_visible = function()
                 local p, y, r = quat_to_rot({ q.X, q.Y, q.Z, q.W })
                 sh.target = { X = l.X, Y = l.Y, Z = l.Z, P = p, Yw = y, R = r }
             end)
+        end)
+    end)
+    -- A spell (Auto-Shelving) flying one of my books to a shelf.
+    pcall(function()
+        RegisterHook(BOOK_BP .. ":MoveToCaseWithSkill", function(self)
+            if S.applying or not S.my_id or not cfg.sync_books then return end
+            local b; pcall(function() b = self:get() end)
+            if not valid(b) then return end
+            local n = full_name(b)
+            if n and (S.bag[n] or S.shelve_queue[n] or (S.pawn and in_my_bag(S.pawn, b))) then pcall(mark_skill, b) end
         end)
     end)
 end
