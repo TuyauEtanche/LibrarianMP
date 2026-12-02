@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.34
+- Billboard brightness: the picture was still too bright in 0.3.32/0.3.33, so the log now says
+  whether the tint was applied (read back from the material) and lists the material's parameters.
+  Diagnostic only; nothing else changes.
+
 ## 0.3.33
 - The network no longer starts when the game boots. Load a level, then press **Ctrl+F5**: the
   mod connects (a friend who is hosting is joined, else you host; or the relay), and a joining

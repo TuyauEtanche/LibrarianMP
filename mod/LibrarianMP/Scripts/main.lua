@@ -19,7 +19,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.33"
+local VERSION = "0.3.34"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -472,7 +472,28 @@ local function make_billboard(world, loc, peer, def)
         pcall(function() mid:SetScalarParameterValue(FName("OpacityFromTexture"), 1) end)
         -- The 3D-widget material is unlit, so the picture glows at full strength; the tint scales it.
         local br = tonumber(def.brightness) or tonumber(cfg.billboard_brightness) or 0.4
-        pcall(function() mid:SetVectorParameterValue(FName("TintColorAndOpacity"), { R = br, G = br, B = br, A = 1 }) end)
+        local tint_ok, tint_err = pcall(function() mid:SetVectorParameterValue(FName("TintColorAndOpacity"), { R = br, G = br, B = br, A = 1 }) end)
+        -- Read it back and list the material's parameters, so the UE4SS log shows whether the tint took.
+        local rb
+        pcall(function()
+            local c = mid:K2_GetVectorParameterValue(FName("TintColorAndOpacity"))
+            rb = ("%.2f,%.2f,%.2f,%.2f"):format(c.R, c.G, c.B, c.A)
+        end)
+        local names = {}
+        pcall(function()
+            mid.VectorParameterValues:ForEach(function(_, v)
+                local n; pcall(function() n = v:get().ParameterInfo.Name:ToString() end)
+                names[#names + 1] = "vec:" .. tostring(n)
+            end)
+        end)
+        pcall(function()
+            mid.ScalarParameterValues:ForEach(function(_, v)
+                local n; pcall(function() n = v:get().ParameterInfo.Name:ToString() end)
+                names[#names + 1] = "scalar:" .. tostring(n)
+            end)
+        end)
+        log(("billboard tint %.2f: set %s%s, reads back %s; material params: %s"):format(br, tint_ok and "ok" or "FAILED",
+            tint_ok and "" or (" (" .. tostring(tint_err) .. ")"), tostring(rb), #names > 0 and table.concat(names, ", ") or "none listed"))
         peer.bb_tex = tex -- keep a hold of it while the avatar lives
     end)
     pcall(function() a:SetActorEnableCollision(false) end)
