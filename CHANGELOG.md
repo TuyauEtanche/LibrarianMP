@@ -1,8 +1,6 @@
 # Changelog
 
-## 0.3.25
-- Combined build: Auto-Shelving sync, placement glow (0.3.23), save discovery and player models
-  (both 0.3.24, built in parallel), local relay 0.2.0.
+## 0.3.26
 - Auto-Shelving: every book the spell shelves now flies or slides into its slot on the other
   players' screens, not only the one in your hand. The caster's mod recognises a spell's shelving
   (the book's `MoveToCaseWithSkill`, or the character's/bookcase's auto-shelving flag) and follows
@@ -18,6 +16,16 @@
 - Test: the fake game casts the spell on two books (one shown flying and inserted on arrival, one
   inserted at once and flying hidden); the other player must see both move and end in their slots.
   test.sh waits for both fake games to start before starting the bridges.
+
+## 0.3.25
+- Player models: other players can be drawn as a picture that always faces you (billboard), as
+  any static mesh, or as before (`3d`, the default). Models are named in config.json `models`
+  (pictures go in `Mods/LibrarianMP/models/`); `others_model` picks how you see everyone,
+  `player_models` how you see one player, and `model` how you would like to be seen (sent with
+  your position). A model that can't be shown falls back to `3d`. Built-in `placeholder` picture.
+- A billboard is the engine plane drawn with the 3D-widget material and the PNG loaded at
+  runtime; Ctrl+F6 cycles its orientation (0-7) in case it shows turned or mirrored.
+- Test: player A asks to be seen as `placeholder`; B must draw A as that billboard.
 
 ## 0.3.24
 - Groundwork for sending the host's save to joining players: 5 s after the first level loads, the
@@ -42,16 +50,6 @@
 - The local relay now works like the real one between real players: the welcome lists the
   players already in the room, the others get a `join`, and every message except pings is
   forwarded (it used to forward only poses and books).
-
-## 0.3.24 (player models)
-- Player models: other players can be drawn as a picture that always faces you (billboard), as
-  any static mesh, or as before (`3d`, the default). Models are named in config.json `models`
-  (pictures go in `Mods/LibrarianMP/models/`); `others_model` picks how you see everyone,
-  `player_models` how you see one player, and `model` how you would like to be seen (sent with
-  your position). A model that can't be shown falls back to `3d`. Built-in `placeholder` picture.
-- A billboard is the engine plane drawn with the 3D-widget material and the PNG loaded at
-  runtime; Ctrl+F6 cycles its orientation (0-7) in case it shows turned or mirrored.
-- Test: player A asks to be seen as `placeholder`; B must draw A as that billboard.
 
 ## 0.3.22
 - Fix: a book another player shelved could look stuck just short of the shelf. The game swapped
