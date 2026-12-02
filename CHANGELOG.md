@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.40
+- Test-channel check: the first build installed by a game in test mode on its own (from the
+  pre-release v0.3.40-test). No other change.
+
 ## 0.3.39
 - Bridge DLL 0.4.0; the bridge exe stays 0.3.10.
 - Test channel: pushes to the `test` branch that bump the mod version publish a GitHub
