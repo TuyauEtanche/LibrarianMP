@@ -85,7 +85,8 @@ local outgoing = {} -- list of { to, x, files = { {name, data, sum} }, f, i }
 local xfer_seq = 0
 
 --- Queue files for a player. files: list of { name = "GameData.sav", data = <bytes> }.
-function M.queue(to, files)
+--- meta: extra fields sent with every chunk (e.g. the map index).
+function M.queue(to, files, meta)
     xfer_seq = xfer_seq + 1
     local list = {}
     for _, fl in ipairs(files) do
@@ -95,7 +96,8 @@ function M.queue(to, files)
     for k = #outgoing, 1, -1 do
         if outgoing[k].to == to then table.remove(outgoing, k) end
     end
-    outgoing[#outgoing + 1] = { to = to, x = ("%d-%d"):format(os.time(), xfer_seq), files = list, f = 1, i = 1 }
+    outgoing[#outgoing + 1] = { to = to, x = ("%d-%d"):format(os.time(), xfer_seq), files = list, f = 1, i = 1,
+                               meta = meta }
     return outgoing[#outgoing].x
 end
 
@@ -112,8 +114,10 @@ function M.tick(send)
         else
             local n = math.max(1, math.ceil(#fl.data / M.CHUNK))
             local part = fl.data:sub((o.i - 1) * M.CHUNK + 1, o.i * M.CHUNK)
-            send({ t = "save", to = o.to, x = o.x, f = o.f, nf = #o.files, name = fl.name,
-                   i = o.i, n = n, size = #fl.data, sum = fl.sum, d = M.b64enc(part) })
+            local m = { t = "save", to = o.to, x = o.x, f = o.f, nf = #o.files, name = fl.name,
+                        i = o.i, n = n, size = #fl.data, sum = fl.sum, d = M.b64enc(part) }
+            for k, v in pairs(o.meta or {}) do if m[k] == nil then m[k] = v end end
+            send(m)
             budget = budget - 1
             o.i = o.i + 1
             if o.i > n then o.f, o.i = o.f + 1, 1 end
@@ -187,6 +191,15 @@ end
 M.mkdirs = mkdirs
 
 local function win(p) return (p:gsub("/", "\\")) end
+
+--- Delete all but the newest `keep` folders in dir (names sort by date). One shell call.
+function M.prune(dir, keep)
+    local d = win(dir)
+    pcall(function()
+        os.execute(('for /f "skip=%d delims=" %%d in (\'dir /b /ad /o-n "%s" 2^>nul\') do rmdir /s /q "%s\\%%d"')
+            :format(keep, d, d))
+    end)
+end
 
 --- Copy every save file that exists under saves_dir into backup_dir, keeping the layout.
 --- slot_dirs: relative slot folders to look in (e.g. "Map01/Save01"). Returns files copied.
