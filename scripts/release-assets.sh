@@ -34,6 +34,9 @@ fi
   echo "Install: extract \`LibrarianMP-$VERSION-Mod.zip\` into the game's \`Librarian/Binaries/Win64\` (UE4SS 3.0.1 must already be installed there)."
 } >> "$OUT/notes.md"
 
+# Releases ship with Steam mode by default; refuse to publish a config that doesn't.
+grep -q '"mode": *"steam"' mod/LibrarianMP/config.json \
+  || { echo "mod/LibrarianMP/config.json must have \"mode\": \"steam\" for a release" >&2; exit 1; }
 scripts/build.sh >&2
 EXE="mod/LibrarianMP/bridge/LibrarianMP-Bridge-$BVER.exe"
 cp "$EXE" "$OUT/"
