@@ -46,7 +46,7 @@ type endpoint struct {
 }
 
 type config struct {
-	Mode       string     `json:"mode"`        // "steam" (default, relay as fallback) or "relay"
+	Mode       string     `json:"mode"`        // "both" (default: Steam and relay at once), "steam" (relay as fallback) or "relay"
 	SteamHost  string     `json:"steam_host"`  // "auto" (default), "host" or "join"
 	SteamAppID uint32     `json:"steam_appid"` // 0 = detect
 	Server     string     `json:"server"`      // host:port (used when servers is empty)
@@ -55,6 +55,7 @@ type config struct {
 	Password   string     `json:"password"`
 	Room       string     `json:"room"`
 	Name       string     `json:"name"`
+	HostAfter  float64    `json:"host_after"` // seconds to look for a session before hosting (0 = 6-9 s)
 }
 
 var (
@@ -308,7 +309,7 @@ func start(dir, sess, cfgPath string) (*run, error) {
 		cfg.Room = "default"
 	}
 	if cfg.Mode == "" {
-		cfg.Mode = "steam"
+		cfg.Mode = "both"
 	}
 
 	go watchdog(r, dir, sess)
@@ -322,6 +323,12 @@ func start(dir, sess, cfgPath string) (*run, error) {
 	})
 
 	go func() {
+		// Steam and the relay together, and Steam inside the game: runRoom. The exe's Steam mode
+		// keeps its own loop (runSteam), unchanged since exe 0.3.10.
+		if cfg.Mode == "both" || (cfg.Mode == "steam" && inProcess) {
+			runRoom(r, cfg, sendCh)
+			return
+		}
 		if cfg.Mode == "steam" {
 			err := runSteam(r, cfg, sendCh) // returns if Steam cannot be used or the run ends
 			if r.stopped() {
