@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.27
+- Player models: a picture dropped in `Mods/LibrarianMP/models/` is a model by its file name with
+  no config needed (`joe.png` makes `"joe"`, a 180 cm billboard). Another player who asks to be
+  seen as `joe` shows that way for everyone who has the picture.
+- Test: player A asks to be seen as `testpic`, which only exists as `models/testpic.png` on B.
+
 ## 0.3.26
 - Auto-Shelving: every book the spell shelves now flies or slides into its slot on the other
   players' screens, not only the one in your hand. The caster's mod recognises a spell's shelving

@@ -79,7 +79,8 @@ when the game has none to copy) and `placeholder` (a picture of a figure). Add y
   next to the name tag.
 - `mesh`: any static mesh the game has (`scale`, `z`, `yaw` optional).
 
-A model that can't be shown (missing file, unknown name) falls back to `3d`, with the reason in
+A picture in `models/` with no definition is a model by its file name (`joe.png` → `"joe"`,
+180 cm tall). A model that can't be shown (missing file, unknown name) falls back to `3d`, with the reason in
 `UE4SS.log`. Each player needs the picture in their own `models` folder to see it.
 
 ## Keys in game

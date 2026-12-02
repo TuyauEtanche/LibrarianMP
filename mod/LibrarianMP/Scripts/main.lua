@@ -16,7 +16,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.26"
+local VERSION = "0.3.27"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -317,6 +317,8 @@ end
 --       mirrored (Ctrl+F6 cycles it in game to find the right one)
 --   { type = "mesh", mesh = "/Game/Path/SM_Thing.SM_Thing", scale = { X = 1, Y = 1, Z = 1 }, z = 0, yaw = 0 }
 --       any static mesh the game has loaded or can load
+-- A name with no definition but a picture Mods/LibrarianMP/models/<name>.png is a 180 cm billboard
+-- of that picture, so dropping joe.png in the folder makes "joe" a model.
 -- Which model a player gets: config player_models[their name], else others_model, else the
 -- model they chose for themselves (sent with their position), else "3d". A model that can't be
 -- shown (missing picture, unknown name) falls back to "3d".
@@ -330,6 +332,16 @@ local function model_def(name)
     local m = type(cfg.models) == "table" and cfg.models[name] or nil
     if type(m) ~= "table" then m = BUILTIN_MODELS[name] end
     if type(m) == "table" and type(m.type) == "string" then return m end
+    -- No definition: a picture models/<name>.png is a billboard of that name.
+    if name:match("^[%w_%-]+$") then
+        local f = io.open(MODELS_DIR .. "/" .. name .. ".png", "rb")
+        if f then
+            f:close()
+            m = { type = "billboard", image = name .. ".png", height = 180 }
+            BUILTIN_MODELS[name] = m
+            return m
+        end
+    end
     return nil
 end
 local function model_for(peer)

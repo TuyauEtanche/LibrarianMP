@@ -11,8 +11,10 @@ T=$(mktemp -d); trap 'pkill -f "$T/" 2>/dev/null; [ -n "${KEEP:-}" ] && echo "ke
 LMP_PASSWORD=pw "$T/relay" -addr 127.0.0.1:17999 > "$T/relay.log" 2>&1 &
 for r in A B; do
   mkdir -p "$T/$r/Mods/LibrarianMP/ipc"; cp -r mod/LibrarianMP/models "$T/$r/Mods/LibrarianMP/"
-  # A shows itself as the placeholder picture: B must draw A as that billboard.
-  model=; [ $r = A ] && model=',"model":"placeholder"'
+  # A asks to be shown as a picture: B must draw A as that billboard.
+  model=; [ $r = A ] && model=',"model":"testpic"'
+  # B has testpic.png with no definition: the file name alone makes it a model.
+  [ $r = B ] && cp mod/LibrarianMP/models/placeholder.png "$T/$r/Mods/LibrarianMP/models/testpic.png"
   echo '{"mode":"relay","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t","name":"Player'$r'","trace":true'$model'}' \
     > "$T/$r/Mods/LibrarianMP/config.json"
   (cd "$T/$r" && timeout 34 luatex --luaonly "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r 14 > "$T/$r.out" 2>&1 &)
@@ -46,7 +48,7 @@ line=$(grep "harness B\] spell" "$T/B.out" || true); echo "$line"
 case "$line" in *"book4 slot=true at=900,10,154"*"book5 slot=true at=900,10,155"*) ;; *) fail=1 ;; esac
 for k in 4 5; do m=$(echo "$line" | sed -n "s/.*book$k slot=[a-z]* at=[-0-9,]* moves=\([0-9]*\).*/\1/p"); [ "${m:-0}" -ge 8 ] || fail=1; done
 line=$(grep "harness B\] billboard" "$T/B.out" || true); echo "$line"
-case "$line" in *"tex=placeholder.png mesh=Plane scale=1.8,0.9 "*"z=90") ;; *) fail=1 ;; esac
+case "$line" in *"tex=testpic.png mesh=Plane scale=1.8,0.9 "*"z=90") ;; *) fail=1 ;; esac
 grep -q "billboard for" "$T/A.out" && { echo "A drew a billboard it was not asked for"; fail=1; }
 n=$(grep -c "mesh=" "$T/B/LibrarianMP-trace.log" 2>/dev/null || echo 0); echo "trace lines with book state on B: $n"
 [ "$n" -ge 20 ] || fail=1
