@@ -19,7 +19,7 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.37"
+local VERSION = "0.3.38"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
@@ -61,6 +61,9 @@ local DEFAULTS = {
     log_messages = false,    -- log every network message (debugging)
     trace = false,           -- write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it in game)
     net = "auto",            -- the bridge: "dll" (inside the game), "exe" (separate program), "auto" (dll, else exe)
+    join_button = true,      -- add a "Join Player" row to the title and pause menus
+    menu_delay = 1.0,        -- seconds a menu is on screen before the row is added
+    menu_start = 8,          -- seconds after the mod loads before menus are looked at
     autoconnect = false,     -- true: connect when the game starts; false: only when you press Ctrl+F5 in a level
     auto_update = true,      -- look for a newer release on GitHub at start and offer it (Ctrl+F11)
     save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
@@ -2161,6 +2164,142 @@ local function menu_dump()
     log(("menu discovery written to LibrarianMP-menu-discovery.txt (%d lines)"):format(#out))
 end
 
+-- Start the network on request (Ctrl+F5, or the Join Player row). No game objects are touched.
+local function connect_now()
+    if S.started then return true end
+    S.save.phase, S.save.tries = nil, 0
+    start_bridge()
+    return S.started
+end
+
+-- ------------------------------------------------------------------ "Join Player" menu rows
+-- A row is added to the title screen's and the pause menu's button lists (both are WBP_ widgets
+-- made of a VerticalBox of Buttons, see the 0.3.37 menu dump). Neither runs on the character's
+-- tick (there is no character on the title screen), so a LoopAsync only queues work with
+-- ExecuteInGameThread, and all widget calls happen there. The new Button and TextBlock are
+-- copies (template objects) of the menu's own Quit button and its text, so they look the same.
+-- A click is seen by polling the button's IsPressed/IsHovered (a new button has no event
+-- bound to it). Mouse only: keyboard or gamepad selection does not know the new row.
+-- Every step is logged ("menu: ...") before it is done, so a crash points at its step.
+local JOIN_MENUS = {
+    { class = "WBP_Title_C", vbox = "VerticalBox_0", quit = "Button_QuitGame", spacer = "Spacer0_1", kind = "title" },
+    { class = "WBP_PauseMenu_C", vbox = "VerticalBox_168", quit = "Button_QuitGame", spacer = "Spacer0", kind = "pause" },
+}
+local menus = {} -- widget full name -> { spec=, t0=, btn=, text=, failed=, was= }
+
+local function mlog(msg) log("menu: " .. msg) end
+
+local function join_label()
+    if S.started then return "Joining... (load a game)" end
+    return "Join Player"
+end
+
+local function add_join_row(w, st)
+    local spec = st.spec
+    mlog(("adding the Join Player row to %s"):format(tostring(full_name(w))))
+    local vbox, quit, tree = w[spec.vbox], w[spec.quit], w.WidgetTree
+    if not (valid(vbox) and valid(quit) and valid(tree)) then error("menu parts not found") end
+    local qtext
+    mlog("find the Quit button's text")
+    qtext = quit:GetChildAt(0)
+    if not valid(qtext) then error("no text on the Quit button") end
+    local cbutton, ctext = StaticFindObject("/Script/UMG.Button"), StaticFindObject("/Script/UMG.TextBlock")
+    if not (valid(cbutton) and valid(ctext)) then error("UMG classes not found") end
+    -- A spacer like the menu's own, so the row is spaced like the others.
+    local sp = w[spec.spacer]
+    if valid(sp) then
+        mlog("copy a spacer")
+        local csp = StaticFindObject("/Script/UMG.Spacer")
+        local nsp = StaticConstructObject(csp, tree, FName("LMP_Spacer_Join"), 0, 0, false, false, sp)
+        if valid(nsp) then mlog("add the spacer"); vbox:AddChildToVerticalBox(nsp) end
+    end
+    mlog("copy the Quit button")
+    local btn = StaticConstructObject(cbutton, tree, FName("LMP_Button_Join"), 0, 0, false, false, quit)
+    if not valid(btn) then error("could not copy the button") end
+    mlog("copy the Quit text")
+    local text = StaticConstructObject(ctext, tree, FName("LMP_Text_Join"), 0, 0, false, false, qtext)
+    if not valid(text) then error("could not copy the text") end
+    mlog("set the text")
+    text:SetText(FText(join_label()))
+    mlog("put the text in the button")
+    btn:AddChild(text)
+    mlog("add the button to the menu")
+    vbox:AddChildToVerticalBox(btn)
+    st.btn, st.text = btn, text
+    -- Keyboard/gamepad list: best effort (the row is only reachable with the mouse otherwise).
+    pcall(function() local ml = w.MenuList; ml[#ml + 1] = btn end)
+    mlog("done")
+end
+
+local function join_clicked(w, st)
+    mlog("Join Player clicked (" .. st.spec.kind .. ")")
+    local ok = connect_now()
+    pcall(function() st.text:SetText(FText(ok and join_label() or "Could not connect")) end)
+    if st.spec.kind == "pause" then
+        -- Back into the game so the character's tick runs and the connection is followed.
+        pcall(function() w:Resume() end)
+    end
+end
+
+local function menu_scan()
+    local now = os.clock()
+    for _, spec in ipairs(JOIN_MENUS) do
+        for _, w in pairs(FindAllOf(spec.class) or {}) do
+            if valid(w) then
+                local key = full_name(w)
+                local inview = false
+                pcall(function() inview = w:IsInViewport() end)
+                if inview and key and not menus[key] then menus[key] = { spec = spec, t0 = now, w = w } end
+            end
+        end
+    end
+end
+
+local function menu_step()
+    local now = os.clock()
+    for key, st in pairs(menus) do
+        local w = st.w
+        if not valid(w) then
+            menus[key] = nil
+        elseif not st.failed and not st.btn and now - st.t0 >= (tonumber(cfg.menu_delay) or 1) then
+            local ok, err = pcall(add_join_row, w, st)
+            if not ok then st.failed = true; mlog("failed: " .. tostring(err)) end
+        elseif st.btn then
+            if not valid(st.btn) then
+                menus[key] = nil
+            else
+                local pressed, hover = false, false
+                pcall(function() pressed = st.btn:IsPressed() end)
+                pcall(function() hover = st.btn:IsHovered() end)
+                -- A click: the button was pressed and is released over itself.
+                if st.was and not pressed and hover then join_clicked(w, st) end
+                st.was = pressed
+            end
+        end
+    end
+end
+
+local menu_tick_n = 0
+local function menu_poll()
+    menu_tick_n = menu_tick_n + 1
+    if menu_tick_n % 15 == 1 then menu_scan() end -- widgets come and go: look every ~0.5 s
+    menu_step()
+end
+
+local function menu_start()
+    if not cfg.join_button or not LoopAsync then return end
+    local t0 = os.time()
+    LoopAsync(33, function()
+        if os.time() - t0 >= (tonumber(cfg.menu_start) or 8) then
+            ExecuteInGameThread(function()
+                local ok, err = pcall(menu_poll)
+                if not ok then mlog("poll error: " .. tostring(err)) end
+            end)
+        end
+        return false
+    end)
+end
+
 local function status_report()
     local names = {}
     for id, p in pairs(S.peers) do
@@ -2202,8 +2341,7 @@ local function tick(pawn, dt)
             notify_net("already connecting or connected (" .. tostring(S.net) .. ")")
         else
             notify_net("connecting to the other players...")
-            S.save.phase, S.save.tries = nil, 0
-            start_bridge()
+            connect_now()
             if not S.started then notify_net("could not start the network (see UE4SS.log)") end
         end
     end
@@ -2491,6 +2629,7 @@ end
 if cfg.trace or trace_marker() then S.want_trace = true end
 
 update_start()
+pcall(menu_start)
 if cfg.autoconnect then start_bridge() else log("v" .. VERSION .. ": not connected; press Ctrl+F5 in a level to connect") end
 -- Late-loaded mod (hot reload): the character may already exist.
 pcall(function() if valid(FindFirstOf("BP_LibrarianCharacter_C")) then ExecuteInGameThread(hook_tick) end end)

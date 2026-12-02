@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.38
+- A "Join Player" row in the game's title screen menu and in the pause menu. It is copied from
+  the menu's own Quit button (same look) and added below it. Clicking it (mouse only for now)
+  starts the network like Ctrl+F5; in the pause menu it also resumes the game so the connection
+  is followed, on the title screen it says "Joining... (load a game)" and the host's save is
+  fetched once a level is loaded. `"join_button": false` turns the rows off.
+- The rows are made from Lua with no way to test outside the real game, so every step is logged
+  as `menu: ...` in UE4SS.log before it is done (a crash points at its step); a failed step
+  stops that menu's row and the game goes on without it. Menu code runs on the game thread
+  through `ExecuteInGameThread` (the character's tick does not run on the title screen).
+- Test: a fake pause menu; the second game connects by clicking the new row.
+
 ## 0.3.37
 - Bridge DLL 0.3.0; the bridge exe stays 0.3.10.
 - Updates from GitHub: at start the mod looks at the latest release of TuyauEtanche/LibrarianMP.

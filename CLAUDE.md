@@ -7,6 +7,8 @@ README.md for the layout. Things learned the hard way:
 - **Only touch game objects on the game thread.** All object work runs inside the hook on
   `BP_LibrarianCharacter_C:ReceiveTick`. Never from `LoopAsync`/keybind callbacks (they set flags;
   the tick acts on them). The Archipelago mod for this game crashed from async writes.
+- Menu code (the Join Player rows, Ctrl+F4 dump) runs where there is no character tick (title
+  screen): it is queued with `ExecuteInGameThread` from a `LoopAsync`, never run in the async thread.
 - Register new hooks via `ExecuteInGameThread`, never from inside the tick hook itself.
 - Drop every cached UObject when the world changes (`drop_world_cache`); never call methods on
   objects from a previous world.

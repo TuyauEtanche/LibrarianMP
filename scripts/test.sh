@@ -35,8 +35,8 @@ sim() {
     mkdir -p "$W/$r/Mods/LibrarianMP/ipc"; cp -r mod/LibrarianMP/models "$W/$r/Mods/LibrarianMP/"
     # A asks to be shown as a picture: B must draw A as that billboard.
     model=; [ $r = A ] && model=',"model":"testpic"'
-    # A connects at start, B only when its player presses the connect key (the harness presses it).
-    auto=; [ $r = A ] && auto=',"autoconnect":true'
+    # A connects at start, B only when its player clicks the Join Player row of the pause menu (the harness clicks it).
+    auto=',"menu_delay":0,"menu_start":0'; [ $r = A ] && auto=',"autoconnect":true'
     # B has testpic.png with no definition: the file name alone makes it a model.
     [ $r = B ] && cp mod/LibrarianMP/models/placeholder.png "$W/$r/Mods/LibrarianMP/models/testpic.png"
     net=',"net":"exe"'; lua="luatex --luaonly"; secs=14
@@ -85,7 +85,9 @@ sim() {
   case "$line" in *"tex=testpic.png mesh=Plane scale=0.9,1.8 "*"z=90") ;; *) fail=1 ;; esac
   grep -q "billboard for" "$W/A.out" && { echo "A drew a billboard it was not asked for"; fail=1; }
   grep -q "menu discovery written" "$W/B.out" || { echo "menu discovery did not run"; fail=1; }
-  grep -q "connect: connecting to the other players" "$W/B.out" || { echo "B did not connect on its key"; fail=1; }
+  grep -q "menu: Join Player clicked (pause)" "$W/B.out" || { echo "B did not connect with the Join Player row"; fail=1; }
+  line=$(grep "harness B\] join row" "$W/B.out" || true); echo "$line"
+  case "$line" in *"children=2 button=LMP_Button_Join text=LMP_Text_Join label=Join Player"*"resumed=true"*) ;; *"children=2 button=LMP_Button_Join text=LMP_Text_Join label=Joining"*"resumed=true"*) ;; *) fail=1 ;; esac
   grep -q "not connected; press Ctrl+F5" "$W/B.out" || { echo "B started the network at boot"; fail=1; }
   # Save sync: the player who joined second loads the other's save into slot 30, after backing up its own.
   a=$(grep "harness A\] save sync" "$W/A.out" || true); b=$(grep "harness B\] save sync" "$W/B.out" || true); echo "$a"; echo "$b"
