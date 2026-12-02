@@ -272,10 +272,13 @@ local prev_av
 for f = 1, frames do
     local t = f / 30
     -- B connects the way a player does, with the key; A connects at start (autoconnect).
-    -- B joins by clicking the Join Player row the mod adds to the pause menu.
-    if role == "B" and loopfn then loopfn() end
-    if role == "B" and f == 2 then local b = pause_children[#pause_children]; if b then b.pressed = true end end
-    if role == "B" and f == 3 then local b = pause_children[#pause_children]; if b then b.pressed = false end end
+    -- B joins by clicking the Join Player row the mod adds to the pause menu: the row is added,
+    -- pressed and released, all at the first frame (as early as the old connect key).
+    if role == "B" and f == 1 and loopfn then
+        loopfn()
+        local b = pause_children[#pause_children]
+        if b then b.pressed = true; loopfn(); b.pressed = false; loopfn() end
+    end
     if role == "B" and f == 5 then keybinds[Key.F4]() end -- menu discovery must not fail with no widgets
     if role == "A" then
         pawn.loc.X = pawn.loc.X + 3          -- A walks
