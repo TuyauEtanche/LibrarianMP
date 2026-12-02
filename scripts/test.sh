@@ -22,6 +22,10 @@ else
   echo "lua5.4 not found: game A uses the bridge exe instead of the in-process DLL"
 fi
 LMP_PASSWORD=pw "$T/relay" -addr 127.0.0.1:17999 > "$T/relay.log" 2>&1 &
+# A fake GitHub "latest release" (newer than any mod version) for the updater in game A's DLL.
+mkdir -p "$T/gh"; echo '{"tag_name":"v9.9.9","assets":[]}' > "$T/gh/latest"
+python3 -m http.server 17998 --bind 127.0.0.1 --directory "$T/gh" > /dev/null 2>&1 &
+for i in $(seq 50); do curl -sf http://127.0.0.1:17998/latest >/dev/null && break; sleep 0.1; done
 BIN=$T
 # sim <mode>: one two-game run with "mode" set to <mode> (relay: the relay is the room; both:
 # one game hosts and the other reaches it through the relay, tunnelled).
@@ -40,7 +44,7 @@ sim() {
     hostafter=; [ $r = A ] && hostafter=',"host_after":0.3'
     # A's network ends with its process (the bridge is inside it), and the Go threads make its
     # os.clock run ahead: keep it running a little longer so B still sees A at its end.
-    [ $r = A ] && [ -n "$DLL" ] && { net=',"net":"dll","net_lib":"'$DLL'"'; lua=lua5.4; secs=18; }
+    [ $r = A ] && [ -n "$DLL" ] && { net=',"net":"dll","net_lib":"'$DLL'","update_url":"http://127.0.0.1:17998/latest"'; lua=lua5.4; secs=18; }
     echo '{"mode":"'$MODE'","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-'$MODE'","name":"Player'$r'","trace":true'$auto$model$net$hostafter'}' \
       > "$W/$r/Mods/LibrarianMP/config.json"
     (cd "$W/$r" && timeout 34 $lua "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $secs > "$W/$r.out" 2>&1 &)
@@ -97,6 +101,7 @@ sim() {
     line=$(grep "bridge dll" "$W/A.out" | head -1 || true); echo "$line"
     case "$line" in *"bridge dll "*" started"*) ;; *) fail=1 ;; esac
     grep -q "(dll) session" "$W/A/Mods/LibrarianMP/ipc/bridge.log" || { echo "A's bridge.log does not show the DLL"; fail=1; }
+    grep -q "version 9.9.9 is available: press Ctrl+F11" "$W/A.out" || { echo "A did not offer the update"; fail=1; }
   fi
   if [ $MODE = both ]; then
     grep -q "relay: joining PlayerA's session" "$W/B/Mods/LibrarianMP/ipc/bridge.log" \

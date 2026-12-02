@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.37
+- Bridge DLL 0.3.0; the bridge exe stays 0.3.10.
+- Updates from GitHub: at start the mod looks at the latest release of TuyauEtanche/LibrarianMP.
+  When it is newer, a message in the level offers it: **Ctrl+F11** downloads the release's mod
+  zip, checks it against the release's `SHA256SUMS.txt`, saves the files it replaces in
+  `backup-<old version>/` and installs it (config.json is kept). A second message offers to
+  restart: **Ctrl+F11** again closes the game and starts it again through Steam; otherwise the new
+  version is used at the next start. `"auto_update": false` in config.json turns it off. Needs the
+  DLL (not the exe), and only releases newer than the installed version are offered.
+- Releases now include `SHA256SUMS.txt`.
+- The DLL takes all its calls through one entry point, `lmp(op, ...)` (start, stop, update_check,
+  update_apply, relaunch).
+- Test: Go test of the updater against a fake GitHub (install, kept settings, backup, refused
+  checksum); in the simulation game A's DLL is offered a newer release.
+
 ## 0.3.36
 - Bridge DLL 0.2.0; the bridge exe stays 0.3.10.
 - Steam and the relay at the same time: new `"mode": "both"`, now the default (and in the shipped

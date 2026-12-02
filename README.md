@@ -63,6 +63,7 @@ and relay builds attached. A merge that doesn't bump the mod version publishes n
 | `mode` | `both` (default): Steam friends and relay players in the same session; `steam` (relay only as fallback) or `relay` |
 | `net` | the bridge: `auto` (default: the DLL, else the exe), `dll` or `exe` |
 | `steam_host` | `auto` (join a friend's session, else host), `host`, or `join` |
+| `auto_update` | look for a newer GitHub release at start and offer it in game (Ctrl+F11); default `true` |
 | `host_after` | seconds to look for a session before hosting one (default 6-9) |
 | `name` | name tag; empty = Steam name (or Windows user name in relay mode) |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
@@ -110,6 +111,7 @@ A picture in `models/` with no definition is a model by its file name (`joe.png`
 - **Ctrl+F5** — connect to the other players (the network is off until you do; or set `autoconnect`)
 - **Ctrl+F4** — write `LibrarianMP-menu-discovery.txt` (menu widget tree, for a future Join button)
 - **Ctrl+F8** — connection status to `UE4SS.log`
+- **Ctrl+F11** — when offered: install the newer release, then restart the game with it
 - **Ctrl+F9** — start/stop the book trace `LibrarianMP-trace.log` (next to the game exe); **Ctrl+F10** — mark the moment in it. To trace from the start, set `"trace": true` in config.json or create an empty `Mods/LibrarianMP/trace-on.txt`.
 - **Ctrl+F7** — write `Mods/LibrarianMP/discovery.txt` (class dump for development)
 

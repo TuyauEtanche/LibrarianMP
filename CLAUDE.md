@@ -39,6 +39,10 @@ README.md for the layout. Things learned the hard way:
 - `"mode": "both"` (default) and Steam inside the game run `runRoom` (room.go): one bridge hosts
   the hub; Steam friends reach it by lobby, relay players by the host's `lmphost` announcement and
   `tun` messages through the relay. The exe's own Steam mode keeps the old `runSteam` loop.
+- The updater (bridge/update.go, DLL only) installs `LibrarianMP-<ver>-Mod.zip` from the latest
+  GitHub release, checked against the release's `SHA256SUMS.txt`: keep those asset names and the
+  zip's `Mods/LibrarianMP/` layout in scripts/release-assets.sh. It never writes config.json, ipc/,
+  or a bridge file that already exists (versioned names).
 - Changing shared bridge code: bump `NetVersion` (new DLL); bump the exe `Version` only if the exe's
   behaviour changes.
 - The exe name carries the bridge's version (`LibrarianMP-Bridge-<ver>.exe`) because a running

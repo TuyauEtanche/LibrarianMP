@@ -83,4 +83,4 @@ jobs:
           if [ -n "$PR" ]; then printf '\nMerged in %s\n' "$PR" >> release/notes.md; fi
           gh release create "v$VERSION" --target "$SHA" --title "LibrarianMP $VERSION" \
             --notes-file release/notes.md \
-            release/*.zip release/*.exe release/*.dll release/LibrarianMP-Relay-*-linux-amd64
+            release/*.zip release/*.exe release/*.dll release/LibrarianMP-Relay-*-linux-amd64 release/SHA256SUMS.txt

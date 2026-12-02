@@ -185,7 +185,7 @@ local keybinds = {}
 function RegisterKeyBind(key, mods, fn) keybinds[key] = fn end
 function RegisterLoadMapPostHook() end
 function ExecuteInGameThread(fn) fn() end
-Key = { F4 = 14, F5 = 15, F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4 }; ModifierKey = { CONTROL = 1 }
+Key = { F4 = 14, F5 = 15, F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4, F11 = 16 }; ModifierKey = { CONTROL = 1 }
 function FText(s) return s end
 function FName(s) return s end
 function StaticFindObject(path)

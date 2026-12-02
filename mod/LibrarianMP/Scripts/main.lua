@@ -19,12 +19,12 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.36"
+local VERSION = "0.3.37"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
 -- The bridge as a DLL loaded into the game (bridge/dll.go), with its own version too.
-local NET_VERSION = "0.2.0"
+local NET_VERSION = "0.3.0"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -62,6 +62,7 @@ local DEFAULTS = {
     trace = false,           -- write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it in game)
     net = "auto",            -- the bridge: "dll" (inside the game), "exe" (separate program), "auto" (dll, else exe)
     autoconnect = false,     -- true: connect when the game starts; false: only when you press Ctrl+F5 in a level
+    auto_update = true,      -- look for a newer release on GitHub at start and offer it (Ctrl+F11)
     save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
     coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into
 }
@@ -97,7 +98,7 @@ local S = {
     carried = {},        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
     flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
     pending = {},        -- book messages waiting for a world to apply into
-    want_dump = false, want_status = false, want_trace = false, want_mark = false,
+    want_dump = false, want_status = false, want_trace = false, want_mark = false, want_update = false,
     watch = {},          -- book full name -> { b=, till= }: books the trace follows
     clock = 0,
     -- Save sync (kept across level loads): phase nil | "ask" | "receiving" | "loading" | "done".
@@ -228,6 +229,27 @@ local function track_sample(tr)
 end
 
 -- ------------------------------------------------------------------ bridge start
+-- Windows paths for the bridge (left alone off Windows, in tests).
+local function native(path)
+    if package.config:sub(1, 1) ~= "\\" then return path end
+    return (path:gsub("/", "\\"))
+end
+
+-- The bridge DLL as a Lua function lmp(op, ...) (see bridge/dll.go), loaded once; nil, why when it
+-- is missing or Windows refuses it (Smart App Control).
+local net_lib_fn, net_lib_err
+local function net_lib()
+    if net_lib_fn or net_lib_err then return net_lib_fn, net_lib_err end
+    local lib = cfg.net_lib or native(ROOT .. "/bridge/LibrarianMP-Net-" .. NET_VERSION .. ".dll")
+    local f = io.open(lib, "rb")
+    if not f then net_lib_err = "not found: " .. lib; return nil, net_lib_err end
+    f:close()
+    local open, err = package.loadlib(lib, "luaopen_lmpnet")
+    if not open then net_lib_err = "could not be loaded (" .. tostring(err) .. ")" end
+    net_lib_fn = open
+    return net_lib_fn, net_lib_err
+end
+
 local function start_bridge()
     math.randomseed(os.time())
     local session = ("%d-%06d"):format(os.time(), math.random(0, 999999))
@@ -238,30 +260,19 @@ local function start_bridge()
         S.net, S.net_msg = "error", "set \"servers\" in Mods/LibrarianMP/config.json"
         log(S.net_msg); return
     end
-    local function native(path) -- Windows paths for the bridge (left alone off Windows, in tests)
-        if package.config:sub(1, 1) ~= "\\" then return path end
-        return (path:gsub("/", "\\"))
-    end
     local ipc_dir, cfg_path = native(ROOT .. "/ipc"), native(ROOT .. "/config.json")
     local how, launched = nil, false
     if cfg.net ~= "exe" then
         -- Versioned name: a running game keeps the loaded DLL locked, so updates never overwrite it.
-        local lib = cfg.net_lib or native(ROOT .. "/bridge/LibrarianMP-Net-" .. NET_VERSION .. ".dll")
-        local f = io.open(lib, "rb")
-        if f then
-            f:close()
-            local open, err = package.loadlib(lib, "luaopen_lmpnet")
-            if open then
-                local ok, r = pcall(open, "start", ipc_dir, session, cfg_path)
-                launched = ok and r == 0
-                how = "dll " .. NET_VERSION
-                if not launched then log("bridge DLL did not start: " .. tostring(r)) end
-            else
-                -- Smart App Control or antivirus refusing the DLL ends up here.
-                log("bridge DLL could not be loaded (" .. tostring(err) .. ")" .. (cfg.net == "dll" and "" or ", starting the exe"))
-            end
-        elseif cfg.net == "dll" then
-            log("bridge DLL not found: " .. lib)
+        local open, err = net_lib()
+        if open then
+            local ok, r = pcall(open, "start", ipc_dir, session, cfg_path)
+            launched = ok and r == 0
+            how = "dll " .. NET_VERSION
+            if not launched then log("bridge DLL did not start: " .. tostring(r)) end
+        else
+            -- Smart App Control or antivirus refusing the DLL ends up here.
+            log("bridge DLL " .. tostring(err) .. (cfg.net == "dll" and "" or ", starting the exe"))
         end
         if not launched and cfg.net == "dll" then how = how or ("dll " .. NET_VERSION) end
     end
@@ -2025,6 +2036,75 @@ local function notify_net(text)
     end)
 end
 
+-- ------------------------------------------------------------------ updater
+-- At start the DLL looks for a newer GitHub release (bridge/update.go) and writes its progress to
+-- update/state.json. In a level the player is asked: Ctrl+F11 installs it (the files the release
+-- replaces go to backup-<version>/; config.json is kept), then Ctrl+F11 again restarts the game
+-- through Steam. Not restarting is fine: the next start uses the new version.
+local UPD = { state = nil, version = nil, shown = nil, shown_n = 0, shown_t = -1e9, read_t = -1e9 }
+
+local function update_start()
+    if cfg.auto_update == false or cfg.net == "exe" then return end
+    local lmp, err = net_lib()
+    if not lmp then log("update check skipped: bridge DLL " .. tostring(err)); return end
+    local ok, r = pcall(lmp, "update_check", ROOT, VERSION, cfg.update_url or "")
+    if ok and r == 0 then UPD.state = "checking" else log("update check did not start: " .. tostring(r)) end
+end
+
+local UPDATE_TEXT = {
+    available = "version %s is available: press Ctrl+F11 to install it",
+    downloading = "downloading version %s...",
+    ready = "version %s is installed: press Ctrl+F11 to restart the game now (or it is used next time)",
+}
+
+-- Called from the tick: follows the updater and shows its prompts (a few times, a minute apart).
+local function update_poll(now)
+    if not UPD.state or now - UPD.read_t < 1 then return end
+    UPD.read_t = now
+    local f = io.open(ROOT .. "/update/state.json", "r")
+    local st = f and json.decode(f:read("a") or "") or nil
+    if f then f:close() end
+    if type(st) ~= "table" or type(st.state) ~= "string" then return end
+    if st.state ~= UPD.state then
+        local was = UPD.state
+        UPD.state, UPD.version = st.state, st.version
+        log(("update: %s %s %s"):format(st.state, tostring(st.version or ""), tostring(st.msg or "")))
+        if st.state == "error" and was == "downloading" then notify_net("the update failed: " .. tostring(st.msg)) end
+    end
+    local text = UPDATE_TEXT[UPD.state]
+    if not text then return end
+    if UPD.shown ~= UPD.state then UPD.shown, UPD.shown_n, UPD.shown_t = UPD.state, 0, -1e9 end
+    if UPD.state ~= "downloading" and UPD.shown_n < 3 and now - UPD.shown_t >= 60 then
+        UPD.shown_n, UPD.shown_t = UPD.shown_n + 1, now
+        notify_net(text:format(tostring(UPD.version)))
+    elseif UPD.state == "downloading" and UPD.shown_n == 0 then
+        UPD.shown_n = 1
+        notify_net(text:format(tostring(UPD.version)))
+    end
+end
+
+-- Ctrl+F11, on the game thread.
+local function update_key(pawn)
+    local lmp = net_lib()
+    if not lmp then return end
+    if UPD.state == "available" then
+        local ok, r = pcall(lmp, "update_apply")
+        if ok and r == 0 then UPD.state, UPD.shown = "downloading", nil; UPD.read_t = -1e9 end
+    elseif UPD.state == "ready" then
+        local ok, r = pcall(lmp, "relaunch")
+        log("update: restarting the game (relaunch " .. tostring(r) .. ")")
+        if ok and r == 0 then
+            pcall(function()
+                local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+                local pc = pawn.Controller
+                if valid(ksl) then ksl:QuitGame(pawn, valid(pc) and pc or nil, 0, false) end
+            end)
+        else
+            notify_net("restart the game yourself to use version " .. tostring(UPD.version))
+        end
+    end
+end
+
 -- Menu discovery (Ctrl+F4, press it on the title screen or with the pause menu open): lists the live
 -- widgets and the tree of the menu-like ones, to find where a "Join player" button can go.
 -- Read-only; it runs on the game thread (ExecuteInGameThread), since the character's tick does not
@@ -2111,6 +2191,9 @@ local function tick(pawn, dt)
         S.map = m:match("([^%.]+)$") or m
         log("world: " .. S.map)
     end
+
+    update_poll(S.clock)
+    if S.want_update then S.want_update = false; update_key(pawn) end
 
     -- Network in.
     if S.want_connect then
@@ -2397,6 +2480,7 @@ RegisterKeyBind(Key.F7, { ModifierKey.CONTROL }, function() S.want_dump = true e
 RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function() S.want_status = true end)
 RegisterKeyBind(Key.F9, { ModifierKey.CONTROL }, function() S.want_trace = true end)
 RegisterKeyBind(Key.F10, { ModifierKey.CONTROL }, function() S.want_mark = true end)
+pcall(function() RegisterKeyBind(Key.F11, { ModifierKey.CONTROL }, function() S.want_update = true end) end)
 -- Tracing from the start: "trace": true in config.json, or a file Mods/LibrarianMP/trace-on.txt
 -- (easy to add and delete while testing, without touching the config).
 local function trace_marker()
@@ -2406,6 +2490,7 @@ local function trace_marker()
 end
 if cfg.trace or trace_marker() then S.want_trace = true end
 
+update_start()
 if cfg.autoconnect then start_bridge() else log("v" .. VERSION .. ": not connected; press Ctrl+F5 in a level to connect") end
 -- Late-loaded mod (hot reload): the character may already exist.
 pcall(function() if valid(FindFirstOf("BP_LibrarianCharacter_C")) then ExecuteInGameThread(hook_tick) end end)

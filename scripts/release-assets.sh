@@ -14,6 +14,8 @@
 #                                             (only when <ue4ss-dir> is given: a folder holding UE4SS's
 #                                             dwmapi.dll, UE4SS.dll and LICENSE)
 #   LibrarianMP-Ghost-Tools.zip               tools/ghost (local relay, Ghost, Python bridge)
+#   SHA256SUMS.txt                            checksums of the files above (the mod's updater checks
+#                                             the Mod.zip against it)
 # and prints VERSION=, BRIDGE_VERSION=, RELAY_VERSION= lines for the workflow.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -80,6 +82,8 @@ if [ -n "$UE4SS" ]; then
   rm -f "$OUT/LibrarianMP-$VERSION-Install-with-UE4SS.zip"
   (cd "$B" && zip -qr "$OUT/LibrarianMP-$VERSION-Install-with-UE4SS.zip" .)
 fi
+
+(cd "$OUT" && rm -f SHA256SUMS.txt && sha256sum -- *.zip *.exe *.dll LibrarianMP-Relay-*-linux-amd64 > SHA256SUMS.txt)
 
 echo "VERSION=$VERSION"
 echo "BRIDGE_VERSION=$BVER"
