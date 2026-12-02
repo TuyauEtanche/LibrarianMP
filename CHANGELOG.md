@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.25
+- Auto-Shelving: every book the spell shelves now flies or slides into its slot on the other
+  players' screens, not only the one in your hand. The caster's mod recognises a spell's shelving
+  (the book's `MoveToCaseWithSkill`, or the character's/bookcase's auto-shelving flag) and follows
+  each book like a dropped one: its flight is streamed while it is shown, and "shelved" is sent
+  once it rests in its slot. Books still in the bag are no longer streamed as "carried" while the
+  spell flies them. A book shelved while hidden in the bag (never shown flying) slides in from the
+  caster's hands. A book shown flying goes into its slot from where it is, with no hop and no
+  0.3 s wait.
+- Trace: also logs the spell calls (`MoveToCaseWithSkill`, `GrabFromSkill`, the book's
+  `BezierCurveMove`/`GoToPath`/`ToCenterPoint`/`RotateFromCenter` ends, the bookcase's `Shelve`
+  and `ReturnBookToCase`, the character's `AutoShelve` and skill calls), with the auto-shelving
+  flags, to check the spell in a two-game test.
+- Test: the fake game casts the spell on two books (one shown flying and inserted on arrival, one
+  inserted at once and flying hidden); the other player must see both move and end in their slots.
+  test.sh waits for both fake games to start before starting the bridges.
+
+## 0.3.24
+- Groundwork for sending the host's save to joining players: 5 s after the first level loads, the
+  mod writes `Mods/LibrarianMP/save-discovery.txt`, a list of the game's save/load functions and
+  save classes (also written by Ctrl+F7). Nothing else changes.
+
+## 0.3.23
+- A book another player shelves now gets the game's own placement glow on your screen too: yellow
+  in its exact slot, faint orange on the right bookcase in the wrong order, none on a wrong
+  bookcase. The game decides which (its InsertBook verdict, read off the book); since the mod slides
+  the book in itself, the game never ends its own animation for it, so the mod plays the game's
+  `Correct` effect when the slide ends, unless the game already played it. `"shelve_glow": false`
+  in config.json turns it off.
+- Trace: the game's `Correct`, `CorrectEffect` end, `ToggleSameTypeEffect` and the bookcase's
+  `ToggleCorrectBookCaseEffect` are logged, with the verdict for each remote shelving.
+- Test: the fake game glows a shelved book as the game does; both players must see both glows.
+
 ## 0.3.22
 - Fix: a book another player shelved could look stuck just short of the shelf. The game swapped
   it for its floor copy mid-slide (crosshair), and resting it afterwards didn't move that copy,

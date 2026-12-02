@@ -26,6 +26,9 @@ for r in A B; do
   echo "$line"
   case "$line" in *"slot1=true"*"inserts=4"*) ;; *) fail=1 ;; esac
   grep -q "undefined global" "$T/$r.out" && { grep "undefined global" "$T/$r.out"; fail=1; }
+  # Both shelvings glow on both games: A's in its exact slot (yellow), B's in the wrong order (orange).
+  line=$(grep "harness $r\] placement glows" "$T/$r.out" || true); echo "$line"
+  case "$line" in *"book2=true,false") ;; *) fail=1 ;; esac
 done
 line=$(grep "harness B\] book3 fall" "$T/B.out" || true); echo "$line"
 case "$line" in *"loc=360,0,20 physics=false solid=true floorcopy=true"*) n=${line#*frames=}; [ "${n%% *}" -ge 10 ] || fail=1 ;; *) fail=1 ;; esac
