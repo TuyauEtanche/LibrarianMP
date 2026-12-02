@@ -113,5 +113,4 @@ sim() {
   fi
   [ $fail = 0 ] && echo "game simulation ($MODE): OK" || { echo "game simulation ($MODE): FAILED"; exit 1; }
 }
-sim relay
-sim both
+for m in ${SIMS:-relay both}; do sim $m; done

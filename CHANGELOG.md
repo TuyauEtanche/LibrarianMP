@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.42
+- Bridge DLL 0.5.0; the bridge exe stays 0.3.10.
+- The updater's restart starts the same game again: a copy of the game for testing (a folder
+  with steam_appid.txt next to the exe) is started from its own exe, where it used to start the
+  Steam install through steam://. The Steam install still restarts through Steam.
+- Tests: `SIMS=both scripts/test.sh` runs only the chosen game simulations (for chasing flakes).
+
 ## 0.3.41
 - A "Join Player" row in the game's title screen menu and in the pause menu. It is copied from
   the menu's own Quit button (same look) and added below it. Clicking it (mouse only for now)
