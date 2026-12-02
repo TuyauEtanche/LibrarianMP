@@ -1,14 +1,16 @@
-"""LibrarianMP ghost relay: a tiny local relay with a simulated second player built in.
+"""LibrarianMP local relay, with an optional simulated second player ("Ghost").
 
-Point the mod at it (config.json: "mode": "relay", servers -> 127.0.0.1:7777, tls false),
-start the game, and a second player named "Ghost" joins your room. Ghost walks in a circle
+Point the mod at it (config.json: "mode": "relay", servers -> 127.0.0.1:7777, tls false).
+By default it is a plain local relay: real players see each other and nobody else. With --ghost
+a second player named "Ghost" joins your room and walks in a circle
 around you, and with --books it borrows each book you shelve for a few seconds and puts it
 back in the same slot (so your progress ends where it was). With --drops, each book you put down
 (not on a shelf) is picked up by Ghost a few seconds later and tossed back toward you, streamed
 frame by frame like a real player's throw, so you can watch it fall.
 
 It is deliberately lenient: it accepts any hello line, logs everything the bridge sends,
-answers pings, and never needs the password. Run:  python ghost_relay.py [--port 7777] [--books] [--drops]
+answers pings, and never needs the password.
+Run:  python ghost_relay.py [--port 7777] [--ghost [--books] [--drops]]   (--books/--drops imply --ghost)
 """
 import argparse
 import asyncio
@@ -18,7 +20,7 @@ import time
 
 GHOST_ID = 2
 GHOST_NAME = "Ghost"
-RELAY_VERSION = "0.1.0"
+RELAY_VERSION = "0.2.0"
 
 
 def log(*a):
@@ -39,8 +41,9 @@ class Client:
 
 
 class Relay:
-    def __init__(self, books, drops, radius, period):
+    def __init__(self, ghost, books, drops, radius, period):
         self.clients = {}
+        self.ghost = ghost
         self.next_id = 3
         self.books, self.drops, self.radius, self.period = books, drops, radius, period
         self.tosses = {}            # book key -> asyncio task of Ghost's pick-up-and-toss
@@ -67,14 +70,21 @@ class Relay:
                     log("first line from", addr, json.dumps(shown))
                     c = Client(self.next_id, writer); self.next_id += 1
                     c.name = str(m.get("name") or "Player")
+                    peers = [{"id": o.id, "name": o.name} for o in self.clients.values()]
+                    if self.ghost:
+                        peers.insert(0, {"id": GHOST_ID, "name": GHOST_NAME})
                     self.clients[c.id] = c
-                    c.send({"t": "welcome", "id": c.id, "relay": RELAY_VERSION,
-                            "peers": [{"id": GHOST_ID, "name": GHOST_NAME}]})
-                    log(f"{c.name} is #{c.id}; sent welcome with {GHOST_NAME} #{GHOST_ID}")
+                    c.send({"t": "welcome", "id": c.id, "relay": RELAY_VERSION, "peers": peers})
+                    for o in self.clients.values():
+                        if o is not c:
+                            o.send({"t": "join", "id": c.id, "name": c.name})
+                    log(f"{c.name} is #{c.id}; others in the room: "
+                        + (", ".join(f"#{p['id']} {p['name']}" for p in peers) or "none"))
                     if t == "hello":
                         await writer.drain(); continue
                 if t == "ping":
                     r = dict(m); r["t"] = "pong"; c.send(r)
+                    await writer.drain(); continue
                 elif t == "pose":
                     if c.pose is None:
                         log(f"first pose from #{c.id}: map {m.get('map')} at {m.get('x')},{m.get('y')},{m.get('z')}")
@@ -88,16 +98,16 @@ class Relay:
                         log(f"book from #{c.id}: {json.dumps(m)}" + (f" (after {n} live fall frames)" if n else ""))
                     if st != "fly" and key in self.tosses:
                         self.tosses.pop(key).cancel()       # the player took it back first
-                    if self.books and st == "shelved" and m.get("case") is not None:
+                    if self.ghost and self.books and st == "shelved" and m.get("case") is not None:
                         self.borrow.append((time.monotonic() + 6, dict(m)))
-                    if self.drops and st == "placed" and m.get("x") is not None:
+                    if self.ghost and self.drops and st == "placed" and m.get("x") is not None:
                         self.tosses[key] = asyncio.get_running_loop().create_task(self.toss(c, dict(m)))
                 elif t in ("quit", "bye", "leave"):
                     log(f"#{c.id} says {t}")
                 else:
                     log(f"other from #{c.id}: {json.dumps(m)[:300]}")
-                # Real players are relayed to each other too.
-                if t in ("pose", "book"):
+                # Real players are relayed to each other, everything but pings (as the real relay does).
+                if t != "hello":
                     for o in self.clients.values():
                         if o is not c:
                             f = dict(m); f["from"] = c.id; f.pop("own", None); o.send(f)
@@ -131,7 +141,7 @@ class Relay:
             await asyncio.sleep(1 / 15)
             now = time.monotonic()
             for c in list(self.clients.values()):
-                if c.pose and all(k in c.pose for k in ("x", "y", "z", "tx", "ty", "tz", "map")):
+                if self.ghost and c.pose and all(k in c.pose for k in ("x", "y", "z", "tx", "ty", "tz", "map")):
                     c.send(self.ghost_pose(c.pose))
             # Borrow-and-return books.
             due = [b for b in self.borrow if b[0] <= now]
@@ -207,14 +217,17 @@ async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=7777)
+    ap.add_argument("--ghost", action="store_true", help="add the simulated player Ghost (off by default)")
     ap.add_argument("--books", action="store_true", help="Ghost borrows and returns books you shelve")
     ap.add_argument("--drops", action="store_true", help="Ghost picks up books you put down and throws them back")
     ap.add_argument("--radius", type=float, default=220.0)
     ap.add_argument("--period", type=float, default=20.0, help="seconds per lap around you")
     a = ap.parse_args()
-    r = Relay(a.books, a.drops, a.radius, a.period)
+    a.ghost = a.ghost or a.books or a.drops
+    r = Relay(a.ghost, a.books, a.drops, a.radius, a.period)
     srv = await asyncio.start_server(r.handle, a.host, a.port)
-    log(f"ghost relay listening on {a.host}:{a.port} (books={'on' if a.books else 'off'}, drops={'on' if a.drops else 'off'})")
+    log(f"local relay {RELAY_VERSION} listening on {a.host}:{a.port}, Ghost "
+        + ("off" if not a.ghost else f"on (books={'on' if a.books else 'off'}, drops={'on' if a.drops else 'off'})"))
     async with srv:
         await asyncio.gather(srv.serve_forever(), r.ghost_loop())
 
