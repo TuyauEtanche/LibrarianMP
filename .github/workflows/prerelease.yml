@@ -1,0 +1,76 @@
+# Publish a GitHub pre-release each time the `test` branch gets a new mod version.
+#
+# Threads push straight to `test`; a push that bumps VERSION in main.lua publishes
+# v<version>-test as a pre-release (same files as a release). Games with "auto_update": "test"
+# follow the newest release or pre-release; everyone else only full releases, which come from
+# merging into main (release.yml). A push that doesn't bump the version publishes nothing.
+name: Pre-release
+
+on:
+  push:
+    branches: [test]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: prerelease
+  cancel-in-progress: false
+
+jobs:
+  prerelease:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the mod version
+        id: ver
+        run: |
+          v=$(sed -n 's/^local VERSION = "\(.*\)"/\1/p' mod/LibrarianMP/Scripts/main.lua)
+          [ -n "$v" ] || { echo "::error::no VERSION in main.lua"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v-test" >/dev/null 2>&1 || git ls-remote --exit-code --tags origin "refs/tags/v$v-test" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::v$v-test is already published (mod version not bumped): nothing to publish"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-go@v5
+        if: steps.ver.outputs.exists == 'false'
+        with:
+          go-version: '1.22'
+          cache: false
+
+      - name: Test
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          sudo apt-get install -y -qq texlive-binaries lua5.4 gcc-mingw-w64-x86-64 >/dev/null
+          scripts/test.sh
+
+      - name: Get UE4SS 3.0.1 for the bundle
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          mkdir ue4ss && cd ue4ss
+          curl -fsSL -o ue4ss.zip https://github.com/UE4SS-RE/RE-UE4SS/releases/download/v3.0.1/UE4SS_v3.0.1.zip
+          echo "4b47d4bceddd2f561a4e395bfa00924ccfc945af576a2d0c613e6537846c57ec  ue4ss.zip" | sha256sum -c -
+          unzip -q -j ue4ss.zip dwmapi.dll UE4SS.dll
+          curl -fsSL -o LICENSE https://raw.githubusercontent.com/UE4SS-RE/RE-UE4SS/v3.0.1/LICENSE
+
+      - name: Build the files
+        if: steps.ver.outputs.exists == 'false'
+        run: scripts/release-assets.sh release ue4ss
+
+      - name: Publish the pre-release
+        if: steps.ver.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          printf '\nTest build from the `test` branch (%s). Installed automatically by games with "auto_update": "test".\n' "${GITHUB_SHA::7}" >> release/notes.md
+          gh release create "v$VERSION-test" --prerelease --target "$GITHUB_SHA" --title "LibrarianMP $VERSION (test)" \
+            --notes-file release/notes.md \
+            release/*.zip release/*.exe release/*.dll release/LibrarianMP-Relay-*-linux-amd64 release/SHA256SUMS.txt

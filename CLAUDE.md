@@ -56,6 +56,12 @@ README.md for the layout. Things learned the hard way:
 - `go vet` on Windows reports "possible misuse of unsafe.Pointer" for reads of Steam-owned memory;
   expected.
 
+## Shipping
+- Push finished, tested work straight to the `test` branch (fetch it and merge/rebase onto it
+  first; bump `VERSION` in main.lua and add a CHANGELOG section). Each new version there publishes
+  a pre-release `v<version>-test`, which the owner's game installs by itself
+  (`"auto_update": "test"`). The owner merges `test` into `main` for full releases.
+
 ## Testing
 - `scripts/test.sh`: hub unit tests and two fake games (test/harness.lua) through real bridges and
   a relay, once in relay mode and once in both mode: A under `lua5.4` with the bridge in-process

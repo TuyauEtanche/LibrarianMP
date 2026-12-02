@@ -33,8 +33,45 @@ import (
 
 const defaultUpdateURL = "https://api.github.com/repos/TuyauEtanche/LibrarianMP/releases/latest"
 
+// tagVersion is a release tag's mod version: "v0.3.40-test" -> "0.3.40".
+func tagVersion(tag string) string {
+	v := strings.TrimPrefix(tag, "v")
+	if i := strings.IndexByte(v, '-'); i >= 0 {
+		v = v[:i]
+	}
+	return v
+}
+
+// parseReleases reads a release (releases/latest) or a list of them (releases?per_page=N, which
+// includes pre-releases: the test channel) and returns the one with the highest version.
+func parseReleases(b []byte) (*release, error) {
+	var list []release
+	if json.Unmarshal(b, &list) != nil {
+		var one release
+		if err := json.Unmarshal(b, &one); err != nil || one.Tag == "" {
+			return nil, errors.New("unreadable release")
+		}
+		list = []release{one}
+	}
+	var best *release
+	for i := range list {
+		r := &list[i]
+		if r.Draft || r.Tag == "" {
+			continue
+		}
+		if best == nil || newerVersion(tagVersion(r.Tag), tagVersion(best.Tag)) {
+			best = r
+		}
+	}
+	if best == nil {
+		return nil, errors.New("no release")
+	}
+	return best, nil
+}
+
 type release struct {
 	Tag    string `json:"tag_name"`
+	Draft  bool   `json:"draft"`
 	Assets []struct {
 		Name string `json:"name"`
 		URL  string `json:"browser_download_url"`
@@ -126,18 +163,18 @@ func updateCheck(root, current, url string) int {
 			updState("error", "", err.Error())
 			return
 		}
-		var rel release
-		if err := json.Unmarshal(b, &rel); err != nil || rel.Tag == "" {
-			updState("error", "", "unreadable release")
+		rel, err := parseReleases(b)
+		if err != nil {
+			updState("error", "", err.Error())
 			return
 		}
-		v := strings.TrimPrefix(rel.Tag, "v")
+		v := tagVersion(rel.Tag)
 		if !newerVersion(v, current) {
 			updState("none", v, "")
 			return
 		}
 		upd.mu.Lock()
-		upd.rel, upd.version = &rel, v
+		upd.rel, upd.version = rel, v
 		upd.mu.Unlock()
 		updState("available", v, "")
 	}()

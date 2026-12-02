@@ -122,3 +122,14 @@ func TestUpdateInstallsRelease(t *testing.T) {
 		t.Fatalf("bad checksum not refused: %v", st)
 	}
 }
+
+// The test channel lists releases and pre-releases; the highest version wins, drafts never.
+func TestParseReleasesPicksNewest(t *testing.T) {
+	r, err := parseReleases([]byte(`[{"tag_name":"v0.3.38"},{"tag_name":"v0.3.41-test","draft":true},{"tag_name":"v0.3.40-test"},{"tag_name":"v0.3.39"}]`))
+	if err != nil || r.Tag != "v0.3.40-test" || tagVersion(r.Tag) != "0.3.40" {
+		t.Fatalf("got %+v, %v", r, err)
+	}
+	if r, err := parseReleases([]byte(`{"tag_name":"v0.3.22"}`)); err != nil || r.Tag != "v0.3.22" {
+		t.Fatalf("single release: %+v, %v", r, err)
+	}
+}

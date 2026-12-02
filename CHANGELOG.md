@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.39
+## 0.3.41
 - A "Join Player" row in the game's title screen menu and in the pause menu. It is copied from
   the menu's own Quit button (same look) and added below it. Clicking it (mouse only for now)
   starts the network like Ctrl+F5; in the pause menu it also resumes the game so the connection
@@ -11,6 +11,18 @@
   stops that menu's row and the game goes on without it. Menu code runs on the game thread
   through `ExecuteInGameThread` (the character's tick does not run on the title screen).
 - Test: a fake pause menu; the second game connects by clicking the new row.
+
+## 0.3.40
+- Test-channel check: the first build installed by a game in test mode on its own (from the
+  pre-release v0.3.40-test). No other change.
+
+## 0.3.39
+- Bridge DLL 0.4.0; the bridge exe stays 0.3.10.
+- Test channel: pushes to the `test` branch that bump the mod version publish a GitHub
+  pre-release `v<version>-test` (`.github/workflows/prerelease.yml`, same files as a release).
+  Games with `"auto_update": "test"` now follow the newest release or pre-release and install it by
+  themselves; everyone else still gets only full releases (merges into main).
+- Test: Go test that the newest of a list of releases and pre-releases is picked (drafts never).
 
 ## 0.3.38
 - Updater test mode: `"auto_update": "test"` in config.json checks GitHub every 90 s while the game

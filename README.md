@@ -52,6 +52,10 @@ For friend packages with your real relay settings, copy `mod/LibrarianMP/config.
 
 ## Releases
 
+Test builds: pushing a version bump to the `test` branch publishes a pre-release `v<version>-test`
+(`.github/workflows/prerelease.yml`); games with `"auto_update": "test"` install it by themselves.
+Merging `test` (or a PR) into `main` publishes the full release that every player is offered.
+
 Merging a PR into `main` publishes a GitHub release (`.github/workflows/release.yml`) tagged with the
 mod version in `main.lua`, with that version's CHANGELOG section as notes and the mod zip, bridge exe
 and relay builds attached. A merge that doesn't bump the mod version publishes nothing.
