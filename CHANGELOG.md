@@ -1,6 +1,7 @@
 # Changelog
 
-## 0.3.31 (bridge DLL 0.1.0; bridge exe stays 0.3.10)
+## 0.3.31
+- Bridge DLL 0.1.0 (new); the bridge exe stays 0.3.10.
 - The network bridge can now run inside the game as a DLL, `bridge/LibrarianMP-Net-0.1.0.dll`,
   loaded by the mod as a Lua C module (as the Archipelago mod loads lua-apclientpp.dll). No
   separate program is started, so Windows Smart App Control's block on new unsigned exes no

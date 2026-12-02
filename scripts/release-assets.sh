@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the files attached to a GitHub release (used by .github/workflows/release.yml).
 #
-#   scripts/release-assets.sh <out-dir>
+#   scripts/release-assets.sh <out-dir> [<ue4ss-dir>]
 #
 # Writes into <out-dir>:
 #   notes.md                                  release notes: the CHANGELOG.md section of this version
@@ -10,11 +10,15 @@
 #   LibrarianMP-Net-<nver>.dll                the bridge DLL on its own
 #   LibrarianMP-Relay-<rver>-linux-amd64      the relay server (Linux and Windows builds)
 #   LibrarianMP-Relay-<rver>-windows-amd64.exe
+#   LibrarianMP-<ver>-Install-with-UE4SS.zip  the same plus UE4SS 3.0.1, extracted into the game folder
+#                                             (only when <ue4ss-dir> is given: a folder holding UE4SS's
+#                                             dwmapi.dll, UE4SS.dll and LICENSE)
 #   LibrarianMP-Ghost-Tools.zip               tools/ghost (local relay, Ghost, Python bridge)
 # and prints VERSION=, BRIDGE_VERSION=, RELAY_VERSION= lines for the workflow.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-OUT=${1:?usage: scripts/release-assets.sh <out-dir>}
+OUT=${1:?usage: scripts/release-assets.sh <out-dir> [<ue4ss-dir>]}
+UE4SS=${2:-}
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 
 VERSION=$(sed -n 's/^local VERSION = "\(.*\)"/\1/p' mod/LibrarianMP/Scripts/main.lua)
@@ -33,7 +37,7 @@ fi
   echo
   echo "---"
   echo "Bridge DLL $NVER (\`LibrarianMP-Net-$NVER.dll\`), bridge exe $BVER (\`LibrarianMP-Bridge-$BVER.exe\`, used when the DLL can't load), relay $RVER."
-  echo "Install: extract \`LibrarianMP-$VERSION-Mod.zip\` into the game's \`Librarian/Binaries/Win64\` (UE4SS 3.0.1 must already be installed there)."
+  echo "Install: extract \`LibrarianMP-$VERSION-Install-with-UE4SS.zip\` into the game folder (the one with Librarian.exe), or, if UE4SS 3.0.1 is already installed, \`LibrarianMP-$VERSION-Mod.zip\` into \`Librarian/Binaries/Win64\`."
 } >> "$OUT/notes.md"
 
 # Releases ship with Steam mode by default; refuse to publish a config that doesn't.
@@ -60,6 +64,22 @@ cp mod/LibrarianMP/ipc/.keep "$M/ipc/"
 rm -f "$OUT/LibrarianMP-$VERSION-Mod.zip" "$OUT/LibrarianMP-Ghost-Tools.zip"
 (cd "$STAGE" && zip -qr "$OUT/LibrarianMP-$VERSION-Mod.zip" Mods)
 (cd tools && zip -qr "$OUT/LibrarianMP-Ghost-Tools.zip" ghost)
+
+if [ -n "$UE4SS" ]; then
+  for f in dwmapi.dll UE4SS.dll LICENSE; do
+    [ -f "$UE4SS/$f" ] || { echo "missing $UE4SS/$f" >&2; exit 1; }
+  done
+  B="$STAGE/bundle"; W="$B/Librarian/Binaries/Win64"
+  mkdir -p "$W"
+  cp -r "$M/.." "$W/Mods"
+  cp "$UE4SS/dwmapi.dll" "$UE4SS/UE4SS.dll" "$W/"
+  cp "$UE4SS/LICENSE" "$W/UE4SS-LICENSE.txt"
+  cp package/UE4SS-settings.ini "$W/"
+  cp "package/Uninstall LibrarianMP.bat" "package/LibrarianMP - README.txt" "$B/"
+  sed -i "s/^LibrarianMP [0-9.]* - online co-op/LibrarianMP $VERSION - online co-op/" "$B/LibrarianMP - README.txt"
+  rm -f "$OUT/LibrarianMP-$VERSION-Install-with-UE4SS.zip"
+  (cd "$B" && zip -qr "$OUT/LibrarianMP-$VERSION-Install-with-UE4SS.zip" .)
+fi
 
 echo "VERSION=$VERSION"
 echo "BRIDGE_VERSION=$BVER"

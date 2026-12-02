@@ -60,9 +60,18 @@ jobs:
           sudo apt-get install -y -qq lua5.4 gcc-mingw-w64-x86-64 >/dev/null
           scripts/test.sh
 
+      - name: Get UE4SS 3.0.1 for the bundle
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          mkdir ue4ss && cd ue4ss
+          curl -fsSL -o ue4ss.zip https://github.com/UE4SS-RE/RE-UE4SS/releases/download/v3.0.1/UE4SS_v3.0.1.zip
+          echo "4b47d4bceddd2f561a4e395bfa00924ccfc945af576a2d0c613e6537846c57ec  ue4ss.zip" | sha256sum -c -
+          unzip -q -j ue4ss.zip dwmapi.dll UE4SS.dll
+          curl -fsSL -o LICENSE https://raw.githubusercontent.com/UE4SS-RE/RE-UE4SS/v3.0.1/LICENSE
+
       - name: Build the release files
         if: steps.ver.outputs.exists == 'false'
-        run: scripts/release-assets.sh release
+        run: scripts/release-assets.sh release ue4ss
 
       - name: Publish
         if: steps.ver.outputs.exists == 'false'
