@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 (cd bridge && go test ./...)
 command -v luatex >/dev/null || { echo "luatex not found: skipping the game simulation"; exit 0; }
+luatex --luaonly test/savesync_test.lua mod/LibrarianMP/Scripts
 T=$(mktemp -d); trap 'pkill -f "$T/" 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $T" || rm -rf "$T"' EXIT
 (cd bridge && go build -o "$T/bridge" .); (cd relay && go build -o "$T/relay" .)
 LMP_PASSWORD=pw "$T/relay" -addr 127.0.0.1:17999 > "$T/relay.log" 2>&1 &
