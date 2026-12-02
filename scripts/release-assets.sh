@@ -41,8 +41,8 @@ fi
 } >> "$OUT/notes.md"
 
 # Releases ship with Steam mode by default; refuse to publish a config that doesn't.
-grep -q '"mode": *"steam"' mod/LibrarianMP/config.json \
-  || { echo "mod/LibrarianMP/config.json must have \"mode\": \"steam\" for a release" >&2; exit 1; }
+grep -qE '"mode": *"(both|steam)"' mod/LibrarianMP/config.json \
+  || { echo "mod/LibrarianMP/config.json must have \"mode\": \"both\" or \"steam\" for a release" >&2; exit 1; }
 scripts/build.sh >&2
 EXE="mod/LibrarianMP/bridge/LibrarianMP-Bridge-$BVER.exe"
 DLL="mod/LibrarianMP/bridge/LibrarianMP-Net-$NVER.dll"

@@ -60,9 +60,10 @@ and relay builds attached. A merge that doesn't bump the mod version publishes n
 
 | key | meaning |
 |---|---|
-| `mode` | `steam` (default, relay as fallback) or `relay` |
+| `mode` | `both` (default): Steam friends and relay players in the same session; `steam` (relay only as fallback) or `relay` |
 | `net` | the bridge: `auto` (default: the DLL, else the exe), `dll` or `exe` |
 | `steam_host` | `auto` (join a friend's session, else host), `host`, or `join` |
+| `host_after` | seconds to look for a session before hosting one (default 6-9) |
 | `name` | name tag; empty = Steam name (or Windows user name in relay mode) |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
 | `password`, `room` | relay password and room |

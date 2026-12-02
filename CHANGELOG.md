@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.36
+- Bridge DLL 0.2.0; the bridge exe stays 0.3.10.
+- Steam and the relay at the same time: new `"mode": "both"`, now the default (and in the shipped
+  config.json). One player hosts the session; Steam friends join it through Steam peer-to-peer and
+  everyone else through the relay, all in the same game. Players on the relay find the host by an
+  announcement it leaves in the relay room and talk to it through the relay ("tunnel" messages),
+  so the relay server needs no update. If two players start hosting at once, the one with the
+  lower Steam id keeps the session (players without Steam give way to those with it). `"steam"`
+  and `"relay"` work as before. Needs DLL 0.2.0 on every player in both mode: the installed exe
+  0.3.10 treats "both" as relay mode.
+- Inside the game, Steam mode now uses the same session code (with the relay only as fallback).
+- New config key `host_after`: seconds to look for a session before hosting (default 6-9 s).
+- Test: the two-game simulation runs twice, in relay mode and in both mode (A hosts, B joins it
+  through the relay tunnel).
+
 ## 0.3.35
 - Billboard brightness: the picture was still too bright in 0.3.32/0.3.33, so the log now says
   whether the tint was applied (read back from the material) and lists the material's parameters.

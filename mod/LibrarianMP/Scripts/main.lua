@@ -19,12 +19,12 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.35"
+local VERSION = "0.3.36"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
 -- The bridge as a DLL loaded into the game (bridge/dll.go), with its own version too.
-local NET_VERSION = "0.1.0"
+local NET_VERSION = "0.2.0"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -40,7 +40,8 @@ local function log(msg) print(("[%s] %s\n"):format(MOD, tostring(msg))) end
 -- ------------------------------------------------------------------ config
 local DEFAULTS = {
     server = "", tls = false, password = "", room = "library", name = "",
-    mode = "steam",          -- "steam": Steam peer-to-peer, relay servers as fallback; "relay": relay only
+    mode = "both",           -- "both": Steam friends and relay players in one session; "steam": Steam
+                             -- peer-to-peer, relay as fallback; "relay": relay only
     servers = nil,           -- list of { server = "host:port", tls = bool }, tried in order
     sync_books = true,       -- send/apply book pick-ups and put-downs
     real_shelving = true,    -- shelve other players' books with the game's own InsertBook (counts progress)

@@ -36,6 +36,9 @@ README.md for the layout. Things learned the hard way:
   (SDK 1.57 flat API: `SteamUser_v021`, `SteamFriends_v017`, `SteamMatchmaking_v009`,
   `SteamNetworkingMessages_SteamAPI_v002`, manual callback dispatch). All Steam calls on one locked
   OS thread.
+- `"mode": "both"` (default) and Steam inside the game run `runRoom` (room.go): one bridge hosts
+  the hub; Steam friends reach it by lobby, relay players by the host's `lmphost` announcement and
+  `tun` messages through the relay. The exe's own Steam mode keeps the old `runSteam` loop.
 - Changing shared bridge code: bump `NetVersion` (new DLL); bump the exe `Version` only if the exe's
   behaviour changes.
 - The exe name carries the bridge's version (`LibrarianMP-Bridge-<ver>.exe`) because a running
@@ -49,8 +52,8 @@ README.md for the layout. Things learned the hard way:
 
 ## Testing
 - `scripts/test.sh`: hub unit tests and two fake games (test/harness.lua) through real bridges and
-  a relay: A under `lua5.4` with the bridge in-process (the DLL built as a .so), B under
-  `luatex --luaonly` with the exe. Steam mode can only be tested on Windows with Steam running.
+  a relay, once in relay mode and once in both mode: A under `lua5.4` with the bridge in-process
+  (the DLL built as a .so), B under `luatex --luaonly` with the exe. Steam mode can only be tested on Windows with Steam running.
 
 ## Secrets
 - Never commit real relay addresses, passwords, LAN IPs or player names. They live in

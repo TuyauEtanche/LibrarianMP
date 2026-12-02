@@ -1,5 +1,5 @@
 {
-  "mode": "steam",
+  "mode": "both",
   "steam_host": "auto",
   "name": "",
   "servers": [
