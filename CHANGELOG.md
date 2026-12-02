@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.38
+## 0.3.39
 - A "Join Player" row in the game's title screen menu and in the pause menu. It is copied from
   the menu's own Quit button (same look) and added below it. Clicking it (mouse only for now)
   starts the network like Ctrl+F5; in the pause menu it also resumes the game so the connection
@@ -11,6 +11,14 @@
   stops that menu's row and the game goes on without it. Menu code runs on the game thread
   through `ExecuteInGameThread` (the character's tick does not run on the title screen).
 - Test: a fake pause menu; the second game connects by clicking the new row.
+
+## 0.3.38
+- Updater test mode: `"auto_update": "test"` in config.json checks GitHub every 90 s while the game
+  runs and, when a newer release appears, installs it and restarts the game through Steam by
+  itself, with no questions (for testing builds as soon as they are released). Normal players
+  keep the two Ctrl+F11 prompts. Mod only: the bridge DLL stays 0.3.0.
+- Test: game A runs in test mode against a fake release with no files; it must try to install
+  it and report the failure.
 
 ## 0.3.37
 - Bridge DLL 0.3.0; the bridge exe stays 0.3.10.
