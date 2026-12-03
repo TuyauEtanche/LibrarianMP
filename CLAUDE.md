@@ -78,6 +78,16 @@ Things learned the hard way:
 - `go vet` on Windows reports "possible misuse of unsafe.Pointer" for reads of Steam-owned memory;
   expected.
 
+## Relay
+- `relay/` is a lobby coordinator (relay 0.2.0, protocol 2; `coord.go` documents the messages at
+  its top). The relay's own version is `Version` in `relay/server.go`: bump it with any relay
+  change (the "Relay image" workflow tags the Docker image with it). Relay changes ship by
+  redeploying the relay, not through the mod updater.
+- The bridge still speaks the old room protocol (hello without `proto`), which `legacy.go` keeps
+  answering until plan steps 3 and 4 move the bridge onto lobbies; delete `legacy.go` then.
+- `LMP_PASSWORD` is required. Never log message contents or lobby passwords. Relay tests:
+  `cd relay && go test ./...` (also run by `scripts/test.sh`).
+
 ## Shipping
 - Push finished, tested work straight to the `test` branch (fetch it and merge/rebase onto it
   first; bump `VERSION` in main.lua and add a CHANGELOG section). Each new version there publishes

@@ -6,6 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 (cd bridge && go test ./...)
+(cd relay && go vet ./... && go test -count=1 ./...)
 command -v lua5.4 >/dev/null || { echo "lua5.4 not found: the game simulation needs it" >&2; exit 1; }
 lua5.4 test/savesync_test.lua mod/LibrarianMP/Scripts
 (C=$(mktemp -d) && cd "$C" && lua5.4 "$ROOT/test/config_test.lua" "$ROOT/mod/LibrarianMP/Scripts"; r=$?; rm -rf "$C"; exit $r)
@@ -16,7 +17,9 @@ for f in third_party/lua-5.4.7/*.c; do gcc -O2 -fPIC -fvisibility=hidden -c "$f"
 ar rcs "$T/lua/liblua.a" "$T"/lua/*.o
 (cd bridge && CGO_ENABLED=1 CGO_LDFLAGS="$T/lua/liblua.a -lm" go build -tags dll -buildmode=c-shared -o "$T/lmpnet.so" .)
 DLL="$T/lmpnet.so"
-LMP_PASSWORD=pw "$T/relay" -addr 127.0.0.1:17999 > "$T/relay.log" 2>&1 &
+LMP_PASSWORD=pw LMP_HEALTH_ADDR=127.0.0.1:17997 "$T/relay" -addr 127.0.0.1:17999 > "$T/relay.log" 2>&1 &
+for i in $(seq 50); do LMP_HEALTH_ADDR=127.0.0.1:17997 "$T/relay" -healthcheck 2>/dev/null && break; sleep 0.1; done
+LMP_HEALTH_ADDR=127.0.0.1:17997 "$T/relay" -healthcheck || { echo "relay /healthz does not answer"; exit 1; }
 # A fake GitHub "latest release" (newer than any mod version) for the updater in game A's DLL.
 mkdir -p "$T/gh"; echo '{"tag_name":"v9.9.9","assets":[]}' > "$T/gh/latest"
 python3 -m http.server 17998 --bind 127.0.0.1 --directory "$T/gh" > /dev/null 2>&1 &

@@ -1,0 +1,60 @@
+# Publish the relay's Docker image to GitHub Container Registry when relay/ changes on main (that
+# is, when a pull request with relay changes is merged, which is also when the mod release is
+# cut). The image is ghcr.io/<owner>/librarianmp-relay, tagged with the relay version (from
+# relay/server.go) and `latest`; relay/docker-compose.yml pulls it. Uses only the workflow's own
+# GITHUB_TOKEN. The first publish creates a private package: make it public once in the
+# package's settings so servers can pull it without signing in.
+name: Relay image
+
+on:
+  push:
+    branches: [main]
+    paths: ['relay/**', '.github/workflows/relay-image.yml']
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: relay-image
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: false
+
+      - name: Test the relay
+        run: cd relay && go vet ./... && go test ./...
+
+      - name: Read the relay version
+        id: ver
+        run: |
+          v=$(sed -n 's/^\s*Version\s*=\s*"\(.*\)"/\1/p' relay/server.go | head -1)
+          [ -n "$v" ] || { echo "::error::no Version in relay/server.go"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/librarianmp-relay" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: relay
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: |
+            ${{ steps.ver.outputs.image }}:${{ steps.ver.outputs.version }}
+            ${{ steps.ver.outputs.image }}:latest

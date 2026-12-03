@@ -29,7 +29,7 @@ The repo already has a working co-op core, around mod 0.3.38 with bridge DLL 0.3
 | Networking | Go bridge built as a Lua C module (`lmpnet`) loaded in-process, with its own Lua 5.4.7. An .exe fallback also exists. | The DLL becomes the only path (see Cleanup). |
 | Steam | `ISteamNetworkingMessages` through the game's `steam_api64.dll`; friends-only lobby. | Host role becomes explicit; invites handled (see Steam invites). |
 | Steam + relay together | `mode: both`: Steam friends and relay players share one session. The host's bridge runs the hub (`room.go`). | Keep. The host is whoever loaded the map; drop the lower-Steam-ID tie-break. |
-| Relay | Go server in `relay/` with Docker files, rooms, keyed state replay, one password. | Redesigned as a coordinator (see Relay). |
+| Relay | Go server in `relay/`: lobby coordinator (0.2.0) with Docker image; old rooms kept until the bridge moves to lobbies. | Bridge uses lobbies (steps 3 and 4); rooms removed. |
 | Save sync | `savesync.lua`: the joiner gets the host's newest autosave, backs up their own saves to `save-backups/`, installs the host save in slot 30 (`coop_slot`). | The host forces a fresh save for each joiner. Started by the join flow. |
 | Updater | Checks GitHub releases at start, verifies `SHA256SUMS.txt`, backs up replaced files, keeps `config.json`, restarts through Steam. Open PR #9 adds a test channel. | Gets a real prompt (see Updater). |
 | Avatars | Avatars with name tags. Models: `3d`, `placeholder`, custom billboard PNGs and meshes. | Exposed in Mod Settings. |
@@ -384,7 +384,7 @@ Remove what this design makes unused. Confirm each item is really unused before 
 Each step ends with tests passing, a version bump and a CHANGELOG entry, so every step is a working release.
 
 1. ~~Cleanup and restructure: modules, DLL only, config migration, developer mode.~~ Done in 0.3.45. Until later steps replace them: the network starts by itself when a level loads (hosting arrives in step 4), `mode`/`steam_host`/`host_after` work under `dev_mode` only (the Relay only setting comes back in step 3), and Ctrl+F11 installs updates for everyone (the prompt arrives in step 9).
-2. Relay coordinator: lobby registry, list, join brokering, version check, health endpoint, Docker image.
+2. ~~Relay coordinator: lobby registry, list, join brokering, version check, health endpoint, Docker image.~~ Done in 0.3.46 (relay 0.2.0). The relay also still answers the old room protocol the bridge speaks; steps 3 and 4 move the bridge onto lobbies and remove it (Cleanup: relay rooms).
 3. Connection routes: transport interface, sequence numbers and resume, Steam route through the relay, automatic switching.
 4. Host model: open on map load, explicit host and client roles, forced save and event replay on join.
 5. UI foundation: walk TuyauEtanche through building the UI pak (see The UI pak), then a tick source for menus and the status panel.

@@ -111,7 +111,8 @@ game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge DLL (in the 
   (`ISteamNetworkingMessages`, friends-only lobby); Steam friends and relay players share one
   session whose host runs the hub (`room.go`, `hub.go`). `update.go` is the updater,
   `relaunch_windows.go` restarts the game after an update.
-- **relay/**: the relay server, with Docker files.
+- **relay/**: the relay: a lobby coordinator (registry, list, join brokering, forwarding, health
+  endpoint), with Docker files; its image is published to GitHub Container Registry.
 - **package/**: templates for the install zip (readme, uninstaller, UE4SS settings).
 - **test/**: `harness.lua`, a fake UE4SS and game for running the mod outside the game.
 - **tools/ghost/**: a local relay, optionally with a simulated second player (Ghost).

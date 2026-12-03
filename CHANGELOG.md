@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.46
+Plan step 2: the relay becomes a lobby coordinator (relay 0.2.0, protocol 2). The mod and bridge
+DLL (0.7.0) are unchanged: this version is how you get the new relay tested; it still plays as
+0.3.45 does. Redeploy the relay (see relay/README.md) to run the new one: it also answers the
+older room protocol the bridge speaks today, so nothing changes for players yet.
+- Relay: lobby registry (a host opens a lobby and sends a heartbeat every 10 s; three missed, or
+  the host leaving, drops it), lobby list with live updates, join brokering (the relay asks the
+  host, which accepts or refuses; the answer carries both Steam IDs and a one-time token),
+  forwarding between a lobby's host and its members, host-only kick, version check
+  (relay protocol; bridge and game build per lobby), per-IP rate limit on wrong passwords.
+- Relay settings through environment variables: name, message of the day, lobby and player
+  limits, message and buffer sizes, matchmaking-only mode, health and status ports, log level.
+  `LMP_PASSWORD` is now required (the relay refuses to start without it).
+- Relay: `/healthz` (and an optional `/status`) on port 8080; `relay -healthcheck` for Docker.
+- Docker: the compose file pulls `ghcr.io/tuyauetanche/librarianmp-relay`, published by the new
+  "Relay image" workflow when relay/ changes on main; it has `env_file`, a healthcheck and an
+  optional read-only certificate volume. The first publish makes a private package: make it
+  public in the package settings.
+- Tests: the relay has its own Go tests (version and password checks, rate limit, heartbeat,
+  lobby list, join brokering and refusals, forwarding, kick, limits, health, the older rooms);
+  `scripts/test.sh` runs them and checks `/healthz`.
+- Ghost no longer shows the relay password in its window (the hello line's key is `pass`; it
+  masked `password`). Rotate your relay password if it was ever on screen.
+- Not done here: the bridge does not use lobbies yet (steps 3 and 4); the old room code in the
+  relay is removed with it.
+
 ## 0.3.45
 Plan step 1: cleanup and restructure. Bridge DLL 0.7.0 (the exe code removed from it; it works as 0.6.0 did).
 - The network starts by itself when a level loads: no key to press. `"hosting": false` in
