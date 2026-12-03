@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	NetVersion  = "0.8.1" // the DLL (main.lua NET_VERSION)
+	NetVersion  = "0.8.2" // the DLL (main.lua NET_VERSION)
 	rotateBytes = 1 << 20
 )
 
@@ -111,8 +111,18 @@ func stopRun(why string) {
 	}
 }
 
-func pathIn(g int) string  { return filepath.Join(ipcDir, fmt.Sprintf("in.%d.jsonl", g)) }
-func pathOut(g int) string { return filepath.Join(ipcDir, fmt.Sprintf("out.%d.jsonl", g)) }
+// dirMu guards ipcDir and session: an earlier run's goroutines may still be reading them while
+// the next run starts.
+var dirMu sync.RWMutex
+
+func curDir() string {
+	dirMu.RLock()
+	defer dirMu.RUnlock()
+	return ipcDir
+}
+
+func pathIn(g int) string  { return filepath.Join(curDir(), fmt.Sprintf("in.%d.jsonl", g)) }
+func pathOut(g int) string { return filepath.Join(curDir(), fmt.Sprintf("out.%d.jsonl", g)) }
 
 // toLua appends one line to the inbox the mod reads.
 func toLua(line []byte) {
@@ -263,11 +273,13 @@ func start(dir, sess, cfgPath string) (*run, error) {
 	if inF != nil {
 		inF.Close()
 	}
+	dirMu.Lock()
 	ipcDir, session = dir, sess
+	dirMu.Unlock()
 	inGen, inF, inLen = 1, nil, 0
 	inMu.Unlock()
 
-	lf, err := os.OpenFile(filepath.Join(ipcDir, "bridge.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	lf, err := os.OpenFile(filepath.Join(dir, "bridge.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err == nil {
 		log.SetOutput(lf)
 	}
@@ -313,7 +325,7 @@ func start(dir, sess, cfgPath string) (*run, error) {
 // modVersion is the mod's version, which the mod writes to ipc/mod_version.txt before it starts the
 // bridge (the relay lists it). Empty when the file is missing.
 func modVersion() string {
-	b, err := os.ReadFile(filepath.Join(ipcDir, "mod_version.txt"))
+	b, err := os.ReadFile(filepath.Join(curDir(), "mod_version.txt"))
 	if err != nil {
 		return ""
 	}

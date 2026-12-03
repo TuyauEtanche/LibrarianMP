@@ -30,9 +30,10 @@ type hub struct {
 	seq      uint64
 	lastPing time.Time
 
-	sendTo   func(addr uint64, line []byte) // to a remote player
-	toLocal  func(line []byte)              // to this machine's game
-	onRemove func(addr uint64)              // a player was dropped (left or went silent)
+	sendTo     func(addr uint64, line []byte)  // to a remote player
+	toLocal    func(line []byte)               // to this machine's game
+	timeoutFor func(addr uint64) time.Duration // how long a silent player is kept (nil: hubTimeout)
+	onRemove   func(addr uint64)               // a player was dropped (left or went silent)
 }
 
 type keyed struct {
@@ -194,7 +195,11 @@ func (h *hub) tick(now time.Time) {
 		}
 	}
 	for addr, p := range h.peers {
-		if now.Sub(p.last) > hubTimeout {
+		limit := hubTimeout
+		if h.timeoutFor != nil {
+			limit = h.timeoutFor(addr)
+		}
+		if now.Sub(p.last) > limit {
 			h.remove(addr)
 		}
 	}

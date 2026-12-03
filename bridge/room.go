@@ -153,7 +153,17 @@ type clientConn struct {
 	link      *link
 	helloSent bool
 	announced bool
+
+	// The relay restarted: the player asks the host's new lobby for a new introduction.
+	needRejoin  bool
+	rejoinLobby string // the lobby asked (waiting for the answer)
+	rejoinDone  bool   // introduced again; waiting for the link to take the token to the host
+	lastRejoin  time.Time
+	lostAt      time.Time // when the relay went away
 }
+
+// How long a player and a host wait for the other to come back after the relay went away.
+const relayGrace = 90 * time.Second
 
 // What the game can change while it runs (the mod sends {"t":"net_set",...}).
 var netSet struct {
@@ -295,6 +305,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		joinSteamLobb uint64 // the Steam lobby being joined
 		joinRelayLobb string // the relay lobby being joined
 		relayUp       bool
+		relayLostAt   time.Time // the relay connection last went down
 		relayForward  bool
 		relayDown     string
 		beatEvery     = 10 * time.Second
@@ -409,6 +420,15 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			}
 		}, toLua)
 		h.onRemove = func(addr uint64) { dropMember(addr) }
+		h.timeoutFor = func(addr uint64) time.Duration {
+			// A player on the relay route is kept a while longer when the relay itself went away: they
+			// are coming back (a restart is not the player leaving).
+			if mem := members[addr]; mem != nil && mem.link.hasActive && mem.link.active == routeRelay &&
+				!relayLostAt.IsZero() && now.Sub(relayLostAt) < relayGrace {
+				return relayGrace
+			}
+			return hubTimeout
+		}
 		lobbyID, lastPlayers = "", 0
 		setState(stHost)
 		openLobby()
@@ -447,17 +467,32 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		mem := members[key]
 		var pj *pendingJoin
 		switch {
+		case mem != nil && fr.Tok != "" && mem.tok != "" && subtle.ConstantTimeCompare([]byte(fr.Tok), []byte(mem.tok)) == 1 &&
+			(rt == routeSteam || relayFrom == mem.relayID):
+			// the same open again, on the same or the other route (the answer to the first one is
+			// slow or was lost): it is still the start of that session, or the same rejoin
+			mem.link.receive(rt, data, now)
+			return
+		case mem != nil && fr.Res && fr.Tok != "" && rt == routeRelay:
+			// a player the relay introduced again after it restarted (new relay id, new token)
+			var why string
+			if pj, why = adm.take(key, fr.Tok, rt, relayFrom, now); why == "unknown" {
+				return
+			} else if why != "" {
+				refuse(why)
+				return
+			}
+			delete(byRelay, mem.relayID)
+			mem.relayID, mem.relayOK, mem.tok = pj.relayID, true, fr.Tok
+			byRelay[pj.relayID] = key
+			log.Printf("room: %s is back on the relay", mem.name)
+			mem.link.receive(rt, data, now)
+			return
 		case mem != nil && fr.Res: // a player moving to another route, or coming back on one
 			if rt == routeRelay && relayFrom != mem.relayID {
 				refuse("token")
 				return
 			}
-			mem.link.receive(rt, data, now)
-			return
-		case mem != nil && fr.Tok != "" && mem.tok != "" && subtle.ConstantTimeCompare([]byte(fr.Tok), []byte(mem.tok)) == 1 &&
-			(rt == routeSteam || relayFrom == mem.relayID):
-			// the same first open again, on the same or the other route (the answer to the first
-			// one is slow or was lost): it is still the start of this session
 			mem.link.receive(rt, data, now)
 			return
 		case mem != nil && fr.Tok == "" && mem.tok == "" && rt == routeSteam && mem.link.recvSeq == 0:
@@ -645,11 +680,20 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			openLobby()
 		case "_down":
 			relayUp, lobbyID, relayDown, lobbies = false, "", m.Msg, nil
+			relayLostAt = now
+			// The relay numbers its connections from 1 again when it restarts: the old numbers
+			// must not point at anyone.
 			for _, mem := range members {
 				mem.relayOK = false
+				mem.relayID = 0
 			}
+			byRelay = map[int]uint64{}
 			if cl != nil {
 				cl.member = false
+				if cl.relayID != 0 { // joined through the relay: ask the host's lobby again when it is back
+					cl.relayID, cl.needRejoin, cl.rejoinDone, cl.rejoinLobby, cl.lostAt = 0, true, false, "", now
+					cl.link.relayTok = ""
+				}
 			}
 			if state == stJoining && joinRelayLobb != "" {
 				joinRelayLobb = ""
@@ -713,6 +757,21 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 				members[key].relayOK = false
 			}
 		case "join_result":
+			if state == stClient && cl != nil && cl.needRejoin && m.Lobby == cl.rejoinLobby {
+				cl.rejoinLobby = ""
+				if !m.OK {
+					log.Printf("relay: the host's lobby refused us again: %s", m.Reason)
+					if m.Reason == "banned" || m.Reason == "password" {
+						toScan("could not join again: " + joinWhy(m.Reason))
+					}
+					return // other reasons (full, closed...): ask again in a moment
+				}
+				log.Printf("relay: introduced to %s again", cl.hostName)
+				cl.relayID, cl.member, cl.forward, cl.rejoinDone = m.HostID, true, m.Forward, true
+				cl.link.relayTok = m.Token
+				cl.link.lastReg = time.Time{}
+				return
+			}
 			if state != stJoining || m.Lobby != joinRelayLobb {
 				return
 			}
@@ -833,7 +892,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		if rt, ar, v := getNet(); v != netVer {
 			netVer, route, allowRelay = v, rt, ar
 			if cl != nil {
-				cl.link.setPref(route)
+				cl.link.setPref(route, now)
 			}
 			log.Printf("room: route %s, relay allowed %v", route, allowRelay)
 		}
@@ -945,6 +1004,26 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			}
 		case stClient:
 			l := cl.link
+			if cl.needRejoin && cl.rejoinDone && l.relayTok == "" {
+				log.Printf("room: back on the relay")
+				cl.needRejoin = false
+			}
+			if cl.needRejoin && !cl.rejoinDone && relayUp && now.Sub(cl.lastRejoin) >= 3*time.Second {
+				cl.rejoinLobby = ""
+				for _, li := range lobbies { // the host's lobby has a new id: find it by the host
+					if parseKey(li.HostSteam) == cl.key && li.Compatible {
+						cl.rejoinLobby, cl.lastRejoin = li.ID, now
+						log.Printf("relay: asking %s's lobby %s to take us back", li.Host, li.ID)
+						rl.sendJSON(map[string]any{"t": "join_req", "lobby": li.ID, "steam": strconv.FormatUint(me, 10), "name": cfg.Name})
+						break
+					}
+				}
+			}
+			if cl.needRejoin && now.Sub(cl.lostAt) > relayGrace {
+				log.Printf("room: the relay did not bring the host back")
+				toScan("lost the connection to the host")
+				break
+			}
 			l.tick(now)
 			if l.opened() && !cl.helloSent {
 				cl.helloSent, lastHello = true, now
@@ -969,7 +1048,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			case !l.opened() && now.Sub(l.created) > 15*time.Second:
 				log.Printf("room: the host could not be reached")
 				toScan("could not reach the host")
-			case l.opened() && now.Sub(l.lastAnyRx()) > hubTimeout:
+			case l.opened() && now.Sub(l.lastAnyRx()) > hubTimeout && !cl.needRejoin:
 				log.Printf("room: host went silent")
 				toScan("the host left or the connection dropped")
 			}

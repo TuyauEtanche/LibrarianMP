@@ -71,8 +71,11 @@ Things learned the hard way:
   but keeps sending on the old route until a line arrives on the new one (a one-way route cannot
   take the link away); unacked lines are sent again after 1.5 s without progress (a lost tail with
   nothing after it); a peer that still needs lines dropped from a full buffer breaks the link
-  (`gap`) instead of asking forever; "prefer Steam" backs off (20 s doubling to 5 min) while Steam
-  keeps failing soon after a switch.
+  (`gap`) instead of asking forever; "prefer Steam" goes back to Steam only after Steam answered probes for 30 s without a break.
+- Relay restart: `_down` forgets every relay id (the relay numbers from 1 again). The player asks the
+  host's new lobby (found by the host's Steam id) to take it back, gets a new token and sends it as
+  `lo` `res` (`reg` when Steam carries the traffic: record only, no switch); the host admits it in
+  `hostOpen` (`mem.tok` becomes the new token so a repeat is accepted). Grace: 90 s (`relayGrace`).
 - Every `lo` reaching the host goes through `hostOpen` (room.go), members' too: `res` continues a
   session, a repeat of the first open (same token, or a Steam friend with nothing received yet)
   goes to the link, anything else from a known player is a restart (fresh session).
@@ -113,10 +116,11 @@ Things learned the hard way:
   (`"auto_update": "test"`). The owner merges `test` into `main` for full releases.
 
 ## Testing
-- `scripts/test.sh`: Go tests and two fake games (test/harness.lua) through a local relay in four
+- `scripts/test.sh`: Go tests and two fake games (test/harness.lua) through a local relay in six
   sims: `relay` (no Steam), `steam` (fake Steam, friends visible), `token` (friends hidden: relay-
   brokered, Steam route, token enforced) and `switch` (token plus route flips and a Steam outage,
-  asserting no lost lines), each under `lua5.4` with the bridge in-process (the DLL built as a
+  asserting no lost lines), `restart` and `restart-steam` (the relay is stopped for 3 s mid-play,
+  the player on the relay / on Steam: nobody may be dropped), each under `lua5.4` with the bridge in-process (the DLL built as a
   Linux .so; `steam_fake.go` fakes Steam through a shared folder, env `LMP_FAKE_STEAM*`).
   Route/outage hooks (`net_set`, `LMP_TEST_ROUTES_*`, `LMP_TEST_OUTAGE`, both on B's frames) work
   under `dev_mode` only. A flaky sim is a bug until shown otherwise: loop it (`SIMS="steam steam ..."`

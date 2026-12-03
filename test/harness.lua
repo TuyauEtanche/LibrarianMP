@@ -448,7 +448,7 @@ if role == "B" then
         tostring(case.PlacingBookInfo[5] == books[4]), books[4].loc.X, books[4].loc.Y, books[4].loc.Z, spell_n[1],
         tostring(case.PlacingBookInfo[6] == books[5]), books[5].loc.X, books[5].loc.Y, books[5].loc.Z, spell_n[2], case.inserts))
     print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3)))
-    if track_x0 and outage_from then
+    if track_x0 and (outage_from or os.getenv("LMP_TEST_TRACK")) then
         print(("[harness B] A kept moving: dx=%.0f expected=%d"):format(track_x1 - track_x0, (frames - 440) * 3))
     end
 end

@@ -48,7 +48,7 @@ You never have to edit this file; the friend package comes set up. Settings that
 | `name` | your name tag; empty = Steam name |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
 | `password` | relay password |
-| `route` | how you connect: `auto` (default: Steam first, relay if Steam is not up within 5 s, and back if it fails), `steam` (prefer Steam, return to it as soon as it works), `relay` (relay only) |
+| `route` | how you connect: `auto` (default: Steam first, relay if Steam is not up within 5 s, and back if it fails), `steam` (prefer Steam: goes back to it after it has worked for 30 s without a break), `relay` (relay only) |
 | `allow_relay` | host: let players connect through the relay (default `true`) |
 | `max_players`, `lobby_name`, `lobby_password` | the lobby you host: size (default 4), name, optional password |
 | `hosting` | `true` (default): connect when a level loads; `false`: play alone |

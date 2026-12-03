@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -164,7 +165,11 @@ func TestLinkSwitchBackFromRelayWhenSteamPreferred(t *testing.T) {
 	}
 	p.cut[routeSteam] = false
 	send(p.a, p.now, 1, 3)
-	p.run(linkProbeEvery + 3*time.Second)
+	p.run(linkStableFor - 5*time.Second)
+	if p.a.active != routeRelay {
+		t.Fatalf("a=%v: went back to Steam before it had been stable for %v", p.a.active, linkStableFor)
+	}
+	p.run(linkStableFor)
 	if p.a.active != routeSteam || p.b.active != routeSteam {
 		t.Fatalf("a=%v b=%v, want steam again", p.a.active, p.b.active)
 	}
@@ -179,7 +184,7 @@ func TestLinkAutoStaysOnRelay(t *testing.T) {
 	p.cut[routeSteam] = true
 	p.run(7 * time.Second)
 	p.cut[routeSteam] = false
-	p.run(linkProbeEvery * 2)
+	p.run(linkStableFor * 3)
 	if p.a.active != routeRelay {
 		t.Fatalf("a=%v, want relay", p.a.active)
 	}
@@ -252,4 +257,56 @@ func TestLinkGapWithoutASwitch(t *testing.T) {
 	if p.b.broken != "gap" && p.a.broken != "gap" {
 		t.Fatalf("no gap reported: a=%q b=%q (b has %d lines)", p.a.broken, p.b.broken, len(p.gotB))
 	}
+}
+
+// The relay restarted and the player holds a new token: with the relay carrying the traffic, the
+// next open over it brings the token and the lines in flight arrive.
+func TestLinkRelayTokenReachesTheHostOnTheRelay(t *testing.T) {
+	p := newPair(t)
+	p.cut[routeSteam] = true
+	p.run(7 * time.Second)
+	if p.a.active != routeRelay {
+		t.Fatalf("a=%v, want relay", p.a.active)
+	}
+	var sawTok string
+	send0 := p.a.send
+	p.a.send = func(r routeID, line []byte) {
+		var f frame
+		if json.Unmarshal(line, &f) == nil && f.T == "lo" && f.Tok != "" {
+			sawTok = f.Tok
+		}
+		send0(r, line)
+	}
+	p.a.relayTok = "t2"
+	send(p.a, p.now, 1, 3)
+	p.run(5 * time.Second)
+	if sawTok != "t2" || p.a.relayTok != "" {
+		t.Fatalf("token sent %q, still held %q", sawTok, p.a.relayTok)
+	}
+	p.want(p.gotB, 1, 3)
+}
+
+// With Steam carrying the traffic, the new relay token is registered and nothing moves.
+func TestLinkRelayTokenIsRegisteredWithoutMoving(t *testing.T) {
+	p := newPair(t)
+	p.run(time.Second)
+	var regs int
+	send0 := p.a.send
+	p.a.send = func(r routeID, line []byte) {
+		var f frame
+		if json.Unmarshal(line, &f) == nil && f.T == "lo" && f.Reg && f.Tok == "t2" {
+			regs++
+		}
+		send0(r, line)
+	}
+	p.a.relayTok = "t2"
+	send(p.a, p.now, 1, 3)
+	p.run(5 * time.Second)
+	if regs == 0 || p.a.relayTok != "" {
+		t.Fatalf("registered %d times, token still held %q", regs, p.a.relayTok)
+	}
+	if p.a.active != routeSteam || p.b.active != routeSteam {
+		t.Fatalf("a=%v b=%v: registering moved the link", p.a.active, p.b.active)
+	}
+	p.want(p.gotB, 1, 3)
 }

@@ -117,7 +117,7 @@ func TestLinkChaos(t *testing.T) {
 				r, d := c.rnd.Intn(int(nRoutes)), c.rnd.Intn(2)
 				c.dead[r][d] = !c.dead[r][d]
 			case 1:
-				c.a.setPref(prefs[c.rnd.Intn(len(prefs))])
+				c.a.setPref(prefs[c.rnd.Intn(len(prefs))], c.now)
 			case 2:
 				r, d := c.rnd.Intn(int(nRoutes)), c.rnd.Intn(2)
 				c.delay[r][d] = time.Duration(c.rnd.Intn(1500)) * time.Millisecond
@@ -150,7 +150,7 @@ func TestLinkOneWayRouteFailure(t *testing.T) {
 		for dir := 0; dir < 2; dir++ {
 			c := newChaos(1)
 			c.delay = [nRoutes][2]time.Duration{}
-			c.a.setPref(pref)
+			c.a.setPref(pref, c.now)
 			for i := 0; i < 100; i++ { // open on Steam
 				c.step()
 			}
@@ -182,33 +182,34 @@ func TestLinkOneWayRouteFailure(t *testing.T) {
 	}
 }
 
-// "Prefer Steam" with a Steam that comes back for a moment and fails again each time: the link
-// must not keep jumping between the routes; it tries Steam less and less often.
+// "Prefer Steam" with a Steam that works for 20 s, then fails for 10 s, again and again: it is
+// never stable for 30 s, so the link must stay on the relay and not bounce. When Steam then
+// holds, it goes back, once.
 func TestLinkNoFlapping(t *testing.T) {
 	c := newChaos(2)
 	c.delay = [nRoutes][2]time.Duration{}
-	c.a.setPref(prefSteam)
-	var downSince time.Time
+	c.a.setPref(prefSteam, c.now)
+	c.dead[routeSteam] = [2]bool{true, true} // the first open goes over the relay
+	start := c.now
 	toSteam := 0
-	for i := 0; i < 12000; i++ { // 10 minutes
+	for i := 0; i < 24000; i++ { // 20 minutes
 		if i%5 == 0 {
 			c.sentA++
 			c.a.sendLine([]byte(fmt.Sprintf(`{"n":%d}`, c.sentA)), c.now)
 		}
+		el := c.now.Sub(start)
+		flaky := el < 10*time.Minute
+		down := flaky && el%(30*time.Second) >= 20*time.Second
+		if el > 2*time.Second {
+			c.dead[routeSteam] = [2]bool{down, down}
+		}
 		wasSteam := c.a.hasActive && c.a.active == routeSteam
 		c.step()
-		onSteam := c.a.hasActive && c.a.active == routeSteam
-		if onSteam && !wasSteam {
+		if c.a.hasActive && c.a.active == routeSteam && !wasSteam && el > 5*time.Second {
 			toSteam++
-		}
-		// Steam dies 2 s after the player moves to it, and is back 10 s later
-		if onSteam && downSince.IsZero() && c.now.Sub(c.a.activeSince) > 2*time.Second {
-			c.dead[routeSteam] = [2]bool{true, true}
-			downSince = c.now
-		}
-		if !downSince.IsZero() && c.now.Sub(downSince) > 10*time.Second {
-			c.dead[routeSteam] = [2]bool{}
-			downSince = time.Time{}
+			if flaky {
+				t.Fatalf("went back to Steam at %v although it never held for 30 s", el)
+			}
 		}
 	}
 	for i := 0; i < 400; i++ {
@@ -218,8 +219,7 @@ func TestLinkNoFlapping(t *testing.T) {
 	if len(c.gotB) != c.sentA {
 		t.Fatalf("host has %d of %d lines", len(c.gotB), c.sentA)
 	}
-	if toSteam > 8 {
-		t.Fatalf("moved back to Steam %d times in 10 minutes", toSteam)
+	if toSteam != 1 {
+		t.Fatalf("went back to Steam %d times, want once after it became stable", toSteam)
 	}
-	t.Logf("moved back to Steam %d times in 10 minutes", toSteam)
 }

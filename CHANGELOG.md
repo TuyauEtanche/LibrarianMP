@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.49
+Mod 0.3.49, bridge DLL 0.8.2 (relay unchanged at 0.3.0). A relay restart or crash no longer drops
+anyone on the relay route.
+- Relay restart: the bridge reconnects to the relay by itself (as before); now the player asks the
+  host's new lobby to introduce them again (a new relay id and one-time token), and the host
+  recognises them on the relay's new connection and carries on where the link stopped. Nothing is
+  lost and nobody joins again from scratch. Players on the Steam route are not moved: the new token
+  is only registered, ready for a switch to the relay. The host keeps relay players for up to 90 s
+  while the relay is away (20 s otherwise), and a player waits up to 90 s for the host to come back.
+  A host that refuses the player again (banned, wrong password) ends it at once.
+- The relay numbers its connections from 1 again after a restart: the bridge forgets every old
+  relay id when the relay goes away, so a stale id can never point at another player.
+- "Prefer Steam" now goes back to Steam only after it has answered for 30 s without a break
+  (checked every 5 s), so a Steam that comes and goes no longer pulls the link back and forth;
+  choosing it in the settings still tries Steam at once. This replaces the probe back-off of 0.3.48.
+  "Automatic" is unchanged: it stays on the route that works and moves only when that fails.
+- Fixed a data race: a finished run's goroutines could read the mod folder path while the next run
+  (a new game session) was starting.
+- Tests: two new simulated games stop the relay for three seconds mid-play, one with the player on
+  the relay and one on Steam; new link tests for the token handling and the 30 s rule.
+
 ## 0.3.48
 Review of step 3 (mod 0.3.48, bridge DLL 0.8.1; the relay is unchanged at 0.3.0). The two flaky
 test runs of 0.3.47 were real races, now fixed and covered.
@@ -21,7 +42,7 @@ test runs of 0.3.47 were real races, now fixed and covered.
   numbering made the host ignore them); a repeated first open (slow answer) is no longer refused;
   a tokenless open from someone not (yet) in the Steam lobby is ignored rather than refused, so
   Steam's lobby update arriving late no longer drops a friend. Strangers still never get in.
-- Fixed a data race reading the mod version when a new session starts.
+
 - Tests: `link_chaos_test.go` (300 random runs with delays, one-way failures, outages and route
   changes, checking order, no duplicates, no gaps and full recovery; plus one-way failure and
   flapping cases); the fake Steam now changes lobbies atomically and reads only whole messages;
@@ -46,7 +67,7 @@ after every player has updated: relay 0.3.0 refuses bridges older than this vers
   (`start-relay.bat`).
 - Removed: `runRelay` and the dev relay-only run, the relay's old room protocol (`legacy.go`),
   `steam_other.go` (replaced by `steam_fake.go`), `ghost_relay.py` and its local relay.
-- Known limits: no automatic rejoin after the relay restarts; Steam-lobby friends use the Steam route
+- Known limits: Steam-lobby friends use the Steam route
   only; "Prefer Steam" (returns to Steam as soon as it works) vs "Automatic" is my reading of the
   plan; the Steam route has not been tried on real Steam.
 

@@ -54,10 +54,10 @@ const (
 	linkOpenWait    = 5 * time.Second        // a first route gets this long before the second is tried
 	linkOpenRetry   = 2 * time.Second        // an open that is not answered is sent again
 	linkFirstRetry  = 400 * time.Millisecond // ... sooner for the first open of a session
-	linkProbeEvery  = 20 * time.Second       // "prefer Steam": how often to try Steam again from the relay
+	linkProbeGap    = 5 * time.Second        // "prefer Steam": how often Steam is checked while on the relay
+	linkProbeLoss   = 12 * time.Second       // ... Steam is called down after this long without an answer
+	linkStableFor   = 30 * time.Second       // ... and the link goes back only after Steam answered this long
 	linkRefuseWait  = 30 * time.Second       // a route the peer refused is left alone this long
-	linkProbeMax    = 5 * time.Minute        // Steam failing again and again: probe at most this rarely
-	linkSteadyFor   = time.Minute            // a route that held this long resets the probe backoff
 	linkGapEvery    = time.Second
 	linkResendWait  = 1500 * time.Millisecond // nothing acknowledged this long: send the oldest lines again
 	linkResendMax   = 512                     // ... at most this many at a time
@@ -69,7 +69,7 @@ const (
 // route preferences (config "route", Mod Settings → Connection)
 const (
 	prefAuto  = "auto"  // Steam first, the relay when Steam does not work; stays where it works
-	prefSteam = "steam" // Prefer Steam: the same, but goes back to Steam as soon as it works again
+	prefSteam = "steam" // Prefer Steam: the same, and goes back to Steam once it has worked for linkStableFor
 	prefRelay = "relay" // Relay only: Steam is never used for game traffic
 )
 
@@ -90,6 +90,7 @@ type frame struct {
 	Tok string          `json:"tok,omitempty"`
 	Res bool            `json:"res,omitempty"`
 	Why string          `json:"why,omitempty"`
+	Reg bool            `json:"reg,omitempty"` // lo only: record this route (the relay came back); do not move the traffic to it
 }
 
 type sentFrame struct {
@@ -138,12 +139,20 @@ type link struct {
 	peerSwitch    routeID
 	hasPeerSwitch bool
 	created       time.Time
-	probeEvery    time.Duration // "prefer Steam": grows each time Steam fails soon after a switch back
-	broken        string        // why the link can no longer continue ("" while it can)
+	// After the relay restarted: the player was introduced again and holds a new one-time token. The
+	// host needs it to recognise the player on the relay's new connection; it goes out with the
+	// next open over the relay (or, while another route carries the traffic, a registration).
+	relayTok string
+	lastReg  time.Time
+
+	lastProbe  time.Time // "prefer Steam": when Steam was last asked whether it works
+	steamGood  time.Time // ... since when Steam has been answering (zero: not now)
+	forceSteam time.Time // ... the player just chose Prefer Steam: switch at once if it works, until this time
+	broken     string    // why the link can no longer continue ("" while it can)
 }
 
 func newLink(key uint64, name string, now time.Time) *link {
-	return &link{key: key, name: name, pref: prefAuto, nextSeq: 1, created: now, lastSend: now, probeEvery: linkProbeEvery}
+	return &link{key: key, name: name, pref: prefAuto, nextSeq: 1, created: now, lastSend: now}
 }
 
 func (l *link) logf(format string, a ...any) {
@@ -152,19 +161,16 @@ func (l *link) logf(format string, a ...any) {
 
 // setPref changes the player's route setting; the link moves to the route it now calls for at its
 // next tick ("prefer Steam" looks at Steam again at once).
-func (l *link) setPref(p string) {
+func (l *link) setPref(p string, now time.Time) {
 	p = normPref(p)
-	if p == l.pref && p != prefSteam { // choosing "prefer Steam" again means "try Steam now"
+	if p == l.pref {
 		return
 	}
 	l.pref = p
-	if p == prefSteam {
+	l.refused[routeSteam] = time.Time{}
+	if p == prefSteam { // asked for by the player: no 30 s wait, just try Steam for a few seconds
 		l.lastOpen[routeSteam] = time.Time{}
-		l.refused[routeSteam] = time.Time{}
-		l.probeEvery = linkProbeEvery
-	}
-	if p != prefRelay {
-		l.refused[routeSteam] = time.Time{}
+		l.forceSteam = now.Add(linkOpenWait)
 	}
 }
 
@@ -281,6 +287,14 @@ func (l *link) receive(r routeID, raw []byte, now time.Time) {
 		}
 	}
 	switch m.T {
+	case "pg": // "does Steam work?": answered on the route it came by, whatever the link is using
+		if l.usable(r) {
+			l.send(r, []byte(`{"t":"po"}`))
+		}
+	case "po":
+		if r == routeSteam && l.steamGood.IsZero() {
+			l.steamGood = now
+		}
 	case "f":
 		switch {
 		case m.Q == l.recvSeq+1:
@@ -312,10 +326,18 @@ func (l *link) receive(r routeID, raw []byte, now time.Time) {
 			l.send(r, l.ctl("lk"))
 			return
 		}
+		if m.Reg {
+			l.send(r, l.ctl("lk"))
+			return
+		}
 		l.setActive(r, now)
 		l.send(r, l.ctl("lk"))
 		l.resend(now)
 	case "lk":
+		if l.relayTok != "" && r == routeRelay && l.hasActive && l.active != routeRelay && l.pending[r].IsZero() {
+			l.relayTok = "" // registered
+			return
+		}
 		if !l.hasActive || !l.pending[r].IsZero() {
 			if m.A < l.lostUpTo {
 				l.broken = "gap"
@@ -344,6 +366,9 @@ func (l *link) setActive(r routeID, now time.Time) {
 		l.pending[i] = time.Time{}
 	}
 	l.hasPeerSwitch = false
+	if r == routeRelay {
+		l.relayTok = ""
+	}
 	if l.hasActive && l.active == r {
 		return
 	}
@@ -376,7 +401,9 @@ func (l *link) tryOpen(r routeID, now time.Time) {
 		l.pending[r] = now
 	}
 	m := frame{T: "lo", A: l.recvSeq, ID: fmt.Sprint(l.key)}
-	if !l.hasActive && l.nextSeq == 1 && l.recvSeq == 0 {
+	if r == routeRelay && l.relayTok != "" {
+		m.Tok, m.Res = l.relayTok, true
+	} else if !l.hasActive && l.nextSeq == 1 && l.recvSeq == 0 {
 		m.Tok = l.tok // the first open of a new session brings the token
 	} else {
 		m.Res = true // later opens continue the session
@@ -386,6 +413,17 @@ func (l *link) tryOpen(r routeID, now time.Time) {
 }
 
 func (l *link) other(r routeID) routeID { return 1 - r }
+
+// register tells the host about the relay route again (new relay id, new token) while another
+// route carries the traffic; the host answers with lk and nothing moves.
+func (l *link) register(now time.Time) {
+	if !l.lastReg.IsZero() && now.Sub(l.lastReg) < linkOpenRetry {
+		return
+	}
+	l.lastReg = now
+	b, _ := json.Marshal(frame{T: "lo", A: l.recvSeq, ID: fmt.Sprint(l.key), Tok: l.relayTok, Res: true, Reg: true})
+	l.send(routeRelay, b)
+}
 
 // tick keeps the link going: acknowledgements, keep-alives, the first open and route changes.
 func (l *link) tick(now time.Time) {
@@ -417,24 +455,42 @@ func (l *link) tick(now time.Time) {
 		return
 	}
 	a, o := l.active, l.other(l.active)
-	if a == routeSteam && now.Sub(l.activeSince) >= linkSteadyFor {
-		l.probeEvery = linkProbeEvery
+	if !(l.pref == prefSteam && a == routeRelay) {
+		l.steamGood = time.Time{}
+	}
+	if l.relayTok != "" && a != routeRelay && l.allowed(routeRelay, now) {
+		l.register(now)
 	}
 	switch {
+	case l.relayTok != "" && a == routeRelay && l.allowed(routeRelay, now):
+		l.tryOpen(routeRelay, now) // the relay is back: take the new token to the host
 	case !l.allowed(a, now) && l.allowed(o, now):
 		l.tryOpen(o, now) // the route in use is no longer allowed or usable
 	case now.Sub(l.lastRx[a]) > linkFailAfter && now.Sub(l.activeSince) > linkFailAfter && l.allowed(o, now):
-		// the route in use has gone silent
-		if a == routeSteam && l.pending[o].IsZero() && now.Sub(l.activeSince) < linkSteadyFor {
-			if l.probeEvery *= 2; l.probeEvery > linkProbeMax { // Steam keeps failing: try it less often
-				l.probeEvery = linkProbeMax
-			}
-		}
-		l.tryOpen(o, now)
-	case l.pref == prefSteam && a == routeRelay && l.allowed(routeSteam, now) &&
-		(l.lastOpen[routeSteam].IsZero() || now.Sub(l.lastOpen[routeSteam]) >= l.probeEvery ||
-			(!l.pending[routeSteam].IsZero() && now.Sub(l.pending[routeSteam]) < linkOpenWait)):
-		l.tryOpen(routeSteam, now) // "prefer Steam": see whether Steam works again (a few tries each time)
+		l.tryOpen(o, now) // the route in use has gone silent
+	case l.pref == prefSteam && a == routeRelay && l.allowed(routeSteam, now):
+		l.watchSteam(now)
+	}
+}
+
+// watchSteam ("prefer Steam", on the relay): asks Steam every few seconds whether it works and
+// goes back to it only after it has answered for linkStableFor without a break, so a Steam that
+// comes and goes does not pull the link back and forth. Choosing Prefer Steam in the settings
+// skips the wait.
+func (l *link) watchSteam(now time.Time) {
+	if now.Before(l.forceSteam) {
+		l.tryOpen(routeSteam, now)
+		return
+	}
+	if now.Sub(l.lastProbe) >= linkProbeGap {
+		l.lastProbe = now
+		l.send(routeSteam, []byte(`{"t":"pg"}`))
+	}
+	if !l.steamGood.IsZero() && now.Sub(l.lastRx[routeSteam]) > linkProbeLoss {
+		l.steamGood = time.Time{} // Steam stopped answering: the clock starts again
+	}
+	if !l.steamGood.IsZero() && now.Sub(l.steamGood) >= linkStableFor {
+		l.tryOpen(routeSteam, now)
 	}
 }
 
