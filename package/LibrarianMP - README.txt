@@ -10,7 +10,8 @@ INSTALL
 
 PLAYING TOGETHER
 Load a level and the mod connects by itself: Steam friends and players on the
-same relay end up in one session. The first player in becomes the host;
+same relay end up in one session, over Steam when it works and through the relay
+otherwise (it switches by itself without losing anything). The first player in becomes the host;
 players who join later get the host's library. Their own saves are backed up
 first (Mods\LibrarianMP\save-backups) and are never changed. The session
 lasts while the host is playing.

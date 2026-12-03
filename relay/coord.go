@@ -298,7 +298,7 @@ func (s *server) listFor(p *peer) []map[string]any {
 	for _, l := range ls {
 		reason := compat(p, l)
 		out = append(out, map[string]any{
-			"id": l.id, "name": l.name, "host": l.host, "players": l.players, "max": l.max,
+			"id": l.id, "name": l.name, "host": l.host, "host_steam": l.hostPeer.steam, "players": l.players, "max": l.max,
 			"locked": l.locked, "full": l.players >= l.max, "ver": l.hostPeer.ver,
 			"net": l.hostPeer.net, "build": l.hostPeer.build,
 			"compatible": reason == "", "reason": reason,

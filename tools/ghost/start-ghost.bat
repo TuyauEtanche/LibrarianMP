@@ -1,4 +1,5 @@
 @echo off
-title LibrarianMP ghost relay (close this window to stop Ghost)
-python -u "%~dp0ghost_relay.py" --ghost --books --drops
+title LibrarianMP Ghost (close this window to stop Ghost)
+rem Start start-relay.bat first, and point the mod at it (see README.md).
+python -u "%~dp0ghost.py" --books --drops
 pause

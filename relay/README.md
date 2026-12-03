@@ -22,9 +22,8 @@ What it does:
 - **Health:** `/healthz` for Docker; `/status` (lobby and player counts, no names) if
   `LMP_STATUS_PAGE=true`. Message contents are never logged.
 
-The protocol is described at the top of `coord.go`. The mod's current bridge still speaks the older
-room protocol, which the relay also answers (`legacy.go`) until plan steps 3 and 4 move the bridge
-onto lobbies.
+The protocol is described at the top of `coord.go`. The old room protocol is gone: a bridge older
+than mod 0.3.47 is refused as `relay_version`, so redeploy the relay only after players have updated.
 
 ## Configuration
 

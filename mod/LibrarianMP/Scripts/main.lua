@@ -14,9 +14,9 @@
 -- character's tick (the game thread): changing objects from UE4SS's async loops is what crashed the
 -- Archipelago mod. Developer keys (Ctrl+F4 to Ctrl+F10) and traces need "dev_mode": true.
 
-local VERSION = "0.3.46"
+local VERSION = "0.3.47"
 -- The bridge DLL (bridge/dll.go) has its own version, bumped only when bridge/ changes.
-local NET_VERSION = "0.7.0"
+local NET_VERSION = "0.8.0"
 local MOD = "LibrarianMP"
 
 
@@ -66,3 +66,7 @@ for _, name in ipairs(MODULES) do
     local chunk = assert(load(src, "@" .. path, "t", MOD_ENV))
     chunk()
 end
+
+-- The test harness drives the mod through its own functions (e.g. net_set to change the
+-- connection route mid-game); only in developer mode.
+if MOD_ENV.cfg and MOD_ENV.cfg.dev_mode then LMP_ENV = MOD_ENV end

@@ -16,7 +16,7 @@ import (
 const (
 	// Version is the relay's own version; RelayProto is the coordinator protocol it speaks. A
 	// client whose hello names another proto is refused with code "relay_version".
-	Version    = "0.2.0"
+	Version    = "0.3.0"
 	RelayProto = 2
 )
 
@@ -51,9 +51,8 @@ func defaultConfig() config {
 type server struct {
 	cfg config
 
-	mu     sync.Mutex // guards nextID, rooms and all coordinator state
+	mu     sync.Mutex // guards nextID and all coordinator state
 	nextID int
-	rooms  map[string]*room // legacy
 
 	peers   map[int]*peer
 	lobbies map[string]*lobby
@@ -66,7 +65,7 @@ type server struct {
 
 func newServer(cfg config) *server {
 	return &server{
-		cfg: cfg, rooms: map[string]*room{}, peers: map[int]*peer{},
+		cfg: cfg, peers: map[int]*peer{},
 		lobbies: map[string]*lobby{}, pending: map[int]*pendingJoin{}, fails: map[string][]time.Time{},
 	}
 }
@@ -166,7 +165,10 @@ func (s *server) handle(conn net.Conn) {
 		refuse(conn, "bad_hello", "expected hello", nil)
 		return
 	}
-	if h.Proto != 0 && h.Proto != RelayProto {
+	if h.Proto != RelayProto { // a bridge from before the lobby protocol sends none
+		if h.Proto == 0 {
+			s.logf("%s: refused a bridge that speaks the old room protocol", ip)
+		}
 		refuse(conn, "relay_version", fmt.Sprintf("this relay speaks protocol %d, not %d", RelayProto, h.Proto),
 			map[string]any{"relay": Version, "relay_proto": RelayProto})
 		return
@@ -184,10 +186,6 @@ func (s *server) handle(conn net.Conn) {
 	h.Name = clip(h.Name, 32)
 	if h.Name == "" {
 		h.Name = "Librarian"
-	}
-	if h.Proto == 0 {
-		s.handleLegacy(conn, sc, h, remote)
-		return
 	}
 	if h.Net == "" {
 		refuse(conn, "bad_hello", "hello needs the bridge version (net)", nil)

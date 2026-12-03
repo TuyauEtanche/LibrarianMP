@@ -278,6 +278,16 @@ local function sleep(s)
     local wait = math.floor(frame_next - now + 0.5)
     if wait > 0 then lmp_t("sleep", tostring(math.min(wait, 1000))) end
 end
+-- Route changes for the connection tests: LMP_TEST_ROUTES_<role>="frame:route,..." sets the route
+-- (auto, steam or relay) as the player would in Mod Settings; LMP_TEST_OUTAGE="from:to" makes
+-- game A cut Steam (the fake Steam's "down" file) between those frames.
+local route_plan = {}
+for item in (os.getenv("LMP_TEST_ROUTES_" .. role) or ""):gmatch("[^,]+") do
+    local fr, rt = item:match("^(%d+):(%a+)$")
+    if fr then route_plan[tonumber(fr)] = rt end
+end
+local outage_from, outage_to = (os.getenv("LMP_TEST_OUTAGE") or ""):match("^(%d+):(%d+)$")
+local track_x0, track_x1                -- B: where A's avatar was at frame 440 and at the end
 local self_w = { get = function() return pawn end }
 local dt_w = { get = function() return 1 / 30 end }
 local frames = math.floor(secs * 30)
@@ -381,6 +391,15 @@ for f = 1, frames do
         -- A book the other player throws must not leave its floor copy hanging in mid-air.
         if role == "B" and f >= 262 and f <= 285 and books[3].copy then midair_copy = midair_copy + 1 end
     end
+    if route_plan[f] then
+        LMP_ENV.net_set(route_plan[f])
+        print(("[harness %s] route set to %s at frame %d"):format(role, route_plan[f], f))
+    end
+    if role == "A" and outage_from then
+        local down = (os.getenv("LMP_FAKE_STEAM") or ".") .. "/down"
+        if f == tonumber(outage_from) then io.open(down, "w"):close(); print("[harness A] Steam is down") end
+        if f == tonumber(outage_to) then os.remove(down); print("[harness A] Steam is back") end
+    end
     tickfn(self_w, dt_w)
     if role == "B" then
         for i = 4, 5 do
@@ -396,6 +415,10 @@ for f = 1, frames do
         end
         local av
         for _, x in ipairs(spawned) do if x.__name:find("TextRenderActor") and not x.__dead then av = x end end
+        if av and av.loc then
+            if f == 440 then track_x0 = av.loc.X end
+            track_x1 = av.loc.X
+        end
         if av and av.loc and f >= 45 and f <= 200 then
             if prev_av then steps[#steps + 1] = math.abs(av.loc.X - prev_av) end
             prev_av = av.loc.X
@@ -425,6 +448,9 @@ if role == "B" then
         tostring(case.PlacingBookInfo[5] == books[4]), books[4].loc.X, books[4].loc.Y, books[4].loc.Z, spell_n[1],
         tostring(case.PlacingBookInfo[6] == books[5]), books[5].loc.X, books[5].loc.Y, books[5].loc.Z, spell_n[2], case.inserts))
     print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3)))
+    if track_x0 and outage_from then
+        print(("[harness B] A kept moving: dx=%.0f expected=%d"):format(track_x1 - track_x0, (frames - 440) * 3))
+    end
 end
 for _, a in ipairs(spawned) do
     if a.mid and a.mid.params.SlateUI and not a.__dead then

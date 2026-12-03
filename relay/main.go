@@ -1,8 +1,7 @@
 // LibrarianMP relay: a lightweight coordinator for the Librarian multiplayer mod.
 //
 // Hosts register lobbies, players browse the ones accepting players, and the relay introduces
-// them and carries their traffic when they use the relay route. See coord.go for the protocol
-// and legacy.go for the older room protocol the current bridge still speaks.
+// them and carries their traffic when they use the relay route. See coord.go for the protocol.
 //
 // Everything is configured through environment variables (see .env.example); only LMP_PASSWORD
 // is required.

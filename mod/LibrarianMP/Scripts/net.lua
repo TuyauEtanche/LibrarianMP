@@ -34,6 +34,8 @@ function start_bridge()
         S.net, S.net_msg = "error", "set \"servers\" in Mods/LibrarianMP/config.json"
         log(S.net_msg); return
     end
+    local vf = io.open(ROOT .. "/ipc/mod_version.txt", "w") -- the relay lists the mod's version
+    if vf then vf:write(VERSION); vf:close() end
     local ipc_dir, cfg_path = native(ROOT .. "/ipc"), native(ROOT .. "/config.json")
     local how, launched = "dll " .. NET_VERSION, false
     -- Versioned name: a running game keeps the loaded DLL locked, so updates never overwrite it.
@@ -124,6 +126,15 @@ function connect_now()
     S.save.phase, S.save.tries = nil, 0
     start_bridge()
     return S.started
+end
+
+-- Change how this game reaches the host while playing (Mod Settings → Connection will call it):
+-- route is "auto", "steam" (prefer Steam) or "relay" (relay only); allow_relay (host) turns the
+-- relay route off or on. Either may be nil. The bridge switches in the background, losing nothing.
+function net_set(route, allow_relay)
+    if route ~= nil then cfg.route = route end
+    if allow_relay ~= nil then cfg.allow_relay = allow_relay end
+    ipc.send({ t = "net_set", route = route, allow_relay = allow_relay })
 end
 
 function status_report()

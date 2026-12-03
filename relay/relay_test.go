@@ -141,6 +141,9 @@ func TestLobbyListAndHeartbeat(t *testing.T) {
 		t.Fatalf("want 1 lobby, got %v", l)
 	}
 	e := l[0].(map[string]any)
+	if e["host_steam"] != "SHost" {
+		t.Fatalf("the list should name the host's Steam id: %v", e)
+	}
 	if e["id"] != id || e["name"] != "Ann's Library" || e["players"].(float64) != 1 || e["max"].(float64) != 4 ||
 		e["compatible"] != true || e["full"] != false {
 		t.Fatalf("lobby entry: %v", e)
@@ -347,29 +350,12 @@ func TestMatchmakingOnlyRelay(t *testing.T) {
 	}
 }
 
-func TestLegacyRoomsStillWork(t *testing.T) {
+// A bridge from before the lobby protocol (its hello has no proto) is told to update.
+func TestOldRoomProtocolIsRefused(t *testing.T) {
 	_, addr := testServer(t, nil)
-	mk := func(name string) *tc {
-		c := dialHello(t, addr, map[string]any{"t": "hello", "room": "r", "pass": "pw", "name": name, "ver": "0.7.0"})
-		if m := c.next(); m["t"] != "welcome" {
-			t.Fatalf("legacy welcome: %v", m)
-		}
-		return c
-	}
-	a := mk("A")
-	b := mk("B")
-	a.expect("join")
-	a.send(map[string]any{"t": "pose", "key": "k", "own": true, "x": 1})
-	if m := b.expect("pose"); m["from"] == nil {
-		t.Fatalf("legacy forward: %v", m)
-	}
-	c := mk("C") // replays remembered state
-	if m := c.expect("pose"); m["key"] != "k" {
-		t.Fatalf("legacy replay: %v", m)
-	}
-	bad := dialHello(t, addr, map[string]any{"t": "hello", "room": "r", "pass": "bad", "name": "X"})
-	if m := bad.next(); m["msg"] != "wrong password" {
-		t.Fatalf("legacy bad password: %v", m)
+	c := dialHello(t, addr, map[string]any{"t": "hello", "room": "r", "pass": "pw", "name": "A", "ver": "0.7.0"})
+	if m := c.next(); m["code"] != "relay_version" {
+		t.Fatalf("old bridge: %v", m)
 	}
 }
 

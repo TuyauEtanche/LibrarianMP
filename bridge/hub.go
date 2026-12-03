@@ -30,8 +30,9 @@ type hub struct {
 	seq      uint64
 	lastPing time.Time
 
-	sendTo  func(addr uint64, line []byte) // to a remote player
-	toLocal func(line []byte)              // to this machine's game
+	sendTo   func(addr uint64, line []byte) // to a remote player
+	toLocal  func(line []byte)              // to this machine's game
+	onRemove func(addr uint64)              // a player was dropped (left or went silent)
 }
 
 type keyed struct {
@@ -159,6 +160,13 @@ func (h *hub) fromRemote(addr uint64, line []byte, now time.Time) {
 	h.broadcast(addr, out, true)
 }
 
+// touch notes that a player's bridge was heard from (any frame counts, not only game lines).
+func (h *hub) touch(addr uint64, now time.Time) {
+	if p := h.peers[addr]; p != nil {
+		p.last = now
+	}
+}
+
 // remove drops a player and tells everyone else.
 func (h *hub) remove(addr uint64) {
 	p := h.peers[addr]
@@ -166,6 +174,9 @@ func (h *hub) remove(addr uint64) {
 		return
 	}
 	delete(h.peers, addr)
+	if h.onRemove != nil {
+		h.onRemove(addr)
+	}
 	for k, v := range h.state {
 		if v.owner == p.id {
 			delete(h.state, k)

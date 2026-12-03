@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.47
+Plan step 3: connection routes (mod 0.3.47, bridge DLL 0.8.0, relay 0.3.0). Redeploy the relay only
+after every player has updated: relay 0.3.0 refuses bridges older than this version.
+- Every player link is now sequenced (`bridge/link.go`): messages are numbered and acknowledged, and
+  the link moves between Steam and the relay without losing or repeating a message. Automatic
+  (default) tries Steam first, uses the relay if Steam is not up within 5 s, and switches by itself
+  if the route in use fails; it checks Steam again every 20 s.
+- New config keys `route` (`auto`, `steam`, `relay`), `allow_relay`, `max_players`, `lobby_name`,
+  `lobby_password`. Lua can change route and `allow_relay` at runtime (`net_set`).
+- The bridge joins through the relay's lobby list and join brokering. The host enforces the relay's
+  one-time token (`admit.go`): a brokered player's first message must carry it, from the announced
+  Steam ID or relay id. Steam-lobby friends still join without a token.
+- The mod writes `ipc/mod_version.txt` for the bridge's hello.
+- Tests: four sims in `scripts/test.sh` (relay, steam, token, switch) with a fake Steam on Linux
+  (`steam_fake.go`), covering the Steam route, token brokering and a Steam outage with route flips.
+- Ghost (`tools/ghost`) is rewritten as a client of the real relay; its zip now carries `relay.exe`
+  (`start-relay.bat`).
+- Removed: `runRelay` and the dev relay-only run, the relay's old room protocol (`legacy.go`),
+  `steam_other.go` (replaced by `steam_fake.go`), `ghost_relay.py` and its local relay.
+- Known limits: no automatic rejoin after the relay restarts; Steam-lobby friends use the Steam route
+  only; "Prefer Steam" (returns to Steam as soon as it works) vs "Automatic" is my reading of the
+  plan; the Steam route has not been tried on real Steam.
+
 ## 0.3.46
 Plan step 2: the relay becomes a lobby coordinator (relay 0.2.0, protocol 2). The mod and bridge
 DLL (0.7.0) are unchanged: this version is how you get the new relay tested; it still plays as

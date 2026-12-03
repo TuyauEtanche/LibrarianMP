@@ -60,9 +60,15 @@ Things learned the hard way:
 - Steam is called through `syscall.LazyDLL` on the game's
   `Engine/Binaries/ThirdParty/Steamworks/Steamv157/Win64/steam_api64.dll` (SDK 1.57 flat API:
   `SteamUser_v021`, `SteamFriends_v017`, `SteamMatchmaking_v009`, `SteamNetworkingMessages_SteamAPI_v002`).
-- The bridge runs `runRoom` (room.go): one bridge hosts the hub; Steam friends reach it by lobby,
-  relay players by the host's `lmphost` announcement and `tun` messages through the relay.
-  `"mode": "relay"` (dev_mode) runs `runRelay` alone.
+- The bridge runs `runRoom` (room.go): one bridge hosts the hub. Players join through the relay's
+  lobby list (`join_req`, brokered by the host: `join_ask`/`join_ans`/`join_peer`) or, as Steam
+  friends, through the Steam lobby. Every player link is sequenced (`link.go`: numbered frames, acks,
+  unacked buffer, `lo`/`lk` open and switch with each side's received count), so it moves between
+  Steam and the relay with no loss. Auto = Steam first, relay after 5 s, back on failure; `route`
+  `steam`/`relay` and host `allow_relay` come from config or Lua's `net_set`.
+- The host enforces the relay's one-time token (`admit.go`): a relay-brokered player's first `lo`
+  must carry it, from the announced Steam ID (Steam) or relay id (relay). Unknown tokens are ignored
+  so the player retries (the token can arrive after the first `lo`).
 - The updater (bridge/update.go, DLL only) installs `LibrarianMP-<ver>-Mod.zip` from the latest
   GitHub release, checked against the release's `SHA256SUMS.txt`: keep those asset names and the
   zip's `Mods/LibrarianMP/` layout in scripts/release-assets.sh. It never writes config.json, ipc/,
@@ -79,12 +85,12 @@ Things learned the hard way:
   expected.
 
 ## Relay
-- `relay/` is a lobby coordinator (relay 0.2.0, protocol 2; `coord.go` documents the messages at
+- `relay/` is a lobby coordinator (relay 0.3.0, protocol 2; `coord.go` documents the messages at
   its top). The relay's own version is `Version` in `relay/server.go`: bump it with any relay
   change (the "Relay image" workflow tags the Docker image with it). Relay changes ship by
   redeploying the relay, not through the mod updater.
-- The bridge still speaks the old room protocol (hello without `proto`), which `legacy.go` keeps
-  answering until plan steps 3 and 4 move the bridge onto lobbies; delete `legacy.go` then.
+- The old room protocol is gone (`legacy.go` deleted in 0.3.47): a hello without `proto` is refused
+  as `relay_version`. Redeploy the relay only after players run mod 0.3.47 or later.
 - `LMP_PASSWORD` is required. Never log message contents or lobby passwords. Relay tests:
   `cd relay && go test ./...` (also run by `scripts/test.sh`).
 
@@ -95,9 +101,13 @@ Things learned the hard way:
   (`"auto_update": "test"`). The owner merges `test` into `main` for full releases.
 
 ## Testing
-- `scripts/test.sh`: Go tests and two fake games (test/harness.lua) through a local relay, once in
-  relay mode and once in both mode, each under `lua5.4` with the bridge in-process (the DLL built as
-  a Linux .so). Both connect when their level loads; the harness waits until they see each other
+- `scripts/test.sh`: Go tests and two fake games (test/harness.lua) through a local relay in four
+  sims: `relay` (no Steam), `steam` (fake Steam, friends visible), `token` (friends hidden: relay-
+  brokered, Steam route, token enforced) and `switch` (token plus route flips and a Steam outage,
+  asserting no lost lines), each under `lua5.4` with the bridge in-process (the DLL built as a
+  Linux .so; `steam_fake.go` fakes Steam through a shared folder, env `LMP_FAKE_STEAM*`).
+  Route/outage hooks (`net_set`, `LMP_TEST_ROUTES_*`, `LMP_TEST_OUTAGE`) work under `dev_mode` only.
+  Ghost (`tools/ghost`) is a real-relay client for manual runs. Both connect when their level loads; the harness waits until they see each other
   before its script starts, and paces frames on real time through the DLL's `now`/`sleep` (never
   busy-wait on `os.clock`: it counts CPU time, which the bridge's threads push ahead). Steam can
   only be tested on Windows with Steam running.
