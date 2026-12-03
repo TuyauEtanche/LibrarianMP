@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	NetVersion  = "0.8.2" // the DLL (main.lua NET_VERSION)
+	NetVersion  = "0.8.3" // the DLL (main.lua NET_VERSION)
 	rotateBytes = 1 << 20
 )
 

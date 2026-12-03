@@ -161,4 +161,50 @@ sim() {
   fi
   [ $fail = 0 ] && echo "game simulation ($MODE): OK" || { echo "game simulation ($MODE): FAILED"; exit 1; }
 }
-for m in ${SIMS:-relay steam token switch restart restart-steam}; do sim $m; done
+# stack: A carries every book at once (all in view, as the game shows several books in hand) for
+# 26 s while walking. Each book's pose is streamed, so lines per second grow with the number of
+# books but must stay flat over time, and each line must cost B a pose update only: B applies each
+# pick-up once, its game work per second stays flat and small, and it shows the whole stack.
+# (0.3.48: every line re-ran the pick-up on B, and B got slower and slower until unplayable.)
+sim_stack() {
+  W="$T/sim-stack"; mkdir -p "$W/steam"; secs=26
+  for r in A B; do
+    mkdir -p "$W/$r/Mods/LibrarianMP/ipc"; cp -r mod/LibrarianMP/models "$W/$r/Mods/LibrarianMP/"
+    hostafter=; [ $r = A ] && hostafter=',"host_after":0.3'
+    s=$secs; [ $r = A ] && s=$((secs + 2))
+    echo '{"mode":"both","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-stack","name":"Player'$r'","dev_mode":true,"config_version":2,"auto_update":"off","net_lib":"'$DLL'"'$hostafter'}' \
+      > "$W/$r/Mods/LibrarianMP/config.json"
+    n=1; [ $r = B ] && n=2
+    (cd "$W/$r" && env LMP_FAKE_NOFRIENDS=1 LMP_TEST_STACK=1 LMP_FAKE_STEAM="$W/steam" LMP_FAKE_STEAM_ID=7656119000000000$n LMP_TEST_LIB="$DLL" timeout $((s + 20)) lua5.4 "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $s > "$W/$r.out" 2>&1 &)
+  done
+  for i in $(seq 900); do grep -q "harness A\] save sync" "$W/A.out" 2>/dev/null && grep -q "harness B\] save sync" "$W/B.out" 2>/dev/null && break; sleep 0.1; done
+  fail=0
+  for f in "A] stack sent/s" "B] stack msgs/s" "B] stack work/s" "B] stack max work" "B] stack pickups" "B] stack shown"; do
+    grep "harness $f" "$W/A.out" "$W/B.out" -h || { echo "missing: $f"; fail=1; }
+  done
+  grep -q "undefined global" "$W/A.out" "$W/B.out" && { grep -h "undefined global" "$W/A.out" "$W/B.out"; fail=1; }
+  # flat: seconds 3-7 against the last five (the stack is picked up at 1 s); never a spike
+  flat() { # name, numbers...: the last 5 s at most 1.3x seconds 3-7 (+slack), no second over 2x
+    awk -v name="$1" -v slack="$2" '{ for (i = 3; i <= 7; i++) a += $i; for (i = NF - 5; i < NF; i++) b += $i
+        for (i = 3; i < NF; i++) if ($i > mx) mx = $i
+        ok = (b <= a * 1.3 + slack) && (mx <= a / 5 * 2 + slack)
+        printf "%s: seconds 3-7 %d, last 5 %d, busiest second %d: %s\n", name, a, b, mx, ok ? "flat" : "GROWING"
+        exit ok ? 0 : 1 }' <<< "$3"
+  }
+  sent=$(grep -h "harness A\] stack sent/s" "$W/A.out" | sed 's/.*: //'); flat "A lines sent" 10 "$sent" || fail=1
+  msgs=$(grep -h "harness B\] stack msgs/s" "$W/B.out" | sed 's/.*: //'); flat "B lines handled" 10 "$msgs" || fail=1
+  work=$(grep -h "harness B\] stack work/s" "$W/B.out" | sed 's/.*: //'); flat "B game work" 30 "$work" || fail=1
+  # Each line is a pose update, not a pick-up: about a game call per book per frame (keeping it
+  # shown), never a shelf search per line. 5 books at 30 frames: under 400 calls a second.
+  echo "$work" | awk '{ for (i = 3; i < NF; i++) if ($i > 400) bad = 1 } END { exit bad }' \
+    || { echo "B does too much game work per second while A carries books"; fail=1; }
+  line=$(grep -h "harness B\] stack pickups" "$W/B.out"); n=$(echo "$line" | sed -n 's/.*applied=\([0-9]*\).*/\1/p')
+  [ "${n:-99}" -le 10 ] || { echo "B applied a pick-up $n times for 5 books"; fail=1; }
+  # The top book goes into A's bag (hidden there) 5 s before the end: B hides it too.
+  grep -q "harness B\] stack shown in A's hands=4 heights=4" "$W/B.out" || { echo "B does not show A's stack as A does"; fail=1; }
+  grep -h "harness B\] stack book put in the bag" "$W/B.out"
+  grep -q "harness B\] stack book put in the bag hidden=true" "$W/B.out" || { echo "B still shows the book A put in its bag"; fail=1; }
+  grep -h "link .*broken\|route refused: gap" "$W/A/Mods/LibrarianMP/ipc/bridge.log" "$W/B/Mods/LibrarianMP/ipc/bridge.log" && fail=1
+  [ $fail = 0 ] && echo "game simulation (stack): OK" || { echo "game simulation (stack): FAILED"; exit 1; }
+}
+for m in ${SIMS:-relay steam token switch restart restart-steam stack}; do if [ $m = stack ]; then sim_stack; else sim $m; fi; done

@@ -323,11 +323,27 @@ function apply_book(pawn, m)
         log(("book %s from #%s: no such book here (different save?)"):format(m.key, tostring(m.from)))
         return
     end
+    local bname = full_name(b) or ""
+    -- "carry" for a book already shown in this player's hands: only the new pose. A player can
+    -- hold a stack of books, all in view, each streamed at pose rate; each line used to run the
+    -- whole pick-up again (shelf search, physics, show/hide), because only one book per player was
+    -- remembered, and the other games slowed down until unplayable (0.3.48).
+    if m.st == "carry" then
+        local c = S.carried[bname]
+        if c and c.from == m.from and c.b == b then
+            if m.x and not near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then
+                c.tr = c.tr or track_new(nil, { "P", "Yw", "R" })
+                track_push(c.tr, m.ts, { X = m.x, Y = m.y, Z = m.z, P = m.p or 0, Yw = m.yw or 0, R = m.r or 0 })
+                c.rx, c.bagged = S.clock, nil
+            end
+            S.carry_stats.fast = S.carry_stats.fast + 1
+            return
+        end
+    end
     if in_my_bag(pawn, b) then
         log(("book %s: #%s has it too, but it is in your bag; keeping yours"):format(m.key, tostring(m.from)))
         return
     end
-    local bname = full_name(b) or ""
     if trace_f then
         trace(("<- #%s %s %s %s | before: %s"):format(tostring(m.from), m.st, short(bname),
             m.x and ("%.0f,%.0f,%.0f"):format(m.x, m.y or 0, m.z or 0) or "", book_state(b)))
@@ -340,19 +356,23 @@ function apply_book(pawn, m)
     -- "carry": where the holder's game shows the book in their hands, streamed while it moves.
     -- The first one (e.g. after joining) also does what "held" does.
     if m.st == "carry" then
-        local c = S.carried[m.from]
-        if not (c and c.name == bname) then
-            apply_book(pawn, { t = "book", key = m.key, obj = m.obj, from = m.from, st = "held" })
-            c = S.carried[m.from]
-        end
-        if c and c.name == bname and m.x and not near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then
+        apply_book(pawn, { t = "book", key = m.key, obj = m.obj, from = m.from, st = "held" })
+        local c = S.carried[bname]
+        if c and c.from == m.from and m.x and not near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then
             c.tr = c.tr or track_new(nil, { "P", "Yw", "R" })
             track_push(c.tr, m.ts, { X = m.x, Y = m.y, Z = m.z, P = m.p or 0, Yw = m.yw or 0, R = m.r or 0 })
+            c.rx = S.clock
         end
         return
     end
     local hand -- the streamed path of this book while it was carried, if any
-    for id, c in pairs(S.carried) do if c.name == bname then hand = c.tr; S.carried[id] = nil end end
+    do
+        local c = S.carried[bname]
+        if c then
+            hand = c.tr; S.carried[bname] = nil
+            if S.carry_last[c.from] == bname then S.carry_last[c.from] = nil end
+        end
+    end
     local function pose_of(mm) return { X = mm.x, Y = mm.y, Z = mm.z }, { Pitch = mm.p or 0, Yaw = mm.yw or 0, Roll = mm.r or 0 } end
 
     if m.st == "fly" then
@@ -385,17 +405,22 @@ function apply_book(pawn, m)
     S.landing[bname] = nil
 
     if m.st == "held" then
+        S.carry_stats.held = S.carry_stats.held + 1
         S.remote_held[m.key] = m.from
         detach_here(b)
-        -- The book they picked up is carried in front of them (move_carried); a book they picked
-        -- up before it goes into their bag, out of sight.
-        local prev = S.carried[m.from]
-        if prev and prev.name ~= bname and valid(prev.b) then set_book_hidden(prev.b, true) end
+        -- The book they picked up is carried in front of them (move_carried). One they picked up
+        -- before goes into their bag, out of sight, unless their game streams it too (a stack of
+        -- books in their hands: each stays shown where it is streamed).
+        local prev = S.carried[S.carry_last[m.from] or ""]
+        if prev and prev.name ~= bname and not (prev.tr and #prev.tr.list > 0) and valid(prev.b) then
+            set_book_hidden(prev.b, true)
+        end
         freeze_and_move(b, nil) -- also hides the floor copy, carried or not
         if cfg.show_carried then
             set_book_hidden(b, false)
             pcall(function() b:SetActorEnableCollision(false) end)
-            S.carried[m.from] = { b = b, name = bname }
+            S.carried[bname] = { b = b, name = bname, from = m.from }
+            S.carry_last[m.from] = bname
         else
             set_book_hidden(b, true)
         end
@@ -566,16 +591,27 @@ end
 
 --- Keep each book another player is carrying in front of their avatar, at hand height (every tick).
 function move_carried()
-    for id, c in pairs(S.carried) do
-        local p = S.peers[id]
+    for n, c in pairs(S.carried) do
+        local p = S.peers[c.from]
         if not valid(c.b) then
-            S.carried[id] = nil
+            S.carried[n] = nil
+            if S.carry_last[c.from] == n then S.carry_last[c.from] = nil end
         elseif c.tr and #c.tr.list > 0 then
             -- Streamed from the holder's game: exactly where it is in their hands.
             local v = track_sample(c.tr)
-            keep_shown(c.b)
-            if v then set_book_pose(c.b, { X = v.X, Y = v.Y, Z = v.Z }, { Pitch = v.P, Yaw = v.Yw, Roll = v.R }) end
-        elseif p and p.cur and p.pose and p.pose.map == S.map then
+            -- The holder's game only streams books it shows, and only while they move. One that
+            -- stopped while its holder walked off went into their bag: hide it, as their game does,
+            -- instead of leaving it in mid-air (it shows again if it is streamed again).
+            local cx, cy = p and p.cur and (p.cur.tx or p.cur.x), p and p.cur and (p.cur.ty or p.cur.y)
+            if v and cx and S.clock - (c.rx or S.clock) > 1
+                and math.abs(cx - v.X) + math.abs(cy - v.Y) > 200 then
+                set_book_hidden(c.b, true)
+                c.tr, c.bagged = nil, true
+            else
+                keep_shown(c.b)
+                if v then set_book_pose(c.b, { X = v.X, Y = v.Y, Z = v.Z }, { Pitch = v.P, Yaw = v.Yw, Roll = v.R }) end
+            end
+        elseif S.carry_last[c.from] == n and not c.bagged and p and p.cur and p.pose and p.pose.map == S.map then
             local face = math.rad((p.cur.yaw or 0) + 90) -- the mesh faces 90 degrees off the actor
             local x, y = (p.cur.tx or p.cur.x), (p.cur.ty or p.cur.y)
             local z = (p.cur.tz or p.cur.z) - 105 + 15     -- tag is 105 above the actor centre
@@ -588,12 +624,13 @@ end
 
 --- Show again the books a player was carrying when they left or the connection dropped.
 function release_held(pawn, who)
-    for id, c in pairs(S.carried) do
-        if who == nil or id == who then
-            S.carried[id] = nil
+    for n, c in pairs(S.carried) do
+        if who == nil or c.from == who then
+            S.carried[n] = nil
             if valid(c.b) then unfreeze(c.b) end -- it drops where they stood
         end
     end
+    for id in pairs(S.carry_last) do if who == nil or id == who then S.carry_last[id] = nil end end
     for k, holder in pairs(S.remote_held) do
         if who == nil or holder == who then
             S.remote_held[k] = nil

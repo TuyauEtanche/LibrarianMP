@@ -30,7 +30,9 @@ S = {
     glowed = {},         -- book full name -> clock the game's own shelving animation last ended on it
     glowcheck = {},      -- book full name -> { b=, t=, pose=, tried= }: glows the mod started, checked once
     landing = {},        -- book full name -> { b=, t= }: others' books finishing their landing under physics
-    carried = {},        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
+    carried = {},        -- book full name -> { b=, name=, from=, tr= }: books others hold, shown in their hands
+    carry_last = {},     -- peer id -> book full name: the book they picked up last (shown when none is streamed)
+    carry_stats = { fast = 0, held = 0 }, -- "carry" lines applied as a pose only / pick-ups applied (tests, trace)
     flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
     pending = {},        -- book messages waiting for a world to apply into
     want_dump = false, want_status = false, want_trace = false, want_mark = false, want_update = false,

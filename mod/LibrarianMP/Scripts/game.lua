@@ -224,8 +224,7 @@ function moved_by_us(name)
     if S.flying[name] then return true end
     local sh = S.shelving[name]
     if sh and sh.anim then return true end
-    for _, c in pairs(S.carried) do if c.name == name then return true end end
-    return false
+    return S.carried[name] ~= nil
 end
 hook_visible = function()
     if vis_hooked or not valid(StaticFindObject(BOOK_BP)) then return end

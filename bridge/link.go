@@ -14,7 +14,8 @@ package main
 //
 //	{"t":"f","q":N,"a":A,"d":<one hub line>}   data, sequence N
 //	{"t":"ak","a":A}                           acknowledgement and keep-alive (not sequenced)
-//	{"t":"rq","a":A}                           "I am missing something after A": send it again
+//	{"t":"rq","a":A,"m":[..]}                  "I am missing these lines (I hold some after them)":
+//	                                           send those again (no m: the oldest unacknowledged)
 //	{"t":"lo","a":A,"id":"<key>","tok":..,"res":bool}   open (or switch to) the route it arrives on;
 //	                                           tok is the one-time token of a new session, res says
 //	                                           the sender keeps an earlier session's state
@@ -60,8 +61,9 @@ const (
 	linkRefuseWait  = 30 * time.Second       // a route the peer refused is left alone this long
 	linkGapEvery    = time.Second
 	linkResendWait  = 1500 * time.Millisecond // nothing acknowledged this long: send the oldest lines again
-	linkResendMax   = 512                     // ... at most this many at a time
-	linkResendBurst = 2048                    // a route change or a request sends at most this many
+	linkResendCap   = 12 * time.Second        // ... waiting twice as long each time it brings no progress
+	linkResendMax   = 64                      // ... at most this many at a time (also for a gap request)
+	linkResendBurst = 2048                    // a route change sends at most this many
 	linkMaxFrames   = 16384
 	linkMaxBytes    = 8 << 20
 )
@@ -91,6 +93,7 @@ type frame struct {
 	Res bool            `json:"res,omitempty"`
 	Why string          `json:"why,omitempty"`
 	Reg bool            `json:"reg,omitempty"` // lo only: record this route (the relay came back); do not move the traffic to it
+	M   []uint64        `json:"m,omitempty"`
 }
 
 type sentFrame struct {
@@ -119,9 +122,15 @@ type link struct {
 
 	recvSeq uint64
 	ackDue  bool
+	// Lines that arrived after a gap, kept until the gap is filled. Without them one lost line
+	// cost everything sent after it, and the sender sent its whole backlog again each time:
+	// under a steady stream (a stack of carried books) that grew into a flood (0.3.48).
+	ooo      map[uint64][]byte
+	oooBytes int
 
 	lastProgress time.Time // when the peer last acknowledged something new (or the buffer was empty)
 	lastResend   time.Time
+	resendWait   time.Duration // the resend timer's current wait (linkResendWait, doubling to linkResendCap)
 
 	active      routeID
 	hasActive   bool
@@ -152,7 +161,7 @@ type link struct {
 }
 
 func newLink(key uint64, name string, now time.Time) *link {
-	return &link{key: key, name: name, pref: prefAuto, nextSeq: 1, created: now, lastSend: now}
+	return &link{key: key, name: name, pref: prefAuto, nextSeq: 1, created: now, lastSend: now, resendWait: linkResendWait}
 }
 
 func (l *link) logf(format string, a ...any) {
@@ -238,26 +247,69 @@ func (l *link) ackUpTo(a uint64, now time.Time) {
 	}
 	if n > 0 {
 		l.lastProgress = now
+		l.resendWait = linkResendWait
 	}
 	l.unacked = l.unacked[n:]
 }
 
-// resend puts the unacknowledged lines on the route in use, in order: the oldest linkResendBurst
-// of them, so a long backlog does not overflow the relay's queues (what follows comes when the
-// peer asks for it or the resend timer runs).
-func (l *link) resend(now time.Time) { l.resendUpTo(linkResendBurst, now) }
+// resend puts the unacknowledged lines on the route in use after a route change, in order: the
+// oldest linkResendBurst of them, so a long backlog does not overflow the relay's queues (what
+// follows comes when the peer asks for it or the resend timer runs).
+func (l *link) resend(now time.Time) { l.resendRange(0, linkResendBurst, now) }
 
-func (l *link) resendUpTo(max int, now time.Time) {
+func (l *link) resendUpTo(max int, now time.Time) { l.resendRange(0, max, now) }
+
+// resendRange sends again, oldest first, at most max unacknowledged lines numbered below before
+// (0: no limit): what the peer is missing, not what it already holds.
+func (l *link) resendRange(before uint64, max int, now time.Time) {
 	if !l.hasActive {
 		return
 	}
 	l.lastResend = now
-	for i, f := range l.unacked {
-		if i >= max {
+	n := 0
+	for _, f := range l.unacked {
+		if n >= max || (before > 0 && f.seq >= before) {
 			break
 		}
 		l.putOn(l.active, l.frameLine(f), now)
+		n++
 	}
+}
+
+// resendSeqs sends again the listed lines the peer is missing (at most linkResendMax).
+func (l *link) resendSeqs(seqs []uint64, now time.Time) {
+	if !l.hasActive || len(l.unacked) == 0 {
+		return
+	}
+	l.lastResend = now
+	first := l.unacked[0].seq // unacked holds consecutive sequence numbers
+	for i, q := range seqs {
+		if i >= linkResendMax {
+			break
+		}
+		if q >= first && q-first < uint64(len(l.unacked)) {
+			l.putOn(l.active, l.frameLine(l.unacked[q-first]), now)
+		}
+	}
+}
+
+// gapRequest asks the peer for the lines missing between what was delivered and the last line held.
+func (l *link) gapRequest(r routeID, now time.Time) {
+	top := uint64(0)
+	for q := range l.ooo {
+		if q > top {
+			top = q
+		}
+	}
+	var miss []uint64
+	for q := l.recvSeq + 1; q < top && len(miss) < linkResendMax; q++ {
+		if _, ok := l.ooo[q]; !ok {
+			miss = append(miss, q)
+		}
+	}
+	l.lastGapRq = now
+	b, _ := json.Marshal(frame{T: "rq", A: l.recvSeq, M: miss})
+	l.putOn(r, b, now)
 }
 
 // --- receiving ------------------------------------------------------------------------------
@@ -301,16 +353,38 @@ func (l *link) receive(r routeID, raw []byte, now time.Time) {
 			l.recvSeq = m.Q
 			l.ackDue = true
 			l.deliver(m.D)
+			for { // lines held after the gap that is now filled
+				d, ok := l.ooo[l.recvSeq+1]
+				if !ok {
+					break
+				}
+				delete(l.ooo, l.recvSeq+1)
+				l.oooBytes -= len(d)
+				l.recvSeq++
+				l.deliver(d)
+			}
 		case m.Q <= l.recvSeq:
 			l.ackDue = true // a copy: the peer did not see our acknowledgement
 		default:
+			if _, held := l.ooo[m.Q]; !held && len(l.ooo) < linkMaxFrames && l.oooBytes+len(m.D) <= linkMaxBytes {
+				if l.ooo == nil {
+					l.ooo = map[uint64][]byte{}
+				}
+				l.ooo[m.Q] = append([]byte(nil), m.D...)
+				l.oooBytes += len(m.D)
+			}
 			if now.Sub(l.lastGapRq) >= linkGapEvery {
-				l.lastGapRq = now
-				l.putOn(r, l.ctl("rq"), now)
+				l.gapRequest(r, now)
 			}
 		}
 	case "rq":
-		l.resend(now)
+		// Only what is missing, a little at a time: a lost line must not bring back everything
+		// sent after it (the peer holds those). Requests come at most once a second.
+		if len(m.M) > 0 {
+			l.resendSeqs(m.M, now)
+		} else {
+			l.resendUpTo(linkResendMax, now)
+		}
 	case "lo":
 		if !l.usable(r) {
 			l.send(r, []byte(`{"t":"lx","why":"route_off"}`))
@@ -437,7 +511,14 @@ func (l *link) tick(now time.Time) {
 		}
 		// Lines the peer has not acknowledged for a while were lost (a route that failed in one
 		// direction, or the last lines before a quiet spell): send the oldest again.
-		if len(l.unacked) > 0 && now.Sub(l.lastProgress) >= linkResendWait && now.Sub(l.lastResend) >= linkResendWait {
+		// Waiting twice as long each time it brings nothing, so a slow route is not kept full of
+		// copies of lines that are still on their way.
+		if len(l.unacked) > 0 && now.Sub(l.lastProgress) >= linkResendWait && now.Sub(l.lastResend) >= l.resendWait {
+			if !l.lastResend.IsZero() && l.lastResend.After(l.lastProgress) {
+				if l.resendWait *= 2; l.resendWait > linkResendCap {
+					l.resendWait = linkResendCap
+				}
+			}
 			l.resendUpTo(linkResendMax, now)
 		}
 	}

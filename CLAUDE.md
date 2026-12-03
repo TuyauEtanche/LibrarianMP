@@ -35,6 +35,11 @@ Things learned the hard way:
   book `MoveToBookCase`, `SetActorVisible`.
 - Echo guard: game calls made to apply remote events run inside `applying(...)` so our own hooks
   don't send them back.
+- Several books can be in a player's hands at once, all shown, each streamed as "carry". The
+  receiver keys carried books by book (`S.carried[name]`, `S.carry_last[peer]`), never by player:
+  a "carry" for a book already carried only moves it. Anything per message must stay cheap (no
+  `find_case_slot`, `FindAllOf` or show/hide per pose line): a slow frame means more lines next
+  frame, and the games spiral (0.3.48). The `stack` sim checks this.
 
 ## Mod layout
 - `main.lua` holds `VERSION` and `NET_VERSION` (the build scripts read them there) and loads the
@@ -70,7 +75,10 @@ Things learned the hard way:
   only the next sequence number is delivered; a side that gets `lo` on another route answers `lk`
   but keeps sending on the old route until a line arrives on the new one (a one-way route cannot
   take the link away); unacked lines are sent again after 1.5 s without progress (a lost tail with
-  nothing after it); a peer that still needs lines dropped from a full buffer breaks the link
+  nothing after it), 64 at a time, the wait doubling up to 12 s while it brings no progress; the
+  receiver keeps lines that arrive after a gap and its `rq` lists only the missing ones (never
+  resend the whole backlog on a request: under a steady stream that became a flood, 0.3.48, see
+  `link_burst_test.go`); a peer that still needs lines dropped from a full buffer breaks the link
   (`gap`) instead of asking forever; "prefer Steam" goes back to Steam only after Steam answered probes for 30 s without a break.
 - Relay restart: `_down` forgets every relay id (the relay numbers from 1 again). The player asks the
   host's new lobby (found by the host's Steam id) to take it back, gets a new token and sends it as
@@ -116,11 +124,12 @@ Things learned the hard way:
   (`"auto_update": "test"`). The owner merges `test` into `main` for full releases.
 
 ## Testing
-- `scripts/test.sh`: Go tests and two fake games (test/harness.lua) through a local relay in six
+- `scripts/test.sh`: Go tests and two fake games (test/harness.lua) through a local relay in seven
   sims: `relay` (no Steam), `steam` (fake Steam, friends visible), `token` (friends hidden: relay-
   brokered, Steam route, token enforced) and `switch` (token plus route flips and a Steam outage,
   asserting no lost lines), `restart` and `restart-steam` (the relay is stopped for 3 s mid-play,
-  the player on the relay / on Steam: nobody may be dropped), each under `lua5.4` with the bridge in-process (the DLL built as a
+  the player on the relay / on Steam: nobody may be dropped) and `stack` (A carries all books for
+  26 s: lines and game work per second on B stay flat, pick-ups applied once; `LMP_TEST_STACK=1`), each under `lua5.4` with the bridge in-process (the DLL built as a
   Linux .so; `steam_fake.go` fakes Steam through a shared folder, env `LMP_FAKE_STEAM*`).
   Route/outage hooks (`net_set`, `LMP_TEST_ROUTES_*`, `LMP_TEST_OUTAGE`, both on B's frames) work
   under `dev_mode` only. A flaky sim is a bug until shown otherwise: loop it (`SIMS="steam steam ..."`

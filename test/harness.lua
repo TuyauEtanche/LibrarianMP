@@ -105,6 +105,22 @@ case.EndLooking = function(self) self.ended = (self.ended or 0) + 1 end
 case.ToggleCorrectBookCaseEffect = function() end
 case.SetPlacingBookInfo = function(self, idx, b) self.PlacingBookInfo[idx + 1] = b or empty end
 
+-- Stack mode (LMP_TEST_STACK=1): A picks up every book at once and carries the stack, all in
+-- view, for the rest of the run; B counts the game work its mod does each second.
+STACK = os.getenv("LMP_TEST_STACK") == "1"
+local work = { n = 0 } -- game calls on books and bookcases (B: the receiver's work)
+if STACK then
+    local pbi = case.PlacingBookInfo
+    case.PlacingBookInfo = nil
+    setmetatable(case, { __index = function(_, k) if k == "PlacingBookInfo" then work.n = work.n + 1; return pbi end end })
+    for _, b in ipairs(books) do
+        for _, fn in ipairs({ "SetSimulate", "SetActorVisible", "SetActorHiddenInGame", "SetActorEnableCollision" }) do
+            local f = b[fn]
+            b[fn] = function(...) work.n = work.n + 1; return f(...) end
+        end
+    end
+end
+
 local spawned = {}
 local gi -- the game instance, made below
 local world = obj("World /Game/Maps/L_Library.L_Library", {
@@ -236,6 +252,7 @@ function FindFirstOf(n)
     if n == "BP_GrabbingBook_C" then return books[1] end
 end
 function FindAllOf(n)
+    work.n = work.n + 1
     if n == "BP_GrabbingBook_C" then return books end
     if n == "BookCaseBase" or n == "BP_BookCase_C" then return { case } end
     if n == "WBP_PauseMenu_C" then return { pausew } end
@@ -308,8 +325,45 @@ do
     while not other_seen and os.clock() - t0 < 10 do tickfn(self_w, dt_w); sleep(1 / 30) end
     print(("[harness %s] other game seen=%s after %.1f s"):format(role, tostring(other_seen), os.clock() - t0))
 end
+-- Stack mode counters, per second: book lines B handled, B's game calls, lines A sent.
+local per_sec = { msgs = {}, work = {}, sent = {}, maxframe = {} }
+local sec_msgs, sec_sent = 0, 0
+if STACK then
+    local h = LMP_ENV.handle
+    LMP_ENV.handle = function(p, m) if m.t == "book" then sec_msgs = sec_msgs + 1 end return h(p, m) end
+    local sd = LMP_ENV.send
+    LMP_ENV.send = function(m) if m.t == "book" then sec_sent = sec_sent + 1 end return sd(m) end
+end
+local function stack_frame(f)
+    if role == "A" then
+        pawn.loc.X = pawn.loc.X + 3
+        if f == 30 then
+            bag.Items = { books[1], books[2], books[3], books[4], books[5] }
+            for _, bk in ipairs(bag.Items) do bk.grabbed = true; bk:SetSimulate(false); bk:SetActorVisible(true) end
+        end
+        -- 5 s before the end, the top book goes into the bag: the game hides it there.
+        if f == frames - 150 then books[5]:SetActorHiddenInGame(true) end
+        -- Like the game with several books in hand: a stack in front of the player, every book shown.
+        for i, bk in ipairs(bag.Items) do
+            bk.aloc = { X = pawn.loc.X + 30, Y = 30, Z = pawn.loc.Z + 25 + 10 * i }; bk.loc = bk.aloc
+        end
+    end
+    local w0 = work.n
+    tickfn(self_w, dt_w)
+    local w = work.n - w0
+    local s = math.floor((f - 1) / 30) + 1
+    per_sec.maxframe[s] = math.max(per_sec.maxframe[s] or 0, w)
+    if f % 30 == 0 then
+        per_sec.work[s] = (per_sec.work[s] or 0) + w
+        per_sec.msgs[s], per_sec.sent[s] = sec_msgs, sec_sent
+        sec_msgs, sec_sent = 0, 0
+    else
+        per_sec.work[s] = (per_sec.work[s] or 0) + w
+    end
+end
 for f = 1, frames do
     local t = f / 30
+    if STACK then stack_frame(f); sleep(1 / 30); goto next_frame end
     -- Both games connect by themselves when the level loads (the first tick).
     if role == "B" and f == 5 then keybinds[Key.F4]() end -- menu discovery must not fail with no widgets
     if role == "A" then
@@ -432,6 +486,25 @@ for f = 1, frames do
             tostring(near), tostring(books[2].copy)))
     end
     sleep(1 / 30)
+    ::next_frame::
+end
+if STACK then
+    local function list(t) local o = {}; for i = 1, #t do o[#o + 1] = tostring(t[i] or 0) end; return table.concat(o, " ") end
+    if role == "A" then print(("[harness A] stack sent/s: %s"):format(list(per_sec.sent))) end
+    if role == "B" then
+        print(("[harness B] stack msgs/s: %s"):format(list(per_sec.msgs)))
+        print(("[harness B] stack work/s: %s"):format(list(per_sec.work)))
+        print(("[harness B] stack max work in a frame/s: %s"):format(list(per_sec.maxframe)))
+        local cs = LMP_ENV.S.carry_stats or { held = -1, fast = -1 }
+        print(("[harness B] stack pickups applied=%d poses only=%d"):format(cs.held, cs.fast))
+        local shown, zs = 0, {}
+        for _, bk in ipairs(books) do
+            if not bk.hidden and not bk.copy and math.abs(bk.loc.X - (frames * 3 + 30)) < 120 then shown = shown + 1; zs[bk.loc.Z] = true end
+        end
+        print(("[harness B] stack book put in the bag hidden=%s"):format(tostring(books[5].hidden)))
+        local nz = 0; for _ in pairs(zs) do nz = nz + 1 end
+        print(("[harness B] stack shown in A's hands=%d heights=%d"):format(shown, nz))
+    end
 end
 print(("[harness %s] preview cleared=%s"):format(role, tostring((case.ended or 0) > 0)))
 print(("[harness %s] placement glows on book2=%s"):format(role, table.concat(books[2].glows, ",")))

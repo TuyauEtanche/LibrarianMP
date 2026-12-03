@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.3.50
+Performance fix (mod 0.3.50, bridge DLL 0.8.3; the relay is unchanged at 0.3.0). When one player
+carried more than one book, the other players' games got slower and slower until unplayable.
+Two causes, one in the mod (also in main 0.3.45) and one in the bridge (new in 0.3.47):
+- Mod: holding several books, the game shows them all in your hands, and your game streams each
+  one's pose 15 times a second. The other games remembered one carried book per player, so every
+  one of those lines ran the whole pick-up again on them (a search through every shelf slot,
+  physics off, show and hide, a fresh smoothing track), about 75 times a second for 5 books, and
+  only the last book was shown. A slower frame then had more lines to apply, which made the next
+  frame slower still. Carried books are now remembered per book: a pick-up is applied once, and
+  each streamed line after that only moves the book. Every book in a stack is shown where the
+  holder's game shows it. A streamed book that stops while its holder walks away went into their
+  bag: it is hidden, as their game hides it.
+- Bridge (link): one lost line made the receiver drop every line after it, and the sender answered
+  each request (and its 1.5 s timer) by sending its whole backlog again. Under a steady stream on a
+  route with limited room (the relay's queue, Steam's bandwidth) that grew second by second into a
+  flood that kept the route full and never recovered. Now the receiver keeps lines that arrive after
+  a gap and asks for just the missing ones (`rq` lists them); resends go 64 at a time, and the timer
+  waits twice as long each time a resend brings no progress (1.5 s up to 12 s). A route change still
+  sends the backlog, as before.
+- Tests: `bridge/link_burst_test.go` (90 s of 8 carried books over a route that drops lines and
+  overflows: traffic must stay flat, the backlog small, every line delivered in order; the old link
+  went from 150 to over 2,100 lines a second and lost half the lines); a new `stack` game simulation
+  (A carries all five books for 26 s, then puts one in its bag): lines and game work per second on B
+  must stay flat, each pick-up is applied once, B shows the stack as A does and hides the bagged book.
+- The book trace no longer writes a line for each streamed pose of a book already carried (a stack
+  filled a 42 MB trace).
+
 ## 0.3.49
 Mod 0.3.49, bridge DLL 0.8.2 (relay unchanged at 0.3.0). A relay restart or crash no longer drops
 anyone on the relay route.
