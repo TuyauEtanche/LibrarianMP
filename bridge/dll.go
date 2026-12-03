@@ -11,7 +11,11 @@ package main
 */
 import "C"
 
-import "log"
+import (
+	"log"
+	"strconv"
+	"time"
+)
 
 // lmpCall is every call the mod makes: lmp(op, a, b, c) with string arguments ("" when absent).
 // It returns 0 on success; 2 means bad arguments, 3 busy, 1 another failure.
@@ -21,10 +25,11 @@ import "log"
 //	update_check mod_dir version [url]  look for a newer release (update/state.json)
 //	update_apply                        download and install the release found
 //	relaunch [app_id]                   start the game again through Steam once it has closed
+//	now                                 milliseconds on a wall clock (wraps every ~12 days); tests
+//	sleep ms                            block the caller for ms milliseconds (at most 1 s); tests
 //
 //export lmpCall
 func lmpCall(op, a, b, c *C.char) C.int {
-	inProcess = true
 	A, B, Cc := C.GoString(a), C.GoString(b), C.GoString(c)
 	switch C.GoString(op) {
 	case "start":
@@ -48,6 +53,15 @@ func lmpCall(op, a, b, c *C.char) C.int {
 		return C.int(updateApply())
 	case "relaunch":
 		return C.int(relaunch(A))
+	case "now": // the test harness paces its frames on real time (os.clock counts CPU time)
+		return C.int(time.Now().UnixMilli() % 1_000_000_000)
+	case "sleep":
+		ms, err := strconv.Atoi(A)
+		if err != nil || ms < 0 || ms > 1000 {
+			return 2
+		}
+		time.Sleep(time.Duration(ms) * time.Millisecond)
+		return 0
 	}
 	return 2
 }

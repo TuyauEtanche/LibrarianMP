@@ -1,0 +1,50 @@
+-- Config migration test: lua5.4 test/config_test.lua <Scripts dir>, run from an empty folder.
+-- Loads the core and config modules the way main.lua does, against old config.json files.
+local scripts = assert(arg[1], "usage: config_test.lua <Scripts dir>")
+package.path = scripts .. "/?.lua;" .. package.path
+local json = require("json")
+
+local function load_config(raw)
+    os.execute("rm -rf Mods && mkdir -p Mods/LibrarianMP")
+    local f = assert(io.open("Mods/LibrarianMP/config.json", "w")); f:write(raw); f:close()
+    local env = setmetatable({ VERSION = "9.9.9", NET_VERSION = "0", MOD = "LibrarianMP" }, { __index = _G })
+    for _, name in ipairs({ "core", "config" }) do
+        assert(loadfile(scripts .. "/" .. name .. ".lua", "t", env))()
+    end
+    local g = assert(io.open("Mods/LibrarianMP/config.json", "r")); local now = g:read("a"); g:close()
+    local b = io.open("Mods/LibrarianMP/config.before-9.9.9.json", "r")
+    local bak = b and b:read("a"); if b then b:close() end
+    return env.cfg, json.decode(now), bak
+end
+
+local fails = 0
+local function check(cond, what) if not cond then fails = fails + 1; print("FAIL: " .. what) end end
+
+-- An old player config: removed keys go, settings and secrets stay, a copy is kept.
+local old = '{"mode":"both","steam_host":"auto","name":"Ada","servers":[{"server":"x:1","tls":true}],'
+    .. '"password":"pw","room":"library","autoconnect":true,"net":"auto","real_shelving":true,'
+    .. '"join_button":true,"auto_update":"test","landing":"physics"}'
+local cfg, file, bak = load_config(old)
+for _, k in ipairs({ "mode", "steam_host", "autoconnect", "net", "real_shelving", "join_button" }) do
+    check(file[k] == nil, k .. " removed from the file")
+end
+check(file.config_version == 2, "config_version written")
+check(file.name == "Ada" and file.password == "pw" and file.servers[1].server == "x:1", "settings kept")
+check(file.auto_update == "test" and file.landing == "physics", "other keys kept")
+check(bak == old, "the old file is kept as config.before-<version>.json")
+check(cfg.mode == "both" and cfg.dev_mode == false and cfg.hosting == true, "defaults without dev_mode")
+
+-- A developer config keeps its dev-only keys.
+cfg, file = load_config('{"dev_mode":true,"mode":"relay","host_after":0.3,"autoconnect":true}')
+check(file.mode == "relay" and file.host_after == 0.3 and file.autoconnect == nil, "dev keys kept in dev_mode")
+check(cfg.mode == "relay", "dev_mode honours mode")
+
+-- dev-only keys in a current file do nothing without dev_mode; the file is left alone.
+local cur = '{"config_version":2,"mode":"relay","trace":true}'
+cfg, file, bak = load_config(cur)
+check(cfg.mode == "both" and cfg.trace == false, "mode and trace ignored without dev_mode")
+check(bak == nil and file.mode == "relay", "a current file is not rewritten")
+
+os.execute("rm -rf Mods")
+print(fails == 0 and "config migration: OK" or ("config migration: " .. fails .. " FAILED"))
+os.exit(fails == 0 and 0 or 1)

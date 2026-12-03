@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.3.45
+Plan step 1: cleanup and restructure. Bridge DLL 0.7.0 (the exe code removed from it; it works as 0.6.0 did).
+- The network starts by itself when a level loads: no key to press. `"hosting": false` in
+  config.json plays alone with the mod installed. (Hosting rules come with plan step 4.)
+- config.json has a format version (`config_version` 2). An older file is brought up to date when
+  the game starts, after a copy is kept as `config.before-0.3.45.json`: keys that no longer do
+  anything are removed (see below).
+- Developer mode, `"dev_mode": true`: the Ctrl+F4 to Ctrl+F10 keys, the book trace, the discovery
+  dumps and the dev-only keys `mode`, `steam_host`, `host_after` and `trace` work only with it on.
+  Ctrl+F5 now restarts the network. Ctrl+F11 still installs updates for everyone until the update
+  prompt (plan step 9). Releases refuse a shipped config with `dev_mode` on.
+- The mod is split into modules (core, config, ui, net, avatars, books, debug, savegame, updater,
+  game); `main.lua` loads them into one shared environment.
+- Tests: both simulated games run the in-process bridge (the DLL built as a .so) under `lua5.4`;
+  LuaTeX is no longer needed. The games connect when their level loads, the harness waits until
+  they see each other before its script starts, and it paces frames on real time (the DLL's
+  test-only `now`/`sleep` calls) instead of CPU time. A Lua test covers the config migration.
+
+Removed:
+- The bridge exe (`LibrarianMP-Bridge-<ver>.exe`) and everything only it used: its build and
+  release asset, `BRIDGE_VERSION`, the versioned exe name, the old `runSteam` loop with Steam's
+  manual callback dispatch, the game-process watchdog (`proc_*.go`), the `"steam"`-mode relay
+  fallback, and the `net` config key. The DLL is the only bridge. Old exes in
+  `Mods/LibrarianMP/bridge/` are no longer used and can be deleted.
+- `tools/ghost/py_bridge.py` and `start-py-bridge.bat` (a stand-in for the exe).
+- Config keys: `autoconnect` (replaced by connecting on level load), `net`, `real_shelving` (always
+  on: others' shelved books always go through the game's `InsertBook`), `join_button`, `menu_delay`,
+  `menu_start`; without `dev_mode` also `mode`, `steam_host` and `host_after`.
+- The Lua-made "Join Player" menu row (0.3.41, off since 0.3.43): the Join Game button comes with
+  the UI pak (plan steps 5 and 6).
+- The billboard tint diagnostics from 0.3.35 (the material parameter list in UE4SS.log).
+
 ## 0.3.44
 - Restart check: the first update installed and restarted by 0.3.43's new helper (DLL 0.6.0).
   No other change.

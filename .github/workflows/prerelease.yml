@@ -49,7 +49,7 @@ jobs:
       - name: Test
         if: steps.ver.outputs.exists == 'false'
         run: |
-          sudo apt-get install -y -qq texlive-binaries lua5.4 gcc-mingw-w64-x86-64 >/dev/null
+          sudo apt-get install -y -qq lua5.4 gcc-mingw-w64-x86-64 >/dev/null
           scripts/test.sh
 
       - name: Get UE4SS 3.0.1 for the bundle

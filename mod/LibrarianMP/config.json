@@ -1,15 +1,12 @@
 {
-  "mode": "both",
-  "steam_host": "auto",
+  "config_version": 2,
   "name": "",
   "servers": [
     { "server": "relay.example.com:8443", "tls": true }
   ],
   "password": "",
   "room": "library",
-  "autoconnect": false,
   "sync_books": true,
-  "real_shelving": true,
   "avatar_anim": true,
   "live_drops": true,
   "landing": "snap",

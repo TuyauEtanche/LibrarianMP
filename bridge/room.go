@@ -170,7 +170,7 @@ func startRelayLink(r *run, cfg config) *relayLink {
 			if tc, ok := c.(*net.TCPConn); ok {
 				tc.SetNoDelay(true)
 			}
-			hello := mustLine(map[string]any{"t": "hello", "room": cfg.Room, "pass": cfg.Password, "name": cfg.Name, "ver": ver()})
+			hello := mustLine(map[string]any{"t": "hello", "room": cfg.Room, "pass": cfg.Password, "name": cfg.Name, "ver": NetVersion})
 			c.Write(append(hello, '\n'))
 			mu.Lock()
 			conn = c
@@ -320,7 +320,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 	}
 	hello := func() {
 		lastHello = time.Now()
-		linkSend(mustLine(map[string]any{"t": "hello", "name": cfg.Name, "ver": ver(), "room": cfg.Room}))
+		linkSend(mustLine(map[string]any{"t": "hello", "name": cfg.Name, "ver": NetVersion, "room": cfg.Room}))
 	}
 	announceKey := "lmphost:" + strconv.FormatUint(myTok, 10)
 	announce := func() {
@@ -528,7 +528,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 				return
 			}
 			lobby = ev.lobby
-			st.setLobbyData(lobby, lobbyKey, ver())
+			st.setLobbyData(lobby, lobbyKey, NetVersion)
 			st.setLobbyData(lobby, "room", cfg.Room)
 			st.setLobbyData(lobby, "host", cfg.Name)
 			log.Printf("steam: hosting lobby %d", lobby)

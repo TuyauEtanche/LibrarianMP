@@ -1,21 +1,19 @@
-// LibrarianMP bridge: runs next to the game and connects the UE4SS Lua mod to the relay.
+// LibrarianMP bridge: the mod's networking, built as a Lua C module the mod loads into the game
+// (LibrarianMP-Net-<NetVersion>.dll, build tag "dll", see dll.go). It connects the UE4SS Lua mod to
+// Steam and the relay.
 //
-// UE4SS Lua has no sockets, so the mod and the bridge talk through files in the ipc folder:
+// The mod and the bridge talk through files in the ipc folder:
 //
-//	out.<gen>.jsonl  Lua appends one JSON message per line; the bridge tails it and sends to the relay.
-//	in.<gen>.jsonl   the bridge appends what the relay sends; Lua tails it.
-//	session.txt      written by Lua before it starts the bridge. A bridge whose session no longer
-//	                 matches exits, so a game restart never leaves two bridges running.
+//	out.<gen>.jsonl  Lua appends one JSON message per line; the bridge tails it and sends it on.
+//	in.<gen>.jsonl   the bridge appends what arrives; Lua tails it.
+//	session.txt      written by Lua before it starts the bridge. A run whose session no longer
+//	                 matches ends, so a mod reload never leaves two runs going.
 //
 // When a file passes ~1 MB the writer appends {"t":"rotate","gen":N+1} and continues in the next
-// generation; the reader follows and deletes the old file. The bridge exits when the game process
-// is gone (closed or crashed) or a newer session replaced it.
+// generation; the reader follows and deletes the old file.
 //
-// Usage: LibrarianMP-Bridge.exe <ipc-dir> <session-id> <config.json>
-//
-// The same code also builds as LibrarianMP-Net-<NetVersion>.dll (build tag "dll", see dll.go): a
-// Lua C module the mod loads into the game process, which avoids starting an unsigned exe. In
-// that mode nothing may call os.Exit (it would close the game): stopRun ends the run instead.
+// The bridge runs inside the game process: nothing may call os.Exit or log.Fatal (it would close
+// the game). stopRun ends the run instead, and the DLL stays loaded.
 package main
 
 import (
@@ -35,8 +33,7 @@ import (
 )
 
 const (
-	Version     = "0.3.10" // the exe (main.lua BRIDGE_VERSION)
-	NetVersion  = "0.6.0"  // the DLL (main.lua NET_VERSION)
+	NetVersion  = "0.7.0" // the DLL (main.lua NET_VERSION)
 	rotateBytes = 1 << 20
 )
 
@@ -46,8 +43,8 @@ type endpoint struct {
 }
 
 type config struct {
-	Mode       string     `json:"mode"`        // "both" (default: Steam and relay at once), "steam" (relay as fallback) or "relay"
-	SteamHost  string     `json:"steam_host"`  // "auto" (default), "host" or "join"
+	Mode       string     `json:"mode"`        // dev_mode only: "relay" skips Steam; otherwise Steam and the relay at once
+	SteamHost  string     `json:"steam_host"`  // dev_mode only: "auto" (default), "host" or "join"
 	SteamAppID uint32     `json:"steam_appid"` // 0 = detect
 	Server     string     `json:"server"`      // host:port (used when servers is empty)
 	TLS        bool       `json:"tls"`
@@ -55,7 +52,7 @@ type config struct {
 	Password   string     `json:"password"`
 	Room       string     `json:"room"`
 	Name       string     `json:"name"`
-	HostAfter  float64    `json:"host_after"` // seconds to look for a session before hosting (0 = 6-9 s)
+	HostAfter  float64    `json:"host_after"` // dev_mode only: seconds to look for a session before hosting (0 = 6-9 s)
 }
 
 var (
@@ -66,9 +63,6 @@ var (
 	inGen = 1
 	inF   *os.File
 	inLen int64
-
-	// inProcess is true when running inside the game as the DLL.
-	inProcess bool
 
 	runMu sync.Mutex
 	cur   *run // the current run; an older run's goroutines see it replaced and stop
@@ -100,26 +94,15 @@ func (r *run) sleep(d time.Duration) bool {
 	}
 }
 
-// stopRun ends the current run: the exe exits, the DLL stops its goroutines and stays loaded.
+// stopRun ends the current run: its goroutines stop and the DLL stays loaded.
 func stopRun(why string) {
 	log.Printf("stopping: %s", why)
-	if !inProcess {
-		os.Exit(0)
-	}
 	runMu.Lock()
 	r := cur
 	runMu.Unlock()
 	if r != nil {
 		r.end()
 	}
-}
-
-// ver is the version this build reports to the mod and the other players.
-func ver() string {
-	if inProcess {
-		return NetVersion
-	}
-	return Version
 }
 
 func pathIn(g int) string  { return filepath.Join(ipcDir, fmt.Sprintf("in.%d.jsonl", g)) }
@@ -156,7 +139,7 @@ func toLua(line []byte) {
 }
 
 func status(state, msg string) {
-	b, _ := json.Marshal(map[string]any{"t": "net", "state": state, "msg": msg, "bridge": ver()})
+	b, _ := json.Marshal(map[string]any{"t": "net", "state": state, "msg": msg, "bridge": NetVersion})
 	toLua(b)
 }
 
@@ -244,24 +227,11 @@ func watchdog(r *run, dir, sess string) {
 			stopRun("session changed")
 			return
 		}
-		if !inProcess && !gameRunning() {
-			stopRun("game is no longer running")
-			return
-		}
 	}
 }
 
-func main() {
-	if len(os.Args) < 4 {
-		fmt.Println("LibrarianMP bridge " + Version + " - started by the LibrarianMP mod, not by hand.")
-		os.Exit(2)
-	}
-	r, err := start(os.Args[1], os.Args[2], os.Args[3])
-	if err != nil {
-		log.Fatalf("%v", err)
-	}
-	<-r.stop
-}
+// main is required by -buildmode=c-shared and never runs: the game loads the DLL.
+func main() {}
 
 // start begins a run of the bridge for one game session and returns at once. A run already
 // going (the DLL after a mod reload) is stopped first.
@@ -286,11 +256,7 @@ func start(dir, sess, cfgPath string) (*run, error) {
 	if err == nil {
 		log.SetOutput(lf)
 	}
-	kind := "exe"
-	if inProcess {
-		kind = "dll"
-	}
-	log.Printf("LibrarianMP bridge %s (%s) session %s", ver(), kind, session)
+	log.Printf("LibrarianMP bridge %s session %s", NetVersion, session)
 
 	var cfg config
 	raw, err := os.ReadFile(cfgPath)
@@ -323,23 +289,10 @@ func start(dir, sess, cfgPath string) (*run, error) {
 	})
 
 	go func() {
-		// Steam and the relay together, and Steam inside the game: runRoom. The exe's Steam mode
-		// keeps its own loop (runSteam), unchanged since exe 0.3.10.
-		if cfg.Mode == "both" || (cfg.Mode == "steam" && inProcess) {
+		// Steam and the relay together (and Steam alone): runRoom. "relay" (dev_mode only) skips Steam.
+		if cfg.Mode != "relay" {
 			runRoom(r, cfg, sendCh)
 			return
-		}
-		if cfg.Mode == "steam" {
-			err := runSteam(r, cfg, sendCh) // returns if Steam cannot be used or the run ends
-			if r.stopped() {
-				return
-			}
-			log.Printf("steam unavailable: %v", err)
-			if len(cfg.Servers) == 0 {
-				status("error", "Steam is unavailable ("+err.Error()+") and no relay server is set")
-				return
-			}
-			status("fallback", "Steam unavailable ("+err.Error()+"), using the relay server")
 		}
 		if len(cfg.Servers) == 0 {
 			status("error", "config.json has no relay server")
@@ -411,7 +364,7 @@ func runRelay(r *run, cfg config, sendCh chan []byte) {
 		if tc, ok := c.(*net.TCPConn); ok {
 			tc.SetNoDelay(true)
 		}
-		hello, _ := json.Marshal(map[string]any{"t": "hello", "room": cfg.Room, "pass": cfg.Password, "name": cfg.Name, "ver": ver()})
+		hello, _ := json.Marshal(map[string]any{"t": "hello", "room": cfg.Room, "pass": cfg.Password, "name": cfg.Name, "ver": NetVersion})
 		c.Write(append(hello, '\n'))
 		connMu.Lock()
 		conn = c

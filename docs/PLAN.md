@@ -377,13 +377,13 @@ Remove what this design makes unused. Confirm each item is really unused before 
 - **Diagnostic-only code** such as the billboard brightness logging from 0.3.35. Trace hooks still worth keeping move behind `dev_mode`.
 - **Split `main.lua`** (about 122 KB) into modules: net, books, avatars, savesync, updater, ui, config, debug.
 - **Docs:** rewrite the README with players' install and use first and developer notes after, and update CLAUDE.md to this design.
-- **Version labels:** the CHANGELOG ends at 0.3.37, merged PR #8 is titled 0.3.38, and open PR #9 is titled 0.3.39 but describes 0.3.38. Reconcile before the next release, since releases fire on a version bump.
+- ~~**Version labels:**~~ reconciled: PR #9 shipped 0.3.38 to 0.3.44 in order.
 
 ## Suggested order of work
 
 Each step ends with tests passing, a version bump and a CHANGELOG entry, so every step is a working release.
 
-1. Cleanup and restructure: modules, DLL only, config migration, developer mode.
+1. ~~Cleanup and restructure: modules, DLL only, config migration, developer mode.~~ Done in 0.3.45. Until later steps replace them: the network starts by itself when a level loads (hosting arrives in step 4), `mode`/`steam_host`/`host_after` work under `dev_mode` only (the Relay only setting comes back in step 3), and Ctrl+F11 installs updates for everyone (the prompt arrives in step 9).
 2. Relay coordinator: lobby registry, list, join brokering, version check, health endpoint, Docker image.
 3. Connection routes: transport interface, sequence numbers and resume, Steam route through the relay, automatic switching.
 4. Host model: open on map load, explicit host and client roles, forced save and event replay on join.
