@@ -19,12 +19,12 @@
 -- no server needed); the relay servers in config.json are the fallback. Every game-object change happens inside the character's tick (the game
 -- thread): changing objects from UE4SS's async loops is what crashed the Archipelago mod.
 
-local VERSION = "0.3.42"
+local VERSION = "0.3.43"
 -- The bridge exe keeps its own version, bumped only when bridge/ changes: every new unsigned exe
 -- can be blocked by Windows Smart App Control, so mod-only updates keep launching the same one.
 local BRIDGE_VERSION = "0.3.10"
 -- The bridge as a DLL loaded into the game (bridge/dll.go), with its own version too.
-local NET_VERSION = "0.5.0"
+local NET_VERSION = "0.6.0"
 local MOD = "LibrarianMP"
 
 local json = require("json")
@@ -61,7 +61,7 @@ local DEFAULTS = {
     log_messages = false,    -- log every network message (debugging)
     trace = false,           -- write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it in game)
     net = "auto",            -- the bridge: "dll" (inside the game), "exe" (separate program), "auto" (dll, else exe)
-    join_button = true,      -- add a "Join Player" row to the title and pause menus
+    join_button = false,     -- add a "Join Player" row to the title and pause menus (off: it crashed 0.3.42)
     menu_delay = 1.0,        -- seconds a menu is on screen before the row is added
     menu_start = 8,          -- seconds after the mod loads before menus are looked at
     autoconnect = false,     -- true: connect when the game starts; false: only when you press Ctrl+F5 in a level

@@ -10,10 +10,17 @@ import (
 	"syscall"
 )
 
-// relaunch starts the game again a few seconds after it closes: a hidden cmd.exe waits, then
-// starts it. A game folder with steam_appid.txt next to the exe (a copy of the game for testing)
-// is started from its own exe; the Steam install through steam://rungameid/<app>, as Steam would.
-// The mod quits the game right after calling this.
+// relaunch starts the game again once it has closed. The mod quits the game right after calling
+// this. A game folder with steam_appid.txt next to the exe (a copy of the game for testing) is
+// started from its own exe; the Steam install through steam://rungameid/<app>, as Steam would.
+//
+// The waiting helper must not be a child of the game: Steam counts every process the game
+// started as the game, so a child asking Steam to start the game is ignored while it lives,
+// and it then waits forever (0.3.42). So a short-lived PowerShell asks WMI to create the helper:
+// WMI's own service starts it, outside the game's process tree. The helper (hidden PowerShell)
+// waits for the game's process to end, gives Steam a few seconds, starts the game and exits. If
+// the game is still running after 60 s it gives up and exits. Without PowerShell (Wine/Proton),
+// the old cmd helper is used.
 func relaunch(appID string) int {
 	if appID == "" {
 		appID = "4197610"
@@ -29,12 +36,28 @@ func relaunch(appID string) int {
 			target = exe
 		}
 	}
+	if relaunchWMI(os.Getpid(), target) == nil {
+		return 0
+	}
+	return relaunchCmd(target)
+}
+
+func relaunchWMI(pid int, target string) error {
+	_, launcher := relaunchScripts(pid, target)
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encodePS(launcher))
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
+	// Wait for the launcher (a second or two): its exit code says whether WMI created the helper.
+	return cmd.Run()
+}
+
+// relaunchCmd is the old helper, a child of the game: kept for systems without PowerShell.
+func relaunchCmd(target string) int {
 	cmd := exec.Command("cmd.exe")
 	// /s: cmd keeps everything between the outer quotes as written (paths with spaces and "!").
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CmdLine:       `cmd.exe /d /s /c "ping -n 9 127.0.0.1 >nul & start "" "` + target + `""`,
 		HideWindow:    true,
-		CreationFlags: 0x08000000 | 0x00000008, // CREATE_NO_WINDOW | DETACHED_PROCESS
+		CreationFlags: 0x08000000, // CREATE_NO_WINDOW (ping then shares cmd's hidden console)
 	}
 	if err := cmd.Start(); err != nil {
 		return 1

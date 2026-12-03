@@ -36,7 +36,7 @@ sim() {
     # A asks to be shown as a picture: B must draw A as that billboard.
     model=; [ $r = A ] && model=',"model":"testpic"'
     # A connects at start, B only when its player clicks the Join Player row of the pause menu (the harness clicks it).
-    auto=',"menu_delay":0,"menu_start":0'; [ $r = A ] && auto=',"autoconnect":true'
+    auto=',"join_button":true,"menu_delay":0,"menu_start":0'; [ $r = A ] && auto=',"autoconnect":true'
     # B has testpic.png with no definition: the file name alone makes it a model.
     [ $r = B ] && cp mod/LibrarianMP/models/placeholder.png "$W/$r/Mods/LibrarianMP/models/testpic.png"
     net=',"net":"exe"'; lua="luatex --luaonly"; secs=14

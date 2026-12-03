@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.43
+- Bridge DLL 0.6.0; the bridge exe stays 0.3.10.
+- Fix: the updater's restart left Steam showing the game as running and never started it
+  (0.3.42). The waiting helper was a child of the game, so Steam counted it as the game and
+  ignored its request to start it, and the helper then waited forever. It is now created through
+  WMI, outside the game's process tree: a hidden PowerShell waits for the game's process to end,
+  then starts it again. If the game is still running after 60 s it gives up. Without PowerShell
+  (Wine/Proton) the old cmd helper is used, now with no console window.
+- The "Join Player" menu row is off by default (`"join_button": true` turns it on): on the title
+  screen it showed "Quit Game" and crashed the game (UE4SS abort) about 40 s later. It is a
+  stopgap; the real Join Game button comes with the UI pak (plan steps 5 and 6).
+- Test: Go test of the restart helper's scripts (quoting of game paths with spaces, "!" and ').
+
 ## 0.3.42
 - Bridge DLL 0.5.0; the bridge exe stays 0.3.10.
 - The updater's restart starts the same game again: a copy of the game for testing (a folder

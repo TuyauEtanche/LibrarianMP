@@ -36,7 +36,7 @@ import (
 
 const (
 	Version     = "0.3.10" // the exe (main.lua BRIDGE_VERSION)
-	NetVersion  = "0.5.0"  // the DLL (main.lua NET_VERSION)
+	NetVersion  = "0.6.0"  // the DLL (main.lua NET_VERSION)
 	rotateBytes = 1 << 20
 )
 
