@@ -12,6 +12,7 @@ local function obj(name, fields)
 end
 
 -- world: 5 books, one bookcase with 8 slots
+local same_type_off = {} -- book name -> ToggleSameTypeEffect(false) calls
 local books = {}
 local hooks = {} -- RegisterHook targets, by function path
 for i = 1, 5 do
@@ -28,6 +29,9 @@ for i = 1, 5 do
             if not self.sim then self.loc = { X = l.X, Y = l.Y, Z = l.Z } end
         end,
         SetActorHiddenInGame = function(self, h) self.hidden = h; self.bHidden = h end,
+        ToggleSameTypeEffect = function(self, on)
+            if not on then local n = self:GetFullName(); same_type_off[n] = (same_type_off[n] or 0) + 1 end
+        end,
         -- The game's own switch: a still book is drawn as a floor copy (copy=true); the actor is
         -- shown only while it moves. SetSimulate(true) lets it fall and turn back into the copy.
         copy = true,
@@ -104,6 +108,12 @@ end
 case.EndLooking = function(self) self.ended = (self.ended or 0) + 1 end
 case.ToggleCorrectBookCaseEffect = function() end
 case.SetPlacingBookInfo = function(self, idx, b) self.PlacingBookInfo[idx + 1] = b or empty end
+-- A second bookcase nobody shelves into: clearing another player's placement highlights must leave
+-- it alone (0.3.52 cleared every bookcase and all 3,072 books, a 0.3 s freeze each time).
+local other_case = obj("BP_BookCase_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_BookCase_C_8",
+    { PlacingBookInfo = { empty, empty, empty, empty }, RowStatus = { false }, inserts = 0 })
+other_case.EndLooking = function(self) self.ended = (self.ended or 0) + 1 end
+other_case.ToggleCorrectBookCaseEffect = function() end
 
 -- Stack mode (LMP_TEST_STACK=1): A picks up every book at once and carries the stack, all in
 -- view, for the rest of the run; B counts the game work its mod does each second.
@@ -257,7 +267,7 @@ end
 function FindAllOf(n)
     work.n = work.n + 1
     if n == "BP_GrabbingBook_C" then return books end
-    if n == "BookCaseBase" or n == "BP_BookCase_C" then return { case } end
+    if n == "BookCaseBase" or n == "BP_BookCase_C" then return { case, other_case } end
     if n == "WBP_PauseMenu_C" then return { pausew } end
 end
 os.execute = function(cmd)
@@ -539,6 +549,13 @@ if STACK then
     end
 end
 print(("[harness %s] preview cleared=%s"):format(role, tostring((case.ended or 0) > 0)))
+do
+    local n, names = 0, {}
+    for k in pairs(same_type_off) do n = n + 1; names[#names + 1] = k:match("([^.]+)$") end
+    table.sort(names)
+    print(("[harness %s] highlight clears: other bookcase=%d, books touched=%d (%s)"):format(role,
+        other_case.ended or 0, n, table.concat(names, ",")))
+end
 if not STACK then
     print(("[harness %s] book1 shelved during the join slot8=%s"):format(role, tostring(case.PlacingBookInfo[8] == books[1])))
 end

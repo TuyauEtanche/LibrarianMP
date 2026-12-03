@@ -172,8 +172,9 @@ function tick(pawn, dt)
     if next(S.glowcheck) then pcall(glow_tick) end
     if S.clear_at and S.clock >= S.clear_at[1] then
         table.remove(S.clear_at, 1)
-        if #S.clear_at == 0 then S.clear_at = nil end
-        pcall(clear_highlights, pawn)
+        local last = #S.clear_at == 0
+        if last then S.clear_at = nil end
+        pcall(clear_highlights, pawn, last)
     end
 
     -- The bookcase blueprint loads with the library map; hook it from outside this tick.

@@ -35,6 +35,10 @@ Things learned the hard way:
   book `MoveToBookCase`, `SetActorVisible`.
 - Echo guard: game calls made to apply remote events run inside `applying(...)` so our own hooks
   don't send them back.
+- Never sweep every book or bookcase in response to another player's action: the library has 3,072
+  books, and a game call on each (e.g. `ToggleSameTypeEffect`, which updates and hides the book's
+  floor copy) freezes the game. Track the objects concerned (`clear_highlights` keeps the bookcases
+  and books other players shelved; 0.3.53).
 - Several books can be in a player's hands at once, all shown, each streamed as "carry". The
   receiver keys carried books by book (`S.carried[name]`, `S.carry_last[peer]`), never by player:
   a "carry" for a book already carried only moves it. Anything per message must stay cheap (no
@@ -123,7 +127,10 @@ Things learned the hard way:
   ship no new DLL.
 - Restarting the game (bridge/relaunch_windows.go): never wait in a child of the game, since Steam
   counts the game's children as the game and ignores a launch while they live. The helper is
-  created through WMI (Win32_Process.Create) so it sits outside the game's process tree.
+  created through WMI (Win32_Process.Create) so it sits outside the game's process tree. What it
+  starts (`relaunchTarget`): the game's exe when Steam didn't launch it (no `SteamGameId` /
+  `SteamClientLaunch=1` in the environment) or for a test copy (steam_appid.txt), else
+  `steam://rungameid/<app>`; the fallback updater's restart follows the same rule.
 - A run ends when `ipc/session.txt` changes (a new session) or the mod sends `quit`; the DLL stays loaded.
 - `go vet` on Windows reports "possible misuse of unsafe.Pointer" for reads of Steam-owned memory;
   expected.

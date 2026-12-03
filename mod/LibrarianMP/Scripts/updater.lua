@@ -349,10 +349,13 @@ try {
     }
     elseif ($job.phase -eq 'restart') {
         # As bridge/relaunch_ps.go: Steam ignores a start asked for by the game's own processes, so
-        # WMI creates the helper, outside them. A test copy (steam_appid.txt) starts its own exe.
+        # WMI creates the helper, outside them. A game Steam started goes through Steam; one started
+        # from its exe (Steam sets neither variable then), or a test copy (steam_appid.txt), from its exe.
         $exe = Join-Path (Get-Location).Path 'Librarian-Win64-Shipping.exe'
         $target = 'steam://rungameid/4197610'
-        if ((Test-Path -LiteralPath (Join-Path (Get-Location).Path 'steam_appid.txt')) -and (Test-Path -LiteralPath $exe)) { $target = $exe }
+        $bySteam = [bool]$env:SteamGameId -or ($env:SteamClientLaunch -eq '1')
+        $appIdFile = Test-Path -LiteralPath (Join-Path (Get-Location).Path 'steam_appid.txt')
+        if ((Test-Path -LiteralPath $exe) -and ($appIdFile -or -not $bySteam)) { $target = $exe }
         $helper = Join-Path $dir 'fallback-restart.ps1'
         $cmd = 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $helper + '" -Target "' + $target + '"'
         $si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
@@ -374,5 +377,6 @@ Start-Sleep -Seconds 1
 Wait-Process -Name 'Librarian-Win64-Shipping' -Timeout 60 -ErrorAction SilentlyContinue
 if (Get-Process -Name 'Librarian-Win64-Shipping' -ErrorAction SilentlyContinue) { exit 1 }
 Start-Sleep -Seconds 4
-Start-Process $Target
+if ($Target -like 'steam://*') { Start-Process $Target }
+else { Start-Process -FilePath $Target -WorkingDirectory (Split-Path -Parent $Target) }
 ]==]

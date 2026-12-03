@@ -92,6 +92,10 @@ sim() {
     grep -q "undefined global" "$W/$r.out" && { grep "undefined global" "$W/$r.out"; fail=1; }
     # The green placement preview is switched off after another player's placement.
     grep -q "harness $r\] preview cleared=true" "$W/$r.out" || { echo "$r: placement preview not cleared"; fail=1; }
+    # Only the bookcases and books other players shelved are cleared, never the whole library
+    # (0.3.52: every bookcase and all 3,072 books, a 0.3 s freeze per shelved book).
+    hl=$(grep -h "harness $r\] highlight clears" "$W/$r.out"); echo "$hl"
+    case "$hl" in *"other bookcase=0, books touched="[0-4]" "*) ;; *) echo "$r: highlights cleared beyond the shelved books"; fail=1 ;; esac
     # Both shelvings glow on both games: A's in its exact slot (yellow), B's in the wrong order (orange).
     line=$(grep "harness $r\] placement glows" "$W/$r.out" || true); echo "$line"
     case "$line" in *"book2=true,false") ;; *) fail=1 ;; esac

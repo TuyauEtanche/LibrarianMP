@@ -262,27 +262,35 @@ end
 --- at, "Looking"/"EndLooking" on the bookcase; also the matching-shelf and same-type highlights)
 --- and clears it when the book is placed or put away. For a book another player places here that
 --- never happens, and the green preview stayed on the shelf. After each such placement, switch
---- all of these off, unless I hold a book myself (then they are mine and right).
-function schedule_clear()
+--- these off on the bookcase it went into and on the book, unless I hold a book myself (then they
+--- are mine and right). Only those: switching them off on every bookcase and all 3,072 books made
+--- the game update and hide each book's floor copy, a 0.3 s freeze each time, and a player shelving
+--- a stack set it off every second (0.3.52 trace: the preview only ever showed on the bookcases
+--- being filled, and no book's same-type highlight was ever switched on).
+function schedule_clear(sh)
     S.clear_at = { S.clock + 0.3, S.clock + 1.5 }
+    S.clear_cases, S.clear_books = S.clear_cases or {}, S.clear_books or {}
+    if sh and valid(sh.case) then S.clear_cases[full_name(sh.case) or ""] = sh.case end
+    if sh and valid(sh.b) then S.clear_books[full_name(sh.b) or ""] = sh.b end
 end
 
-function clear_highlights(pawn)
+function clear_highlights(pawn, last)
     if #bag_items(pawn) > 0 then return end
     local nc, nb = 0, 0
-    for _, c in pairs(FindAllOf("BP_BookCase_C") or {}) do
+    for _, c in pairs(S.clear_cases or {}) do
         if valid(c) then
             pcall(function() c:EndLooking() end)
             pcall(function() c:ToggleCorrectBookCaseEffect(false) end)
             nc = nc + 1
         end
     end
-    for _, b in pairs(FindAllOf("BP_GrabbingBook_C") or {}) do
+    for _, b in pairs(S.clear_books or {}) do
         if valid(b) then
             pcall(function() b:ToggleSameTypeEffect(false) end)
             nb = nb + 1
         end
     end
+    if last then S.clear_cases, S.clear_books = nil, nil end
     trace(("cleared placement highlights on %d bookcases, %d books"):format(nc, nb))
 end
 
@@ -444,7 +452,7 @@ function apply_book(pawn, m)
             -- book stayed in mid-air), so make sure the book ticks, and shelve_tick checks on it.
             pcall(function() b:SetActorTickEnabled(true) end)
             pcall(function() b.ToBookCase:SetComponentTickEnabled(true) end)
-            local sh = { b = b, t = S.clock, from = book_pose(b), now = was_flying }
+            local sh = { b = b, t = S.clock, from = book_pose(b), now = was_flying, case = case }
             S.shelving[bname] = sh
             -- Clear the game's verdict from an earlier shelving so a stale one can't glow this one.
             pcall(function() b.NeedPlayCorrectEffect = false end)
@@ -519,7 +527,7 @@ function shelve_tick()
                 pcall(function() b:SetSimulate(false) end)
                 trace("shelving done by the mod: " .. short(n))
                 play_glow(b, sh)
-                schedule_clear()
+                schedule_clear(sh)
             end
         else
             local t = sh.target
@@ -538,11 +546,11 @@ function shelve_tick()
                     pcall(function() b:SetSimulate(false) end)
                     trace(("shelving: %s ended at %s, not in its slot: moved it there"):format(short(n), now and fmt3(now) or "?"))
                     play_glow(b, sh)
-                    schedule_clear()
+                    schedule_clear(sh)
                 else
                     trace("shelving: the game's animation put " .. short(n) .. " in its slot")
                     play_glow(b, sh) -- no-op if the game's own animation end played it
-                    schedule_clear()
+                    schedule_clear(sh)
                 end
             end
         end

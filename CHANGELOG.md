@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.53
+Mod 0.3.53, bridge DLL 0.9.1 (relay unchanged at 0.3.0).
+- Fix: when another player shelved books, the other games froze for about 0.3 s, about once a
+  second while they kept shelving (seen in a 0.3.52 trace). After each book another player shelves,
+  the mod switches off the game's placement preview and highlights (0.3.34). It did that on every
+  bookcase and on all 3,072 books, and switching a book's same-type highlight off makes the game
+  update and hide its floor copy: about 9,000 game calls per sweep, twice per shelved book. Now it
+  clears only the bookcases those books went into and those books themselves. The trace showed the
+  preview only ever on the bookcases being filled and no book's same-type highlight ever switched on.
+  This was in every version since 0.3.34, `main` included.
+- The restart after an update starts the game the way it was started: a game Steam launched goes
+  through Steam as before; a game started from `Librarian-Win64-Shipping.exe` directly (Steam sets
+  `SteamGameId` or `SteamClientLaunch` only for the games it launches) is started from that exe again,
+  in its own folder. The DLL's restart and the fallback updater's follow the same rule; `bridge.log`
+  says which one it used.
+- Tests: the game simulations have a second bookcase nobody shelves into; clearing must leave it
+  alone and touch only the shelved books (the old sweep touched both bookcases and every book).
+  `TestRelaunchTarget` covers the restart's choice.
+
 ## 0.3.52
 Plan step 4: the host model (mod 0.3.52, bridge DLL 0.9.0; the relay is unchanged at 0.3.0).
 Everyone in a session must update: a game refuses to join a host whose bridge version differs

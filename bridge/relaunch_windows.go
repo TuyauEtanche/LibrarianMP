@@ -3,16 +3,16 @@
 package main
 
 import (
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 )
 
 // relaunch starts the game again once it has closed. The mod quits the game right after calling
-// this. A game folder with steam_appid.txt next to the exe (a copy of the game for testing) is
-// started from its own exe; the Steam install through steam://rungameid/<app>, as Steam would.
+// this. A game Steam started goes through steam://rungameid/<app>, as Steam would; a game started
+// from its exe (not by Steam), or a test copy with steam_appid.txt next to the exe, from its exe.
 //
 // The waiting helper must not be a child of the game: Steam counts every process the game
 // started as the game, so a child asking Steam to start the game is ignored while it lives,
@@ -30,12 +30,17 @@ func relaunch(appID string) int {
 			return 2
 		}
 	}
-	target := "steam://rungameid/" + appID
-	if exe, err := os.Executable(); err == nil && !strings.ContainsAny(exe, "\"%") {
-		if _, err := os.Stat(filepath.Join(filepath.Dir(exe), "steam_appid.txt")); err == nil {
-			target = exe
-		}
+	exe, err := os.Executable()
+	if err != nil {
+		exe = ""
 	}
+	hasAppID := false
+	if exe != "" {
+		_, err := os.Stat(filepath.Join(filepath.Dir(exe), "steam_appid.txt"))
+		hasAppID = err == nil
+	}
+	target := relaunchTarget(appID, exe, hasAppID, os.Getenv)
+	log.Printf("update: restarting through %s (started by Steam: %v)", target, launchedBySteam(os.Getenv))
 	if relaunchWMI(os.Getpid(), target) == nil {
 		return 0
 	}

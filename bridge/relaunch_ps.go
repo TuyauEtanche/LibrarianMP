@@ -23,12 +23,40 @@ func encodePS(script string) string {
 // psQuote is a PowerShell single-quoted string literal (taken as written; ' doubled).
 func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
+// workDir starts an exe from its own folder, as Windows does for a shortcut or a double-click.
+func workDir(target string) string {
+	if strings.HasPrefix(target, "steam://") {
+		return ""
+	}
+	i := strings.LastIndexAny(target, `\/`)
+	if i <= 0 {
+		return ""
+	}
+	return "-WorkingDirectory " + psQuote(target[:i]) + " "
+}
+
+// launchedBySteam reports whether Steam started this game: Steam sets these in the environment of
+// the games it launches. A game started from its exe (a desktop shortcut, the folder) has neither.
+func launchedBySteam(getenv func(string) string) bool {
+	return getenv("SteamGameId") != "" || getenv("SteamClientLaunch") == "1"
+}
+
+// relaunchTarget is what the restart starts: the game's own exe for a game not started by Steam
+// (as the player started it) or for a test copy (steam_appid.txt next to the exe), else Steam's
+// steam://rungameid/<app>, as Steam would. exe is "" when unknown (then Steam).
+func relaunchTarget(appID, exe string, hasAppIDFile bool, getenv func(string) string) string {
+	if exe != "" && !strings.ContainsAny(exe, "\"%") && (hasAppIDFile || !launchedBySteam(getenv)) {
+		return exe
+	}
+	return "steam://rungameid/" + appID
+}
+
 // relaunchScripts returns the helper's script and the launcher's script that creates it via WMI.
 func relaunchScripts(pid int, target string) (helper, launcher string) {
 	helper = fmt.Sprintf(
 		"Wait-Process -Id %d -Timeout 60 -ErrorAction SilentlyContinue; "+
 			"if (Get-Process -Id %d -ErrorAction SilentlyContinue) { exit 1 }; "+
-			"Start-Sleep -Seconds 4; Start-Process %s", pid, pid, psQuote(target))
+			"Start-Sleep -Seconds 4; Start-Process %s%s", pid, pid, workDir(target), psQuote(target))
 	cmdline := "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + encodePS(helper)
 	launcher = "$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0}; " +
 		"$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=" +
