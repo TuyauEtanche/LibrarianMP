@@ -35,8 +35,8 @@ sim() {
     mkdir -p "$W/$r/Mods/LibrarianMP/ipc"; cp -r mod/LibrarianMP/models "$W/$r/Mods/LibrarianMP/"
     # A asks to be shown as a picture: B must draw A as that billboard.
     model=; [ $r = A ] && model=',"model":"testpic"'
-    # A connects at start, B only when its player presses the connect key (the harness presses it).
-    auto=; [ $r = A ] && auto=',"autoconnect":true'
+    # A connects at start, B only when its player clicks the Join Player row of the pause menu (the harness clicks it).
+    auto=',"join_button":true,"menu_delay":0,"menu_start":0'; [ $r = A ] && auto=',"autoconnect":true'
     # B has testpic.png with no definition: the file name alone makes it a model.
     [ $r = B ] && cp mod/LibrarianMP/models/placeholder.png "$W/$r/Mods/LibrarianMP/models/testpic.png"
     net=',"net":"exe"'; lua="luatex --luaonly"; secs=14
@@ -44,7 +44,7 @@ sim() {
     hostafter=; [ $r = A ] && hostafter=',"host_after":0.3'
     # A's network ends with its process (the bridge is inside it), and the Go threads make its
     # os.clock run ahead: keep it running a little longer so B still sees A at its end.
-    [ $r = A ] && [ -n "$DLL" ] && { net=',"net":"dll","net_lib":"'$DLL'","update_url":"http://127.0.0.1:17998/latest"'; lua=lua5.4; secs=18; }
+    [ $r = A ] && [ -n "$DLL" ] && { net=',"net":"dll","net_lib":"'$DLL'","update_url":"http://127.0.0.1:17998/latest","auto_update":"test"'; lua=lua5.4; secs=18; }
     echo '{"mode":"'$MODE'","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-'$MODE'","name":"Player'$r'","trace":true'$auto$model$net$hostafter'}' \
       > "$W/$r/Mods/LibrarianMP/config.json"
     (cd "$W/$r" && timeout 34 $lua "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $secs > "$W/$r.out" 2>&1 &)
@@ -85,7 +85,9 @@ sim() {
   case "$line" in *"tex=testpic.png mesh=Plane scale=0.9,1.8 "*"z=90") ;; *) fail=1 ;; esac
   grep -q "billboard for" "$W/A.out" && { echo "A drew a billboard it was not asked for"; fail=1; }
   grep -q "menu discovery written" "$W/B.out" || { echo "menu discovery did not run"; fail=1; }
-  grep -q "connect: connecting to the other players" "$W/B.out" || { echo "B did not connect on its key"; fail=1; }
+  grep -q "menu: Join Player clicked (pause)" "$W/B.out" || { echo "B did not connect with the Join Player row"; fail=1; }
+  line=$(grep "harness B\] join row" "$W/B.out" || true); echo "$line"
+  case "$line" in *"children=2 button=LMP_Button_Join text=LMP_Text_Join label=Join Player"*"resumed=true"*) ;; *"children=2 button=LMP_Button_Join text=LMP_Text_Join label=Joining"*"resumed=true"*) ;; *) fail=1 ;; esac
   grep -q "not connected; press Ctrl+F5" "$W/B.out" || { echo "B started the network at boot"; fail=1; }
   # Save sync: the player who joined second loads the other's save into slot 30, after backing up its own.
   a=$(grep "harness A\] save sync" "$W/A.out" || true); b=$(grep "harness B\] save sync" "$W/B.out" || true); echo "$a"; echo "$b"
@@ -101,7 +103,9 @@ sim() {
     line=$(grep "bridge dll" "$W/A.out" | head -1 || true); echo "$line"
     case "$line" in *"bridge dll "*" started"*) ;; *) fail=1 ;; esac
     grep -q "(dll) session" "$W/A/Mods/LibrarianMP/ipc/bridge.log" || { echo "A's bridge.log does not show the DLL"; fail=1; }
-    grep -q "version 9.9.9 is available: press Ctrl+F11" "$W/A.out" || { echo "A did not offer the update"; fail=1; }
+    # Test mode installs by itself; this fake release has no files, so the install must fail cleanly.
+    grep -q "test mode: installing version 9.9.9" "$W/A.out" || { echo "A's test mode did not install"; fail=1; }
+    grep -q "the update failed: the release has no" "$W/A.out" || { echo "A's failed install was not reported"; fail=1; }
   fi
   if [ $MODE = both ]; then
     grep -q "relay: joining PlayerA's session" "$W/B/Mods/LibrarianMP/ipc/bridge.log" \
@@ -109,5 +113,4 @@ sim() {
   fi
   [ $fail = 0 ] && echo "game simulation ($MODE): OK" || { echo "game simulation ($MODE): FAILED"; exit 1; }
 }
-sim relay
-sim both
+for m in ${SIMS:-relay both}; do sim $m; done

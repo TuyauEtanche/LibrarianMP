@@ -52,6 +52,10 @@ For friend packages with your real relay settings, copy `mod/LibrarianMP/config.
 
 ## Releases
 
+Test builds: pushing a version bump to the `test` branch publishes a pre-release `v<version>-test`
+(`.github/workflows/prerelease.yml`); games with `"auto_update": "test"` install it by themselves.
+Merging `test` (or a PR) into `main` publishes the full release that every player is offered.
+
 Merging a PR into `main` publishes a GitHub release (`.github/workflows/release.yml`) tagged with the
 mod version in `main.lua`, with that version's CHANGELOG section as notes and the mod zip, bridge exe
 and relay builds attached. A merge that doesn't bump the mod version publishes nothing.
@@ -63,7 +67,7 @@ and relay builds attached. A merge that doesn't bump the mod version publishes n
 | `mode` | `both` (default): Steam friends and relay players in the same session; `steam` (relay only as fallback) or `relay` |
 | `net` | the bridge: `auto` (default: the DLL, else the exe), `dll` or `exe` |
 | `steam_host` | `auto` (join a friend's session, else host), `host`, or `join` |
-| `auto_update` | look for a newer GitHub release at start and offer it in game (Ctrl+F11); default `true` |
+| `auto_update` | look for a newer GitHub release at start and offer it in game (Ctrl+F11); default `true`; `"test"`: check every 90 s and install + restart by itself; `false`: off |
 | `host_after` | seconds to look for a session before hosting one (default 6-9) |
 | `name` | name tag; empty = Steam name (or Windows user name in relay mode) |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |

@@ -16,6 +16,11 @@ Things learned the hard way:
 - **Only touch game objects on the game thread.** All object work runs inside the hook on
   `BP_LibrarianCharacter_C:ReceiveTick`. Never from `LoopAsync`/keybind callbacks (they set flags;
   the tick acts on them). The Archipelago mod for this game crashed from async writes.
+- Don't build menu widgets from Lua by copying the game's (0.3.41 Join Player rows): the copy
+  keeps the original's text binding and events, showed "Quit Game" and crashed the title screen
+  in 0.3.42. UI comes from the UI pak (docs/PLAN.md).
+- Menu code (the Join Player rows, Ctrl+F4 dump) runs where there is no character tick (title
+  screen): it is queued with `ExecuteInGameThread` from a `LoopAsync`, never run in the async thread.
 - Register new hooks via `ExecuteInGameThread`, never from inside the tick hook itself.
 - Drop every cached UObject when the world changes (`drop_world_cache`); never call methods on
   objects from a previous world.
@@ -59,9 +64,18 @@ Things learned the hard way:
   bridge/main.go and `BRIDGE_VERSION` in main.lua together, only when bridge/ changes
   (`scripts/build.sh` checks they match). Mod-only changes bump `VERSION` in main.lua alone and
   ship no new exe: Windows Smart App Control blocks new unsigned exes it has no reputation for.
+- Restarting the game (bridge/relaunch_windows.go): never wait in a child of the game, since Steam
+  counts the game's children as the game and ignores a launch while they live. The helper is
+  created through WMI (Win32_Process.Create) so it sits outside the game's process tree.
 - The bridge exits when the game process is gone or `ipc/session.txt` changes.
 - `go vet` on Windows reports "possible misuse of unsafe.Pointer" for reads of Steam-owned memory;
   expected.
+
+## Shipping
+- Push finished, tested work straight to the `test` branch (fetch it and merge/rebase onto it
+  first; bump `VERSION` in main.lua and add a CHANGELOG section). Each new version there publishes
+  a pre-release `v<version>-test`, which the owner's game installs by itself
+  (`"auto_update": "test"`). The owner merges `test` into `main` for full releases.
 
 ## Testing
 - `scripts/test.sh`: hub unit tests and two fake games (test/harness.lua) through real bridges and

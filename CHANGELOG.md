@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.3.44
+- Restart check: the first update installed and restarted by 0.3.43's new helper (DLL 0.6.0).
+  No other change.
+
+## 0.3.43
+- Bridge DLL 0.6.0; the bridge exe stays 0.3.10.
+- Fix: the updater's restart left Steam showing the game as running and never started it
+  (0.3.42). The waiting helper was a child of the game, so Steam counted it as the game and
+  ignored its request to start it, and the helper then waited forever. It is now created through
+  WMI, outside the game's process tree: a hidden PowerShell waits for the game's process to end,
+  then starts it again. If the game is still running after 60 s it gives up. Without PowerShell
+  (Wine/Proton) the old cmd helper is used, now with no console window.
+- The "Join Player" menu row is off by default (`"join_button": true` turns it on): on the title
+  screen it showed "Quit Game" and crashed the game (UE4SS abort) about 40 s later. It is a
+  stopgap; the real Join Game button comes with the UI pak (plan steps 5 and 6).
+- Test: Go test of the restart helper's scripts (quoting of game paths with spaces, "!" and ').
+
+## 0.3.42
+- Bridge DLL 0.5.0; the bridge exe stays 0.3.10.
+- The updater's restart starts the same game again: a copy of the game for testing (a folder
+  with steam_appid.txt next to the exe) is started from its own exe, where it used to start the
+  Steam install through steam://. The Steam install still restarts through Steam.
+- Tests: `SIMS=both scripts/test.sh` runs only the chosen game simulations (for chasing flakes).
+
+## 0.3.41
+- A "Join Player" row in the game's title screen menu and in the pause menu. It is copied from
+  the menu's own Quit button (same look) and added below it. Clicking it (mouse only for now)
+  starts the network like Ctrl+F5; in the pause menu it also resumes the game so the connection
+  is followed, on the title screen it says "Joining... (load a game)" and the host's save is
+  fetched once a level is loaded. `"join_button": false` turns the rows off.
+- The rows are made from Lua with no way to test outside the real game, so every step is logged
+  as `menu: ...` in UE4SS.log before it is done (a crash points at its step); a failed step
+  stops that menu's row and the game goes on without it. Menu code runs on the game thread
+  through `ExecuteInGameThread` (the character's tick does not run on the title screen).
+- Test: a fake pause menu; the second game connects by clicking the new row.
+
+## 0.3.40
+- Test-channel check: the first build installed by a game in test mode on its own (from the
+  pre-release v0.3.40-test). No other change.
+
+## 0.3.39
+- Bridge DLL 0.4.0; the bridge exe stays 0.3.10.
+- Test channel: pushes to the `test` branch that bump the mod version publish a GitHub
+  pre-release `v<version>-test` (`.github/workflows/prerelease.yml`, same files as a release).
+  Games with `"auto_update": "test"` now follow the newest release or pre-release and install it by
+  themselves; everyone else still gets only full releases (merges into main).
+- Test: Go test that the newest of a list of releases and pre-releases is picked (drafts never).
+
+## 0.3.38
+- Updater test mode: `"auto_update": "test"` in config.json checks GitHub every 90 s while the game
+  runs and, when a newer release appears, installs it and restarts the game through Steam by
+  itself, with no questions (for testing builds as soon as they are released). Normal players
+  keep the two Ctrl+F11 prompts. Mod only: the bridge DLL stays 0.3.0.
+- Test: game A runs in test mode against a fake release with no files; it must try to install
+  it and report the failure.
+
 ## 0.3.37
 - Bridge DLL 0.3.0; the bridge exe stays 0.3.10.
 - Updates from GitHub: at start the mod looks at the latest release of TuyauEtanche/LibrarianMP.

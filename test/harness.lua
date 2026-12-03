@@ -181,6 +181,31 @@ function RegisterHook(path, fn)
     local prev = hooks[path]
     hooks[path] = prev and function(...) prev(...); return fn(...) end or fn
 end
+-- Pause menu with the parts the Join Player row is made from (see the 0.3.37 menu dump).
+local function widget(name, f) return obj(name, f) end
+local pause_children, pause_spacer = {}, nil
+local pausew
+do
+    local qtext = widget("TextBlock_1")
+    local quit = widget("Button_QuitGame", { GetChildAt = function() return qtext end })
+    pausew = widget("WBP_PauseMenu_C /Engine/Transient.GI.WBP_PauseMenu_C_1", {
+        IsInViewport = function() return true end, MenuList = {}, resumed = false,
+        Button_QuitGame = quit, Spacer0 = widget("Spacer0"), WidgetTree = widget("WidgetTree"),
+        Resume = function(self) self.resumed = true end,
+    })
+    pausew.VerticalBox_168 = widget("VerticalBox_168", {
+        AddChildToVerticalBox = function(_, c) pause_children[#pause_children + 1] = c; return widget("Slot") end })
+end
+local loopfn
+function LoopAsync(ms, fn) loopfn = fn end
+function StaticConstructObject(cls, outer, name, a, b, c, d, template)
+    local o = widget(name)
+    o.SetText = function(self, t) self.label = t end
+    o.AddChild = function(self, ch) self.content = ch end
+    o.IsPressed = function(self) return self.pressed == true end
+    o.IsHovered = function() return true end
+    return o
+end
 local keybinds = {}
 function RegisterKeyBind(key, mods, fn) keybinds[key] = fn end
 function RegisterLoadMapPostHook() end
@@ -213,6 +238,7 @@ end
 function FindAllOf(n)
     if n == "BP_GrabbingBook_C" then return books end
     if n == "BookCaseBase" or n == "BP_BookCase_C" then return { case } end
+    if n == "WBP_PauseMenu_C" then return { pausew } end
 end
 os.execute = function(cmd)
     print("[harness] os.execute: " .. cmd)
@@ -246,7 +272,13 @@ local prev_av
 for f = 1, frames do
     local t = f / 30
     -- B connects the way a player does, with the key; A connects at start (autoconnect).
-    if role == "B" and f == 2 then keybinds[Key.F5]() end
+    -- B joins by clicking the Join Player row the mod adds to the pause menu: the row is added,
+    -- pressed and released, all at the first frame (as early as the old connect key).
+    if role == "B" and f == 1 and loopfn then
+        loopfn()
+        local b = pause_children[#pause_children]
+        if b then b.pressed = true; loopfn(); b.pressed = false; loopfn() end
+    end
     if role == "B" and f == 5 then keybinds[Key.F4]() end -- menu discovery must not fail with no widgets
     if role == "A" then
         pawn.loc.X = pawn.loc.X + 3          -- A walks
@@ -388,4 +420,12 @@ do
     local own = bdir and rd("Mods/LibrarianMP/save-backups/" .. bdir .. "/Map01/Save01/GameData.sav") or "none"
     print(("[harness %s] save sync: coop=%s size=%d slot=%s backup=%s opened=%s next=%s"):format(role, coop:sub(1, 7), #coop,
         rd(SAVES .. "/Map01/Save30/SlotData.sav"), own, table.concat(opened, ","), tostring(gi.NextLoadSlotInfo.SlotNum)))
+end
+
+if role == "B" then
+    local b = pause_children[#pause_children]
+    local sp = pause_children[#pause_children - 1]
+    print(("[harness B] join row children=%d button=%s text=%s label=%s resumed=%s menulist=%d"):format(#pause_children,
+        tostring(b and b.__name), tostring(b and b.content and b.content.__name), tostring(b and b.content and b.content.label),
+        tostring(pausew.resumed), #pausew.MenuList))
 end
