@@ -1,6 +1,6 @@
 # LibrarianMP — Project Brief
 
-Last updated: 2026-12-02
+Last updated: 2026-12-03
 
 ## How to use this brief
 
@@ -396,6 +396,10 @@ Each step ends with tests passing, a version bump and a CHANGELOG entry, so ever
 11. Steam Deck and Linux pass: Proton install, controller-only play, on-screen keyboard, 1280×800.
 12. Counters check, French text, polish.
     - Smooth movement from slow senders: positions are sent from the tick hook, so a player whose game runs at a low frame rate (a weak laptop, a Steam Deck saving battery, or an unfocused window, which Unreal throttles) looks choppy to everyone else. Send position updates at a steady rate where possible, and make the smoothing handle sparse updates gracefully (for example by extrapolating briefly instead of freezing, then easing back).
+13. Sign the bridge DLL. Windows' Smart App Control blocks unsigned DLLs it doesn't recognise, and every bridge version is a new file to it, so players with Smart App Control on get no networking (the mod still updates through the fallback updater, 0.3.51). TuyauEtanche keeps Smart App Control off on the test PC until this step.
+    - First choice: SignPath Foundation (free for open source). Needs an OSI licence for the repo (none yet), a "Code signing policy" section on the README with team roles and a privacy statement (the mod talks to the relay and GitHub), version info in the DLL (product name and version), a CI signing step with manual approval per release (sign main releases; test pre-releases can stay unsigned), and 2FA on GitHub and SignPath. SignPath decides on acceptance; ask before applying.
+    - Fallback: Microsoft Artifact Signing (paid, about USD 10 a month); check it accepts individual developers in Canada.
+    - Afterwards: test with Smart App Control on, and add a clear in-game message when the DLL is refused ("Windows blocked the network part of the mod").
 
 Build every UI step for controller and Proton from the start; step 11 is the final check, not the first time it runs there.
 
