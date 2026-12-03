@@ -180,9 +180,6 @@ end
 -- counters) only if the book is attached to it. And SetSimulate(false) on a book that isn't
 -- attached checks the navigation mesh under it: a book resting far above the floor (a top shelf)
 -- is sent back to its spawn point with "The book went past the boundaries of the map".
-function attach_book(b, case)
-    pcall(function() b.AttachedActor = case end)
-end
 function unattach_book(b)
     pcall(function() b.AttachedActor = nil end)
     local still; pcall(function() still = b.AttachedActor end)
@@ -194,7 +191,7 @@ function book_simulating(b)
     local sim; pcall(function() sim = b:IsSimulatePhysics() end)
     if type(sim) ~= "boolean" then
         local mesh = book_mesh(b)
-        if mesh then pcall(function() sim = mesh:IsSimulatingPhysics("None") end) end
+        if mesh then pcall(function() sim = mesh:IsSimulatingPhysics(FName("None")) end) end
     end
     if type(sim) ~= "boolean" then return nil end
     return sim
@@ -203,7 +200,7 @@ end
 --- Take a book over so we can move it (someone else carries or throws it), in the game's order:
 --- stop physics if it falls (which rests it), then show the actor and hide its floor copy. Then
 --- move it. A book at rest needs no SetSimulate(false), and for one off the floor (on a shelf it
---- was just taken from) that call would send it back to its spawn point (see attach_book).
+--- was just taken from) that call would send it back to its spawn point (see above).
 function freeze_and_move(b, loc, r)
     if book_simulating(b) ~= false then
         local ok = pcall(function() b:SetSimulate(false) end)
@@ -269,8 +266,12 @@ function detach_here(b)
     -- The game's own detach empties the slot and lowers the counters; then the book is loose here
     -- (as the game's DetachActor leaves it). (SetPlacingBookInfo can't empty a slot: the game
     -- ignores anything but a book there.)
+    local looking; pcall(function() looking = case.LookingIdx end)
     local ok = applying(function() case:BookDetached(b) end)
     unattach_book(b)
+    -- BookDetached also shows the bookcase's green slot preview, which only the local player's own
+    -- aim (Looking / EndLooking) hides again. Hide it now unless I'm aiming at this bookcase.
+    if type(looking) ~= "number" or looking < 0 then pcall(function() case:EndLooking() end) end
     if slot_book(case, idx) and full_name(slot_book(case, idx)) == full_name(b) then
         log("BookDetached left " .. short(full_name(b) or "?") .. " in its slot")
     end
@@ -278,123 +279,37 @@ function detach_here(b)
     return ok
 end
 
---- The game's verdict on a book it has just been told to shelve. Traced (0.3.27): InsertBook calls
---- the book's Correct(IsAbsCorrect) at once for the right bookcase, which sets NeedPlayCorrectEffect
---- and "Is Abs Correct"; the glow itself (timeline CorrectEffect: yellow for the right slot, faint
---- orange for the right bookcase in the wrong order) only starts when the shelving animation ends
---- (ToBookCase__FinishedFunc) and lasts 1 s, after which the game draws the book as its floor copy.
---- No Correct means a wrong bookcase: no glow.
---- Returns "abs", "near", "none", or nil if the flags can't be read.
-function placement_glow(b)
-    local need, abs
-    pcall(function() need = b.NeedPlayCorrectEffect end)
-    pcall(function() abs = b["Is Abs Correct"] end)
-    if type(need) ~= "boolean" then return nil end
-    if not need then return "none" end
-    return abs == true and "abs" or "near"
-end
-
-function glow_playing(b)
-    local on; pcall(function() on = b.CorrectEffect:IsPlaying() end)
-    return on
-end
-
---- Last resort: run the game's own end of the shelving animation, which starts the glow. Done
---- only if starting the glow's timeline didn't work; the book is put back if it moved.
-function finish_like_game(b, pose)
-    local ok, err = applying(function() b:ToBookCase__FinishedFunc() end)
-    local now = book_pose(b)
-    if pose and now and math.abs(now.X - pose.loc.X) + math.abs(now.Y - pose.loc.Y) + math.abs(now.Z - pose.loc.Z) > 5 then
-        freeze_and_move(b, pose.loc, pose.r)
-        trace("glow: the game's animation end moved " .. short(full_name(b)) .. " to " .. fmt3(now) .. ": put back")
-    end
-    return ok, err
-end
-
---- Start the game's placement glow on another player's book that the mod slid into its slot: the
---- game never ends its own shelving animation for it, so it never starts the glow. Skipped when
---- the game's animation did end (it started the glow itself) or for a wrong bookcase.
-function play_glow(b, sh)
-    local n = full_name(b) or ""
-    local g = sh.glow
-    if not cfg.shelve_glow or not valid(b) then return end
-    if (S.glowed[n] or -1) >= sh.t then trace("glow: the game's own animation ended on " .. short(n)); return true end
-    if g ~= "abs" and g ~= "near" then trace(("glow: none for %s (%s)"):format(short(n), tostring(g))); return false end
-    local loc, r = book_pose(b)
-    local pose = loc and { loc = loc, r = r }
-    local ok, err = pcall(function() b.CorrectEffect:PlayFromStart() end)
-    trace(("glow: %s on %s, CorrectEffect started%s"):format(g, short(n), ok and "" or (" failed: " .. tostring(err))))
+--- Shelve another player's book in my game with the game's own calls, so it does everything as
+--- for my own: the slide into the slot (MoveToBookCase, timeline ToBookCase), the book attached to
+--- its bookcase, the counters, the placement glow and then the floor copy. MoveToBookCase does
+--- nothing for a book my character doesn't hold, so the book is lent to my character for the
+--- call (MoveToBookCase clears OwningCharacter at once). If the slide still didn't start, the
+--- bookcase's SetPlacingBookInfo puts the book in its slot at once (what a save load does).
+function game_shelve(pawn, case, idx, b)
+    -- A verdict from an earlier shelving must not glow this one (InsertBook gives the new one).
+    pcall(function() b.NeedPlayCorrectEffect = false end)
+    pcall(function() b["Is Abs Correct"] = false end)
+    local ok, err = applying(function()
+        if valid(pawn) then b.OwningCharacter = pawn end
+        case:InsertBook(idx, b)
+    end)
     if not ok then
-        local ok2, err2 = finish_like_game(b, pose)
-        trace("glow: ran the game's animation end instead" .. (ok2 and "" or (", failed: " .. tostring(err2))))
-        return true
+        pcall(function() b.OwningCharacter = nil end)
+        log("InsertBook failed: " .. tostring(err))
+        return false
     end
-    S.glowcheck[n] = { b = b, t = S.clock, pose = pose }
+    if not cfg.shelve_glow then pcall(function() b.NeedPlayCorrectEffect = false end) end
+    local owner, attached
+    pcall(function() owner = b.OwningCharacter end)
+    pcall(function() attached = b.AttachedActor end)
+    if valid(owner) or not valid(attached) then
+        -- MoveToBookCase didn't take the book: don't leave it in my character's hands.
+        pcall(function() b.OwningCharacter = nil end)
+        applying(function() case:SetPlacingBookInfo(idx, b) end)
+        pcall(function() b:SetActorVisible(false) end)
+        trace("shelving: the game's slide did not start for " .. short(full_name(b) or "?") .. ", placed it in its slot")
+    end
     return true
-end
-
---- The end of a shelving the mod finished, as the game ends its own (ToBookCase__FinishedFunc):
---- the book stops ticking, and turns into its floor copy now, or when its glow ends (the glow's
---- own end does that). Without this an attached book stayed shown as a full actor.
-function shelving_rest(b, sh)
-    pcall(function() b:SetSimulate(false) end) -- attached: physics off, nothing else
-    pcall(function() b:SetActorTickEnabled(false) end)
-    if not play_glow(b, sh) then pcall(function() b:SetActorVisible(false) end) end
-    schedule_clear(sh)
-end
-
---- The game shows where a held book would go (a green preview book in the slot the player aims
---- at, "Looking"/"EndLooking" on the bookcase; also the matching-shelf and same-type highlights)
---- and clears it when the book is placed or put away. For a book another player places here that
---- never happens, and the green preview stayed on the shelf. After each such placement, switch
---- these off on the bookcase it went into and on the book, unless I hold a book myself (then they
---- are mine and right). Only those: switching them off on every bookcase and all 3,072 books made
---- the game update and hide each book's floor copy, a 0.3 s freeze each time, and a player shelving
---- a stack set it off every second (0.3.52 trace: the preview only ever showed on the bookcases
---- being filled, and no book's same-type highlight was ever switched on).
-function schedule_clear(sh)
-    S.clear_at = { S.clock + 0.3, S.clock + 1.5 }
-    S.clear_cases, S.clear_books = S.clear_cases or {}, S.clear_books or {}
-    if sh and valid(sh.case) then S.clear_cases[full_name(sh.case) or ""] = sh.case end
-    if sh and valid(sh.b) then S.clear_books[full_name(sh.b) or ""] = sh.b end
-end
-
-function clear_highlights(pawn, last)
-    if #bag_items(pawn) > 0 then return end
-    local nc, nb = 0, 0
-    for _, c in pairs(S.clear_cases or {}) do
-        if valid(c) then
-            pcall(function() c:EndLooking() end)
-            pcall(function() c:ToggleCorrectBookCaseEffect(false) end)
-            nc = nc + 1
-        end
-    end
-    for _, b in pairs(S.clear_books or {}) do
-        if valid(b) then
-            pcall(function() b:ToggleSameTypeEffect(false) end)
-            nb = nb + 1
-        end
-    end
-    if last then S.clear_cases, S.clear_books = nil, nil end
-    trace(("cleared placement highlights on %d bookcases, %d books"):format(nc, nb))
-end
-
---- 0.2 s after starting a glow, check its timeline runs; if not, try the game's animation end.
-function glow_tick()
-    for n, c in pairs(S.glowcheck) do
-        if not valid(c.b) then S.glowcheck[n] = nil
-        elseif S.clock - c.t > 0.2 then
-            S.glowcheck[n] = nil
-            local on = glow_playing(c.b)
-            if on == false and (S.glowed[n] or -1) < c.t then
-                local ok, err = finish_like_game(c.b, c.pose)
-                trace(("glow: CorrectEffect not playing on %s, ran the game's animation end%s"):format(short(n),
-                    ok and "" or (" failed: " .. tostring(err))))
-            else
-                trace(("glow: CorrectEffect playing on %s: %s"):format(short(n), tostring(on)))
-            end
-        end
-    end
 end
 
 function pick_book(m)
@@ -523,34 +438,17 @@ function apply_book(pawn, m)
         local case = cases_by_name(false)[m.case]
         if not valid(case) then case = cases_by_name(true)[m.case] end
         local here = valid(case) and slot_book(case, m.idx)
-        if here and full_name(here) == full_name(b) then set_book_hidden(b, false); attach_book(b, case); return end
+        if here and full_name(here) == full_name(b) then set_book_hidden(b, false); return end
         set_book_hidden(b, false)
         local inserted = false
         if valid(case) and not here then
             detach_here(b)
-            -- Start the flight from the shelf's front so it doesn't cross the library. A book shown
-            -- flying here (a spell's flight, streamed) goes on from where it is now, without a hop.
+            -- The flight starts where the shelver held it. A book shown flying here (a spell's
+            -- flight, streamed) goes on from where it is now, without a hop.
             if was_flying and book_pose(b) then freeze_and_move(b, nil)
             elseif m.x then freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 }) end
-            -- InsertBook starts the game's shelving animation (MoveToBookCase, timeline ToBookCase).
-            -- For a book that wasn't grabbed here the timeline may never run (seen in a trace: the
-            -- book stayed in mid-air), so make sure the book ticks, and shelve_tick checks on it.
-            pcall(function() b:SetActorTickEnabled(true) end)
-            pcall(function() b.ToBookCase:SetComponentTickEnabled(true) end)
-            local sh = { b = b, t = S.clock, from = book_pose(b), now = was_flying, case = case }
-            S.shelving[bname] = sh
-            -- Clear the game's verdict from an earlier shelving so a stale one can't glow this one.
-            pcall(function() b.NeedPlayCorrectEffect = false end)
-            pcall(function() b["Is Abs Correct"] = false end)
-            local ok, err = applying(function() case:InsertBook(m.idx, b) end)
-            inserted = ok
-            if not ok then log("InsertBook failed: " .. tostring(err)); S.shelving[bname] = nil
-            else
-                -- InsertBook leaves another player's book unattached here (see attach_book).
-                attach_book(b, case)
-                sh.glow = placement_glow(b)
-                trace(("shelving %s for #%s: glow %s"):format(short(bname), tostring(m.from), tostring(sh.glow)))
-            end
+            inserted = game_shelve(pawn, case, m.idx, b)
+            trace(("shelving %s for #%s through the game: %s"):format(short(bname), tostring(m.from), tostring(inserted)))
         end
         if not inserted and m.x then
             freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 })
@@ -580,63 +478,6 @@ function apply_book(pawn, m)
         freeze_and_move(b, { X = loc.X, Y = loc.Y, Z = loc.Z + (close and 1 or 8) }, r)
         local ok = pcall(function() b:SetSimulate(true) end)
         if ok then S.landing[bname] = { b = b, t = S.clock, loc = loc, r = r } else settle_here(b) end
-    end
-end
-
---- Others' books going into a slot. The game's shelving animation can't be relied on for a book
---- that wasn't grabbed here: in traces it either never started, or (when its timeline was
---- restarted) it flew the book to the map origin, because the animation's start and end are
---- set up by the grab. So: if the book hasn't moved after 0.3 s, slide it into the slot
---- ourselves (to the slot transform the game's MoveToBookCase was given); and whatever moved it,
---- once 0.8 s have passed make sure it rests in that slot, not elsewhere.
-function shelve_tick()
-    for n, sh in pairs(S.shelving) do
-        local b = sh.b
-        local now, nowr
-        if valid(b) then now, nowr = book_pose(b) end
-        local age = S.clock - sh.t
-        if not valid(b) or age > 5 or not sh.target then
-            if age > 1 or not valid(b) then S.shelving[n] = nil end
-        elseif sh.anim then
-            local u = math.min(1, (S.clock - sh.anim) / 0.5)
-            local e = u * u * (3 - 2 * u)
-            local a, t = sh.from, sh.target
-            local p, y, r = slerp_rot(sh.fromr.Pitch, sh.fromr.Yaw, sh.fromr.Roll, t.P, t.Yw, t.R, e)
-            pcall(function() set_book_pose(b, { X = lerp(a.X, t.X, e), Y = lerp(a.Y, t.Y, e), Z = lerp(a.Z, t.Z, e) },
-                { Pitch = p, Yaw = y, Roll = r }) end)
-            keep_shown(b)
-            if u >= 1 then
-                S.shelving[n] = nil
-                -- At rest in the slot, as the game ends it. Show it first: the game may have swapped
-                -- it for its floor copy mid-slide, and the copy must be placed from the slot (it
-                -- then stayed short of the shelf).
-                pcall(function() b:SetActorVisible(true) end)
-                trace("shelving done by the mod: " .. short(n))
-                shelving_rest(b, sh)
-            end
-        else
-            local t = sh.target
-            local moved = now and sh.from and math.abs(now.X - sh.from.X) + math.abs(now.Y - sh.from.Y) + math.abs(now.Z - sh.from.Z) > 1
-            -- (A book that was flying here is already ours to move: no wait for the game's animation.)
-            if not moved and (age > 0.3 or sh.now) then
-                sh.from = now or sh.from
-                sh.fromr = nowr or { Pitch = t.P, Yaw = t.Yw, Roll = t.R }
-                sh.anim = S.clock
-                trace("shelving: the game's animation did not start for " .. short(n) .. ", sliding it in")
-            elseif moved and age > 0.8 then
-                S.shelving[n] = nil
-                local off = not now or math.abs(now.X - t.X) + math.abs(now.Y - t.Y) + math.abs(now.Z - t.Z) > 5
-                if off then
-                    freeze_and_move(b, { X = t.X, Y = t.Y, Z = t.Z }, { Pitch = t.P, Yaw = t.Yw, Roll = t.R })
-                    trace(("shelving: %s ended at %s, not in its slot: moved it there"):format(short(n), now and fmt3(now) or "?"))
-                    shelving_rest(b, sh)
-                else
-                    trace("shelving: the game's animation put " .. short(n) .. " in its slot")
-                    play_glow(b, sh) -- no-op if the game's own animation end played it
-                    schedule_clear(sh)
-                end
-            end
-        end
     end
 end
 

@@ -31,8 +31,10 @@ Things learned the hard way:
 - Book identity: `ItemInfo.AssetIdx` + `ItemInfo.Chapter` (`book:<aidx>|<chapter>`); actor name
   suffix disambiguates duplicates. Bookcases are level-placed, so their full names match on every
   machine. `PlacingBookInfo` is the slot array (0-based slot index in game calls).
-- A book's `AttachedActor` is its bookcase. `InsertBook` sets it only for a book the local player
-  holds, so after applying another player's shelving the mod sets it (`attach_book`). Call
+- A book's `AttachedActor` is its bookcase. `InsertBook`'s `MoveToBookCase` (slide, attachment,
+  glow, floor copy) runs only for a book the local character owns (`OwningCharacter`), so
+  `game_shelve` lends the book to the local pawn for the `InsertBook` call (0.3.57). Prefer the
+  game's own functions to copies of their effects in Lua: they are cheaper and stay correct. Call
   `SetSimulate(false)` only on a falling book: on a loose book off the floor (a top shelf) the game
   sends the book back to its spawn point ("went past the boundaries of the map"). How the game's books
   and bookcases behave: docs/game-notes.md (0.3.56; never commit decompiled Blueprints).

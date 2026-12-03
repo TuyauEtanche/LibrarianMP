@@ -57,13 +57,18 @@ developer's code and stay out of this repo. `docs/game-classes.txt` lists the cl
 
 ## What this means for the mod
 
-- After applying another player's shelving with `InsertBook`, set the book's `AttachedActor` to the
-  bookcase (0.3.56). Without it:
+- To apply another player's shelving, set the book's `OwningCharacter` to the local pawn just
+  before `InsertBook` (0.3.57). `MoveToBookCase` then does the whole shelving as for the player's
+  own book: slide, attachment, glow and floor copy. (0.3.56 set `AttachedActor` itself and slid the
+  book by hand.) Before 0.3.56 the book was left unattached. Without it:
   - Putting the book to rest on a high shelf sent it back to its spawn point.
   - Grabbing it later skipped `BookDetached`, so the slot kept the book and the counters didn't go
     down.
 - Call `SetSimulate(false)` only on a book that is falling. On a loose book at rest it is useless,
   and off the floor it sends the book back to its spawn point.
+- `BookDetached` shows the bookcase's slot preview (`PreviewBookLocation`). Only `Interact` and
+  `EndLooking` hide it again. After applying another player's detach, call `EndLooking` unless the
+  local player is aiming at that bookcase (`LookingIdx >= 0`).
 - When another player shelves a book that is also in your hands, `InsertBook` takes it out of your
   bag but leaves it drawn in your hands, which leaves a gap in the stack. Two players holding the
   same book is the plan's "Conflicts" item.

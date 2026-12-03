@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.3.57
+Mod 0.3.57 (bridge DLL unchanged at 0.9.1, relay at 0.3.0). First step of relying on the game's own
+code instead of the mod's copies of it, for performance.
+- A book another player shelves now runs the game's own shelving, exactly as for your own books:
+  - the game's slide into the slot;
+  - the book attached to its bookcase;
+  - the counters;
+  - the yellow or orange glow;
+  - then the floor copy.
+
+  The game animates only books your character holds, so the mod lends the book to your character
+  for that one call (the game takes it back at once). If the game still doesn't start the slide,
+  the bookcase puts the book straight into its slot, as when a save loads.
+- Removed the mod's own copy of all that:
+  - the slide it moved by hand every frame;
+  - the glow it started and checked;
+  - its call to the game's end of shelving;
+  - the hooks on `MoveToBookCase` and `ToBookCase__FinishedFunc`.
+- The green slot preview that stayed on a shelf after another player took a book from it: the
+  bookcase shows it whenever a book leaves a slot. The mod now hides it right away on that one
+  bookcase, unless you're aiming at it. This replaces two delayed passes that switched highlights
+  off on every bookcase and book involved.
+- Book traces show each book's bookcase (`case=`) and whether a character holds it (`owner=`).
+- Test: the harness's bookcase slides only books the local character holds, as the game does. Each
+  sim asserts that others' shelvings use the game's slide and never the fallback, and that the
+  preview is hidden.
+
 ## 0.3.56
 Mod 0.3.56 (bridge DLL unchanged at 0.9.1, relay at 0.3.0). From a study of the game's own book
 and bookcase code (notes in `docs/game-notes.md`).

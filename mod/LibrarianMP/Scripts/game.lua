@@ -168,17 +168,9 @@ function tick(pawn, dt)
     if next(S.flying) then pcall(move_flying) end
     if next(S.carried) then pcall(move_carried) end
     if next(S.landing) then pcall(land_tick) end
-    if next(S.shelving) then pcall(shelve_tick) end
     -- The shelf-slot table (books.lua): built once 5 s into a level, then one bookcase re-read every 0.25 s.
     if not S.slot_of and S.world_t and S.clock - S.world_t > 5 then pcall(slot_index) end
     if S.slot_of and S.clock - (S.slot_scan_t or -1e9) >= 0.25 then S.slot_scan_t = S.clock; pcall(slot_refresh_tick) end
-    if next(S.glowcheck) then pcall(glow_tick) end
-    if S.clear_at and S.clock >= S.clear_at[1] then
-        table.remove(S.clear_at, 1)
-        local last = #S.clear_at == 0
-        if last then S.clear_at = nil end
-        pcall(clear_highlights, pawn, last)
-    end
 
     -- The bookcase blueprint loads with the library map; hook it from outside this tick.
     if not shelf_hooked and not shelf_hook_asked and valid(StaticFindObject(CASE_BP)) then
@@ -227,10 +219,7 @@ end
 -- change, so the per-tick check missed it). This hook runs after the game's call and shows the
 -- book again at once.
 function moved_by_us(name)
-    if S.flying[name] then return true end
-    local sh = S.shelving[name]
-    if sh and sh.anim then return true end
-    return S.carried[name] ~= nil
+    return S.flying[name] ~= nil or S.carried[name] ~= nil
 end
 hook_visible = function()
     if vis_hooked or not valid(StaticFindObject(BOOK_BP)) then return end
@@ -248,25 +237,6 @@ hook_visible = function()
     end)
     vis_hooked = ok
     log(ok and "hooked book SetActorVisible" or ("could not hook SetActorVisible: " .. tostring(err)))
-    pcall(function()
-        RegisterHook(BOOK_BP .. ":ToBookCase__FinishedFunc", function(self)
-            local b; pcall(function() b = self:get() end)
-            if valid(b) then S.glowed[full_name(b) or ""] = S.clock end
-        end)
-    end)
-    pcall(function()
-        RegisterHook(BOOK_BP .. ":MoveToBookCase", function(self, TargetTransform)
-            local b; pcall(function() b = self:get() end)
-            local sh = valid(b) and S.shelving[full_name(b) or ""]
-            if not sh then return end
-            pcall(function()
-                local tf = TargetTransform:get()
-                local l, q = tf.Translation, tf.Rotation
-                local p, y, r = quat_to_rot({ q.X, q.Y, q.Z, q.W })
-                sh.target = { X = l.X, Y = l.Y, Z = l.Z, P = p, Yw = y, R = r }
-            end)
-        end)
-    end)
     -- A spell (Auto-Shelving) flying one of my books to a shelf.
     pcall(function()
         RegisterHook(BOOK_BP .. ":MoveToCaseWithSkill", function(self)

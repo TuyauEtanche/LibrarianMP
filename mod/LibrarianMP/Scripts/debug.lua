@@ -34,8 +34,12 @@ function book_state(b)
     local tick, tl
     pcall(function() tick = b:IsActorTickEnabled() end)
     pcall(function() tl = b.ToBookCase:IsPlaying() end)
-    return ("actor=%s mesh=%s hidden=%s ground=%s sim=%s simBP=%s coll=%s attach=%s tick=%s shelving=%s"):format(fmt3(aloc), fmt3(mloc),
-        tostring(hid), tostring(ground), tostring(sim), tostring(simbp), tostring(coll), tostring(attach), tostring(tick), tostring(tl))
+    local case, owner
+    pcall(function() case = valid(b.AttachedActor) and short(full_name(b.AttachedActor)) or "none" end)
+    pcall(function() owner = valid(b.OwningCharacter) and "yes" or "no" end)
+    return ("actor=%s mesh=%s hidden=%s ground=%s sim=%s simBP=%s coll=%s attach=%s tick=%s shelving=%s case=%s owner=%s"):format(fmt3(aloc), fmt3(mloc),
+        tostring(hid), tostring(ground), tostring(sim), tostring(simbp), tostring(coll), tostring(attach), tostring(tick), tostring(tl),
+        tostring(case), tostring(owner))
 end
 function trace_start(pawn)
     -- Keep the log from growing without end when tracing is always on: start a fresh one past 5 MB.

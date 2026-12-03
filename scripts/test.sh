@@ -110,7 +110,12 @@ sim() {
   line=$(grep "harness B\] t=3.3s" "$W/B.out" || true); echo "$line"
   case "$line" in *"hidden=false carried=true floorcopy=false"*) ;; *) fail=1 ;; esac
   line=$(grep "harness B\] shelved by A" "$W/B.out" || true); echo "$line"
-  case "$line" in *"loc=900,10,702 copy=900,10,702 swapped=true"*) ;; *) fail=1 ;; esac
+  case "$line" in *"loc=900,10,702 copy=900,10,702 game slides="[3-9]*) ;; *) fail=1 ;; esac
+  # Others' shelvings run the game's own slide into the slot (the book is lent to the local
+  # character for MoveToBookCase, 0.3.57): never the fallback that drops it into the slot.
+  for r in A B; do
+    grep -q "the game's slide did not start" "$W/$r/LibrarianMP-trace.log" 2>/dev/null && { echo "$r: a shelving fell back to dropping the book in its slot"; fail=1; }
+  done
   line=$(grep "harness B\] midair" "$W/B.out" || true); echo "$line"
   case "$line" in *"copies=0"*) ;; *) fail=1 ;; esac
   line=$(grep "harness B\] avatar steps" "$W/B.out" || true); echo "$line"

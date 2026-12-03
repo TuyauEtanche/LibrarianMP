@@ -80,7 +80,8 @@ for i = 1, 5 do
             if h then h({ get = function() return self end }, { get = function() return abs end }) end
         end,
         ToBookCase__FinishedFunc = function(self)
-            if self.NeedPlayCorrectEffect then self.CorrectEffect:PlayFromStart() end
+            self.coll = true
+            if self.NeedPlayCorrectEffect then self.CorrectEffect:PlayFromStart() else self:SetActorVisible(false) end
             local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:ToBookCase__FinishedFunc"]
             if h then h({ get = function() return self end }) end
         end,
@@ -107,30 +108,31 @@ case.InsertBook = function(self, idx, b)
     if hooks[CASE_HOOK] then
         hooks[CASE_HOOK]({ get = function() return self end }, { get = function() return idx end }, { get = function() return b end })
     end
+    -- As decompiled, in this order: MoveToBookCase, the slot, the counters, the verdict.
+    -- MoveToBookCase does nothing for a book the local player doesn't own (OwningCharacter); for
+    -- one it owns, it attaches it to the bookcase, clears the owner and slides it in over 0.5 s
+    -- (timeline ToBookCase), whose end plays the glow or shows the floor copy.
+    local owned = b.grabbed or (b.OwningCharacter ~= nil and b.OwningCharacter:IsValid())
+    if owned then
+        b.OwningCharacter = nil; b.AttachedActor = self; b.coll = false
+        b.tobc = { from = { X = b.loc.X, Y = b.loc.Y, Z = b.loc.Z }, to = { X = 900, Y = 10, Z = SLOT_Z + idx }, f = 0 }
+        if self == case then self.slides = (self.slides or 0) + 1 end
+    end
+    b.grabbed = false
     self.PlacingBookInfo[idx + 1] = b
     self.inserts = self.inserts + 1
     -- The game's verdict: here this case is book 2's, and slot 3 (idx 2) is its exact place.
     b.NeedPlayCorrectEffect = false
     b:Correct(idx == 2)
-    -- The game animates the book into the slot (MoveToBookCase). As seen in a trace, that
-    -- animation never ran for a book shelved on behalf of another player (one not grabbed here).
-    local mtb = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:MoveToBookCase"]
-    if mtb then
-        local tf = { Translation = { X = 900, Y = 10, Z = SLOT_Z + idx }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 } }
-        mtb({ get = function() return b end }, { get = function() return tf end })
-    end
-    -- A book grabbed here: the game's own animation ends with its placement glow.
-    -- MoveToBookCase does nothing for a book the local player doesn't hold: only a grabbed one is
-    -- attached to the bookcase (decompiled; the mod must attach the others itself).
-    if b.grabbed then b.AttachedActor = self; b.loc = { X = 900, Y = 10, Z = SLOT_Z + idx }; b.aloc = b.loc; b:ToBookCase__FinishedFunc() end
-    b.grabbed = false
 end
 case.BookDetached = function(self, b)
+    self.preview = true -- as decompiled: BookDetached shows the green slot preview
     self.taken = (self.taken or 0) + 1 -- the game lowers its counters here (GameManager:BookTaken)
     for i, x in ipairs(self.PlacingBookInfo) do if x == b then self.PlacingBookInfo[i] = empty end end
 end
 -- Placement previews: the game's Looking shows a green preview; only EndLooking clears it.
-case.EndLooking = function(self) self.ended = (self.ended or 0) + 1 end
+case.EndLooking = function(self) self.ended = (self.ended or 0) + 1; self.preview = false end
+case.LookingIdx = -1
 case.ToggleCorrectBookCaseEffect = function() end
 -- As decompiled: it ignores anything but a book (a nil does nothing), and attaches the book.
 case.SetPlacingBookInfo = function(self, idx, b)
@@ -376,7 +378,6 @@ local self_w = { get = function() return pawn end }
 local dt_w = { get = function() return 1 / 30 end }
 local frames = math.floor(secs * 30)
 local fall_z, fall_seen = {}, 0      -- B: heights book 3 is shown at while A's copy falls
-local midslide_swap = false
 local glow_copy, shelved_by_a -- book 2 shelved by A, as B sees it
 local midair_copy = 0                  -- B: swaps that left book 3's floor copy showing mid-flight
 local SKILL_HOOK = "/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:MoveToCaseWithSkill"
@@ -507,20 +508,23 @@ for f = 1, frames do
         end
     end
     if role == "B" then
-        -- The game swaps the book near the crosshair for its floor copy, here once mid-slide.
-        if not midslide_swap and f > 120 and f < 166 and books[2].loc.X > 420 and books[2].loc.X < 880 then
-            -- As traced: this swap shows the floor copy but leaves bHidden false.
-            midslide_swap = true; local bk = books[2]
-            bk.copyloc = { X = bk.loc.X, Y = bk.loc.Y, Z = bk.loc.Z }; bk.copy = true
-            local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:SetActorVisible"]
-            if h then h({ get = function() return bk end }, { get = function() return false end }) end
-        end
         -- (Printed at the end: the floor copy is placed when the placement glow ends, after 1 s.)
         if f == 168 then shelved_by_a = ("book2 loc=%d,%d,%d"):format(books[2].loc.X, books[2].loc.Y, books[2].loc.Z) end
         if f == 170 then grab_book(books[2]); bag.Items = { books[2] } end  -- B takes it off the shelf
-        if f == 220 then bag.Items = {}; case:InsertBook(0, books[2]) end          -- and shelves it in slot 1
+        -- and shelves it in slot 1 (through the bookcase's Interact, which hides its preview first)
+        if f == 220 then bag.Items = {}; case.preview = false; case:InsertBook(0, books[2]) end
     end
     if f == 200 then print(("[harness %s] t=6.7s book2 hidden=%s slot3=%s"):format(role, tostring(books[2].hidden), tostring(case.PlacingBookInfo[3] == books[2]))) end
+    -- The game's slide into a slot (ToBookCase, 0.5 s), then its end.
+    for _, bk in ipairs(books) do
+        local t = bk.tobc
+        if t then
+            t.f = t.f + 1
+            local u = math.min(1, t.f / 15)
+            bk.loc = { X = lerp(t.from.X, t.to.X, u), Y = lerp(t.from.Y, t.to.Y, u), Z = lerp(t.from.Z, t.to.Z, u) }; bk.aloc = bk.loc
+            if u >= 1 then bk.tobc = nil; bk:ToBookCase__FinishedFunc() end
+        end
+    end
     -- The placement glow lasts 1 s; its end turns the book into its floor copy (CorrectEffect's end).
     for _, bk in ipairs(books) do
         if bk.glowf then
@@ -613,7 +617,7 @@ if STACK then
         print(("[harness B] stack shown in A's hands=%d heights=%d"):format(shown, nz))
     end
 end
-print(("[harness %s] preview cleared=%s"):format(role, tostring((case.ended or 0) > 0)))
+print(("[harness %s] preview cleared=%s"):format(role, tostring(not case.preview)))
 do
     local n, names = 0, {}
     for k in pairs(same_type_off) do n = n + 1; names[#names + 1] = k:match("([^.]+)$") end
@@ -626,7 +630,7 @@ if not STACK then
 end
 print(("[harness %s] placement glows on book2=%s"):format(role, table.concat(books[2].glows, ",")))
 if role == "B" then
-    print(("[harness B] shelved by A: %s copy=%s swapped=%s"):format(shelved_by_a or "?", glow_copy or "none", tostring(midslide_swap)))
+    print(("[harness B] shelved by A: %s copy=%s game slides=%d"):format(shelved_by_a or "?", glow_copy or "none", case.slides or 0))
 end
 print(("[harness %s] map boundary resets=%d, taken off shelves=%d"):format(role, map_resets, case.taken or 0))
 print(("[harness %s] book2 hidden=%s loc=%d,%d,%d slot1=%s slot3=%s inserts=%d"):format(role, tostring(books[2].hidden),

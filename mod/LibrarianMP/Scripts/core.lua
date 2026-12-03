@@ -29,9 +29,6 @@ S = {
     just_shelved = {},   -- book full name -> clock when my shelve hook reported it
     skill = {},          -- book full name -> clock: my book sent to a shelf by a spell (Auto-Shelving)
     shelve_queue = {},   -- book full name -> { m=, t=, b= }: my shelvings, sent a moment later (see flush_shelves)
-    shelving = {},       -- book full name -> { b=, t=, from=, target=, glow= }: others' books animating into a slot
-    glowed = {},         -- book full name -> clock the game's own shelving animation last ended on it
-    glowcheck = {},      -- book full name -> { b=, t=, pose=, tried= }: glows the mod started, checked once
     landing = {},        -- book full name -> { b=, t= }: others' books finishing their landing under physics
     carried = {},        -- book full name -> { b=, name=, from=, tr= }: books others hold, shown in their hands
     carry_last = {},     -- peer id -> book full name: the book they picked up last (shown when none is streamed)
