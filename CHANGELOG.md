@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.44
+- Restart check: the first update installed and restarted by 0.3.43's new helper (DLL 0.6.0).
+  No other change.
+
 ## 0.3.43
 - Bridge DLL 0.6.0; the bridge exe stays 0.3.10.
 - Fix: the updater's restart left Steam showing the game as running and never started it
