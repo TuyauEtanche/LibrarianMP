@@ -28,6 +28,12 @@ DEFAULTS = {
     trace = false,           -- dev_mode: write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it)
     auto_update = true,      -- look for a newer release on GitHub at start and offer it (Ctrl+F11);
                              -- "test": look every 90 s and install + restart with no questions
+    route = "auto",          -- how to reach the host: "auto" (Steam first, the relay when Steam fails),
+                             -- "steam" (prefer Steam: go back to it whenever it works) or "relay" (relay only)
+    allow_relay = true,      -- host: let players use the relay route (false: Steam only)
+    max_players = 4,         -- host: players in the session, 2 to 8
+    lobby_name = "",         -- host: the name in the relay's lobby list ("" = "<name>'s Library")
+    lobby_password = "",     -- host: players who join through the relay must give it ("" = none)
     save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
     coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into
 }

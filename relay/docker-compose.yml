@@ -1,10 +1,21 @@
 services:
   librarian-mp-relay:
-    build: .
+    # Published by the "Relay image" workflow. To build it yourself instead, replace this line
+    # with `build: .`.
+    image: ghcr.io/tuyauetanche/librarianmp-relay:latest
     container_name: librarian-mp-relay
     restart: unless-stopped
+    env_file: .env          # copy .env.example to .env; only LMP_PASSWORD is required
     ports:
-      - "7777:7777"
-    environment:
-      # Set in .env (see .env.example). Every player's config.json needs the same password.
-      LMP_PASSWORD: "${LMP_PASSWORD:?set LMP_PASSWORD in .env}"
+      - "7777:7777"                 # game port (LMP_ADDR)
+      - "127.0.0.1:8080:8080"       # /healthz and /status, this machine only (LMP_HEALTH_ADDR)
+    healthcheck:
+      test: ["CMD", "/relay", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    # For TLS without a proxy, put the certificate and key in ./certs, set LMP_TLS_CERT and
+    # LMP_TLS_KEY in .env to /certs/<file>, and uncomment:
+    # volumes:
+    #   - ./certs:/certs:ro

@@ -12,7 +12,7 @@
 #   LibrarianMP-<ver>-Install-with-UE4SS.zip  the same plus UE4SS 3.0.1, extracted into the game folder
 #                                             (only when <ue4ss-dir> is given: a folder holding UE4SS's
 #                                             dwmapi.dll, UE4SS.dll and LICENSE)
-#   LibrarianMP-Ghost-Tools.zip               tools/ghost (local relay and Ghost)
+#   LibrarianMP-Ghost-Tools.zip               tools/ghost (Ghost, and the relay as relay.exe for a local relay)
 #   SHA256SUMS.txt                            checksums of the files above (the mod's updater checks
 #                                             the Mod.zip against it)
 # and prints VERSION=, NET_VERSION=, RELAY_VERSION= lines for the workflow.
@@ -24,7 +24,7 @@ mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 
 VERSION=$(sed -n 's/^local VERSION = "\(.*\)"/\1/p' mod/LibrarianMP/Scripts/main.lua)
 NVER=$(sed -n 's/^\tNetVersion *= "\([^"]*\)".*/\1/p' bridge/main.go)
-RVER=$(sed -n 's/^\tVersion *= "\(.*\)"/\1/p' relay/main.go)
+RVER=$(sed -n 's/^\tVersion *= "\(.*\)"/\1/p' relay/server.go)
 [ -n "$VERSION" ] && [ -n "$NVER" ] && [ -n "$RVER" ] || { echo "could not read the versions" >&2; exit 1; }
 
 # Notes: the "## <version>" section of CHANGELOG.md, without its heading.
@@ -68,7 +68,8 @@ cp mod/LibrarianMP/ipc/.keep "$M/ipc/"
 : > "$M/enabled.txt"
 rm -f "$OUT/LibrarianMP-$VERSION-Mod.zip" "$OUT/LibrarianMP-Ghost-Tools.zip"
 (cd "$STAGE" && zip -qr "$OUT/LibrarianMP-$VERSION-Mod.zip" Mods)
-(cd tools && zip -qr "$OUT/LibrarianMP-Ghost-Tools.zip" ghost)
+mkdir -p "$STAGE/tools" && cp -r tools/ghost "$STAGE/tools/ghost" && cp "$OUT/LibrarianMP-Relay-$RVER-windows-amd64.exe" "$STAGE/tools/ghost/relay.exe"
+(cd "$STAGE/tools" && zip -qr "$OUT/LibrarianMP-Ghost-Tools.zip" ghost)
 
 if [ -n "$UE4SS" ]; then
   for f in dwmapi.dll UE4SS.dll LICENSE; do

@@ -60,9 +60,30 @@ Things learned the hard way:
 - Steam is called through `syscall.LazyDLL` on the game's
   `Engine/Binaries/ThirdParty/Steamworks/Steamv157/Win64/steam_api64.dll` (SDK 1.57 flat API:
   `SteamUser_v021`, `SteamFriends_v017`, `SteamMatchmaking_v009`, `SteamNetworkingMessages_SteamAPI_v002`).
-- The bridge runs `runRoom` (room.go): one bridge hosts the hub; Steam friends reach it by lobby,
-  relay players by the host's `lmphost` announcement and `tun` messages through the relay.
-  `"mode": "relay"` (dev_mode) runs `runRelay` alone.
+- The bridge runs `runRoom` (room.go): one bridge hosts the hub. Players join through the relay's
+  lobby list (`join_req`, brokered by the host: `join_ask`/`join_ans`/`join_peer`) or, as Steam
+  friends, through the Steam lobby. Every player link is sequenced (`link.go`: numbered frames, acks,
+  unacked buffer, `lo`/`lk` open and switch with each side's received count), so it moves between
+  Steam and the relay with no loss. Auto = Steam first, relay after 5 s, back on failure; `route`
+  `steam`/`relay` and host `allow_relay` come from config or Lua's `net_set`.
+- Link rules that keep it correct (each found by `link_chaos_test.go`; keep those tests passing):
+  only the next sequence number is delivered; a side that gets `lo` on another route answers `lk`
+  but keeps sending on the old route until a line arrives on the new one (a one-way route cannot
+  take the link away); unacked lines are sent again after 1.5 s without progress (a lost tail with
+  nothing after it); a peer that still needs lines dropped from a full buffer breaks the link
+  (`gap`) instead of asking forever; "prefer Steam" goes back to Steam only after Steam answered probes for 30 s without a break.
+- Relay restart: `_down` forgets every relay id (the relay numbers from 1 again). The player asks the
+  host's new lobby (found by the host's Steam id) to take it back, gets a new token and sends it as
+  `lo` `res` (`reg` when Steam carries the traffic: record only, no switch); the host admits it in
+  `hostOpen` (`mem.tok` becomes the new token so a repeat is accepted). Grace: 90 s (`relayGrace`).
+- Every `lo` reaching the host goes through `hostOpen` (room.go), members' too: `res` continues a
+  session, a repeat of the first open (same token, or a Steam friend with nothing received yet)
+  goes to the link, anything else from a known player is a restart (fresh session).
+- The host enforces the relay's one-time token (`admit.go`): a relay-brokered player's first `lo`
+  must carry it, from the announced Steam ID (Steam) or relay id (relay). Unknown tokens are ignored
+  so the player retries (the token can arrive after the first `lo`). Tokenless Steam opens are
+  accepted only from members of the host's Steam lobby; others are ignored (Steam may deliver the
+  `lo` before the host sees the join), so a stranger's messages never reach the hub.
 - The updater (bridge/update.go, DLL only) installs `LibrarianMP-<ver>-Mod.zip` from the latest
   GitHub release, checked against the release's `SHA256SUMS.txt`: keep those asset names and the
   zip's `Mods/LibrarianMP/` layout in scripts/release-assets.sh. It never writes config.json, ipc/,
@@ -78,6 +99,16 @@ Things learned the hard way:
 - `go vet` on Windows reports "possible misuse of unsafe.Pointer" for reads of Steam-owned memory;
   expected.
 
+## Relay
+- `relay/` is a lobby coordinator (relay 0.3.0, protocol 2; `coord.go` documents the messages at
+  its top). The relay's own version is `Version` in `relay/server.go`: bump it with any relay
+  change (the "Relay image" workflow tags the Docker image with it). Relay changes ship by
+  redeploying the relay, not through the mod updater.
+- The old room protocol is gone (`legacy.go` deleted in 0.3.47): a hello without `proto` is refused
+  as `relay_version`. Redeploy the relay only after players run mod 0.3.47 or later.
+- `LMP_PASSWORD` is required. Never log message contents or lobby passwords. Relay tests:
+  `cd relay && go test ./...` (also run by `scripts/test.sh`).
+
 ## Shipping
 - Push finished, tested work straight to the `test` branch (fetch it and merge/rebase onto it
   first; bump `VERSION` in main.lua and add a CHANGELOG section). Each new version there publishes
@@ -85,9 +116,16 @@ Things learned the hard way:
   (`"auto_update": "test"`). The owner merges `test` into `main` for full releases.
 
 ## Testing
-- `scripts/test.sh`: Go tests and two fake games (test/harness.lua) through a local relay, once in
-  relay mode and once in both mode, each under `lua5.4` with the bridge in-process (the DLL built as
-  a Linux .so). Both connect when their level loads; the harness waits until they see each other
+- `scripts/test.sh`: Go tests and two fake games (test/harness.lua) through a local relay in six
+  sims: `relay` (no Steam), `steam` (fake Steam, friends visible), `token` (friends hidden: relay-
+  brokered, Steam route, token enforced) and `switch` (token plus route flips and a Steam outage,
+  asserting no lost lines), `restart` and `restart-steam` (the relay is stopped for 3 s mid-play,
+  the player on the relay / on Steam: nobody may be dropped), each under `lua5.4` with the bridge in-process (the DLL built as a
+  Linux .so; `steam_fake.go` fakes Steam through a shared folder, env `LMP_FAKE_STEAM*`).
+  Route/outage hooks (`net_set`, `LMP_TEST_ROUTES_*`, `LMP_TEST_OUTAGE`, both on B's frames) work
+  under `dev_mode` only. A flaky sim is a bug until shown otherwise: loop it (`SIMS="steam steam ..."`
+  with `KEEP=1`) and read both bridge.log files; 0.3.48 found two real races that way.
+  Ghost (`tools/ghost`) is a real-relay client for manual runs. Both connect when their level loads; the harness waits until they see each other
   before its script starts, and paces frames on real time through the DLL's `now`/`sleep` (never
   busy-wait on `os.clock`: it counts CPU time, which the bridge's threads push ahead). Steam can
   only be tested on Windows with Steam running.

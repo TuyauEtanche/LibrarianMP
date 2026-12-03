@@ -17,7 +17,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/tls"
 	"encoding/json"
@@ -33,7 +32,7 @@ import (
 )
 
 const (
-	NetVersion  = "0.7.0" // the DLL (main.lua NET_VERSION)
+	NetVersion  = "0.8.2" // the DLL (main.lua NET_VERSION)
 	rotateBytes = 1 << 20
 )
 
@@ -43,6 +42,7 @@ type endpoint struct {
 }
 
 type config struct {
+	modVer     string     // the mod's version (ipc/mod_version.txt), not from config.json
 	Mode       string     `json:"mode"`        // dev_mode only: "relay" skips Steam; otherwise Steam and the relay at once
 	SteamHost  string     `json:"steam_host"`  // dev_mode only: "auto" (default), "host" or "join"
 	SteamAppID uint32     `json:"steam_appid"` // 0 = detect
@@ -53,6 +53,12 @@ type config struct {
 	Room       string     `json:"room"`
 	Name       string     `json:"name"`
 	HostAfter  float64    `json:"host_after"` // dev_mode only: seconds to look for a session before hosting (0 = 6-9 s)
+
+	Route         string `json:"route"`          // "auto" (default), "steam" (prefer Steam) or "relay" (relay only)
+	AllowRelay    *bool  `json:"allow_relay"`    // host: let players use the relay route (default true)
+	MaxPlayers    int    `json:"max_players"`    // host: 2 to 8 (default 4)
+	LobbyName     string `json:"lobby_name"`     // host: shown in the relay's lobby list (default "<name>'s Library")
+	LobbyPassword string `json:"lobby_password"` // host: players must give it to join through the relay
 }
 
 var (
@@ -105,8 +111,18 @@ func stopRun(why string) {
 	}
 }
 
-func pathIn(g int) string  { return filepath.Join(ipcDir, fmt.Sprintf("in.%d.jsonl", g)) }
-func pathOut(g int) string { return filepath.Join(ipcDir, fmt.Sprintf("out.%d.jsonl", g)) }
+// dirMu guards ipcDir and session: an earlier run's goroutines may still be reading them while
+// the next run starts.
+var dirMu sync.RWMutex
+
+func curDir() string {
+	dirMu.RLock()
+	defer dirMu.RUnlock()
+	return ipcDir
+}
+
+func pathIn(g int) string  { return filepath.Join(curDir(), fmt.Sprintf("in.%d.jsonl", g)) }
+func pathOut(g int) string { return filepath.Join(curDir(), fmt.Sprintf("out.%d.jsonl", g)) }
 
 // toLua appends one line to the inbox the mod reads.
 func toLua(line []byte) {
@@ -172,11 +188,14 @@ func tailOut(r *run, send func([]byte)) {
 					if len(line) == 0 {
 						continue
 					}
-					if handleLocal(line, &gen) {
+					rot, consumed := handleLocal(line, &gen)
+					if rot {
 						rotated = true
 						break
 					}
-					send(append([]byte(nil), line...))
+					if !consumed {
+						send(append([]byte(nil), line...))
+					}
 				}
 			}
 			if rotated || err != nil || n == 0 {
@@ -194,30 +213,36 @@ func tailOut(r *run, send func([]byte)) {
 	}
 }
 
-// handleLocal consumes control lines meant for the bridge itself. Returns true on rotation.
-func handleLocal(line []byte, gen *int) bool {
+// handleLocal looks at the control lines meant for the bridge itself. It reports whether the line
+// was a rotation (the outbox moves to the next file) and whether the bridge consumed it (it is not
+// sent on to the other players).
+func handleLocal(line []byte, gen *int) (rotated, consumed bool) {
 	if !bytes.Contains(line, []byte(`"t":"`)) {
-		return false
+		return false, false
 	}
 	var m struct {
-		T   string
-		Gen int
+		T          string
+		Gen        int
+		Route      *string `json:"route"`
+		AllowRelay *bool   `json:"allow_relay"`
 	}
 	if json.Unmarshal(line, &m) != nil {
-		return false
+		return false, false
 	}
 	switch m.T {
 	case "hb":
-		return false
 	case "rotate":
 		if m.Gen > *gen {
 			*gen = m.Gen
-			return true
+			return true, true
 		}
 	case "quit":
 		stopRun("mod asked the bridge to quit")
+	case "net_set": // the player changed the connection route, or the host the relay switch
+		setNet(m.Route, m.AllowRelay)
+		return false, true
 	}
-	return false
+	return false, false
 }
 
 func watchdog(r *run, dir, sess string) {
@@ -248,11 +273,13 @@ func start(dir, sess, cfgPath string) (*run, error) {
 	if inF != nil {
 		inF.Close()
 	}
+	dirMu.Lock()
 	ipcDir, session = dir, sess
+	dirMu.Unlock()
 	inGen, inF, inLen = 1, nil, 0
 	inMu.Unlock()
 
-	lf, err := os.OpenFile(filepath.Join(ipcDir, "bridge.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	lf, err := os.OpenFile(filepath.Join(dir, "bridge.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err == nil {
 		log.SetOutput(lf)
 	}
@@ -288,149 +315,21 @@ func start(dir, sess, cfgPath string) (*run, error) {
 		}
 	})
 
-	go func() {
-		// Steam and the relay together (and Steam alone): runRoom. "relay" (dev_mode only) skips Steam.
-		if cfg.Mode != "relay" {
-			runRoom(r, cfg, sendCh)
-			return
-		}
-		if len(cfg.Servers) == 0 {
-			status("error", "config.json has no relay server")
-			return
-		}
-		runRelay(r, cfg, sendCh)
-	}()
+	// Steam and the relay together, or the relay alone ("mode": "relay", dev_mode only).
+	cfg.modVer = modVersion() // read here: ipcDir changes when the mod starts a new session
+	setNetInit(cfg.Route, cfg.AllowRelay == nil || *cfg.AllowRelay)
+	go runRoom(r, cfg, sendCh)
 	return r, nil
 }
 
-// runRelay connects to the relay server(s) in cfg until the run ends.
-func runRelay(r *run, cfg config, sendCh chan []byte) {
-	if strings.TrimSpace(cfg.Name) == "" {
-		cfg.Name = os.Getenv("USERNAME") // Windows account name when no name is set
+// modVersion is the mod's version, which the mod writes to ipc/mod_version.txt before it starts the
+// bridge (the relay lists it). Empty when the file is missing.
+func modVersion() string {
+	b, err := os.ReadFile(filepath.Join(curDir(), "mod_version.txt"))
+	if err != nil {
+		return ""
 	}
-	var connMu sync.Mutex
-	var conn net.Conn
-
-	// Writer: drains sendCh to the current connection.
-	go func() {
-		for {
-			var line []byte
-			select {
-			case <-r.stop:
-				connMu.Lock()
-				if conn != nil {
-					conn.Close() // ends the reader below
-				}
-				connMu.Unlock()
-				return
-			case line = <-sendCh:
-			}
-			connMu.Lock()
-			c := conn
-			connMu.Unlock()
-			if c == nil {
-				continue
-			}
-			c.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			if _, err := c.Write(append(line, '\n')); err != nil {
-				c.Close()
-			}
-		}
-	}()
-
-	backoff := time.Second
-	for !r.stopped() {
-		var c net.Conn
-		var errs []string
-		for _, ep := range cfg.Servers {
-			status("connecting", ep.Server)
-			cc, err := dial(ep)
-			if err == nil {
-				c = cc
-				log.Printf("connected to %s (tls=%v)", ep.Server, ep.TLS)
-				break
-			}
-			log.Printf("dial %s: %v", ep.Server, err)
-			errs = append(errs, ep.Server+": "+err.Error())
-		}
-		if c == nil {
-			status("disconnected", strings.Join(errs, " | "))
-			r.sleep(backoff)
-			if backoff < 15*time.Second {
-				backoff *= 2
-			}
-			continue
-		}
-		if tc, ok := c.(*net.TCPConn); ok {
-			tc.SetNoDelay(true)
-		}
-		hello, _ := json.Marshal(map[string]any{"t": "hello", "room": cfg.Room, "pass": cfg.Password, "name": cfg.Name, "ver": NetVersion})
-		c.Write(append(hello, '\n'))
-		connMu.Lock()
-		conn = c
-		connMu.Unlock()
-		if r.stopped() { // the writer may have missed this connection
-			c.Close()
-		}
-
-		stopPing := make(chan struct{})
-		go func() {
-			t := time.NewTicker(20 * time.Second)
-			defer t.Stop()
-			for {
-				select {
-				case <-t.C:
-					select {
-					case sendCh <- []byte(`{"t":"ping"}`):
-					default:
-					}
-				case <-stopPing:
-					return
-				}
-			}
-		}()
-
-		sc := bufio.NewScanner(c)
-		sc.Buffer(make([]byte, 4096), 256*1024)
-		welcomed := false
-		for {
-			c.SetReadDeadline(time.Now().Add(70 * time.Second))
-			if !sc.Scan() {
-				break
-			}
-			line := sc.Bytes()
-			if bytes.Contains(line, []byte(`"t":"pong"`)) {
-				continue
-			}
-			if !welcomed && bytes.Contains(line, []byte(`"t":"welcome"`)) {
-				welcomed = true
-				backoff = time.Second
-				log.Printf("joined room %s", cfg.Room)
-			}
-			if bytes.Contains(line, []byte(`"t":"error"`)) {
-				log.Printf("relay error: %s", line)
-			}
-			toLua(line)
-		}
-		close(stopPing)
-		connMu.Lock()
-		conn = nil
-		connMu.Unlock()
-		c.Close()
-		if r.stopped() {
-			return
-		}
-		msg := "connection lost"
-		if err := sc.Err(); err != nil {
-			msg = err.Error()
-		}
-		log.Printf("disconnected: %s", msg)
-		status("disconnected", msg)
-		r.sleep(backoff)
-		if backoff < 15*time.Second {
-			backoff *= 2
-		}
-	}
+	return strings.TrimSpace(string(b))
 }
 
 // dial connects to one endpoint, retrying over IPv4 only when the first try fails (some

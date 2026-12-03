@@ -1,5 +1,102 @@
 # Changelog
 
+## 0.3.49
+Mod 0.3.49, bridge DLL 0.8.2 (relay unchanged at 0.3.0). A relay restart or crash no longer drops
+anyone on the relay route.
+- Relay restart: the bridge reconnects to the relay by itself (as before); now the player asks the
+  host's new lobby to introduce them again (a new relay id and one-time token), and the host
+  recognises them on the relay's new connection and carries on where the link stopped. Nothing is
+  lost and nobody joins again from scratch. Players on the Steam route are not moved: the new token
+  is only registered, ready for a switch to the relay. The host keeps relay players for up to 90 s
+  while the relay is away (20 s otherwise), and a player waits up to 90 s for the host to come back.
+  A host that refuses the player again (banned, wrong password) ends it at once.
+- The relay numbers its connections from 1 again after a restart: the bridge forgets every old
+  relay id when the relay goes away, so a stale id can never point at another player.
+- "Prefer Steam" now goes back to Steam only after it has answered for 30 s without a break
+  (checked every 5 s), so a Steam that comes and goes no longer pulls the link back and forth;
+  choosing it in the settings still tries Steam at once. This replaces the probe back-off of 0.3.48.
+  "Automatic" is unchanged: it stays on the route that works and moves only when that fails.
+- Fixed a data race: a finished run's goroutines could read the mod folder path while the next run
+  (a new game session) was starting.
+- Tests: two new simulated games stop the relay for three seconds mid-play, one with the player on
+  the relay and one on Steam; new link tests for the token handling and the 30 s rule.
+
+## 0.3.48
+Review of step 3 (mod 0.3.48, bridge DLL 0.8.1; the relay is unchanged at 0.3.0). The two flaky
+test runs of 0.3.47 were real races, now fixed and covered.
+- A Steam friend who joined the host's Steam lobby the moment it was created (before the host had
+  written the lobby's data) skipped that lobby for the rest of the game. It is now tried again a
+  second later; a lobby that is really unusable is skipped for 30 s instead of forever.
+- The updater could report "available" twice and then not say that the download failed: the
+  bridge now writes the new state before it answers the mod.
+- Link: a route that works in one direction only can no longer take the link away from one that
+  works (the side asked to switch keeps sending on the old route until a line arrives on the new
+  one). Before, "prefer Steam" could leave the host talking into a dead Steam route for good.
+- Link: lines lost at the end of a burst are sent again after 1.5 s without an acknowledgement
+  (before, they waited for the next line); a peer missing lines that a full buffer dropped now
+  ends the session ("gap") instead of asking for them forever; resends go out at most 2,048 at a
+  time so they cannot overflow the relay connection.
+- "Prefer Steam" backs off (20 s, doubling to 5 min) when Steam keeps failing soon after each
+  switch back; choosing it again tries Steam at once.
+- Host: a Steam friend who restarts the game gets a fresh session (before, the old session's
+  numbering made the host ignore them); a repeated first open (slow answer) is no longer refused;
+  a tokenless open from someone not (yet) in the Steam lobby is ignored rather than refused, so
+  Steam's lobby update arriving late no longer drops a friend. Strangers still never get in.
+
+- Tests: `link_chaos_test.go` (300 random runs with delays, one-way failures, outages and route
+  changes, checking order, no duplicates, no gaps and full recovery; plus one-way failure and
+  flapping cases); the fake Steam now changes lobbies atomically and reads only whole messages;
+  the switch sim's Steam outage runs on B's frames, ordered with B's route changes.
+
+## 0.3.47
+Plan step 3: connection routes (mod 0.3.47, bridge DLL 0.8.0, relay 0.3.0). Redeploy the relay only
+after every player has updated: relay 0.3.0 refuses bridges older than this version.
+- Every player link is now sequenced (`bridge/link.go`): messages are numbered and acknowledged, and
+  the link moves between Steam and the relay without losing or repeating a message. Automatic
+  (default) tries Steam first, uses the relay if Steam is not up within 5 s, and switches by itself
+  if the route in use fails; it checks Steam again every 20 s.
+- New config keys `route` (`auto`, `steam`, `relay`), `allow_relay`, `max_players`, `lobby_name`,
+  `lobby_password`. Lua can change route and `allow_relay` at runtime (`net_set`).
+- The bridge joins through the relay's lobby list and join brokering. The host enforces the relay's
+  one-time token (`admit.go`): a brokered player's first message must carry it, from the announced
+  Steam ID or relay id. Steam-lobby friends still join without a token.
+- The mod writes `ipc/mod_version.txt` for the bridge's hello.
+- Tests: four sims in `scripts/test.sh` (relay, steam, token, switch) with a fake Steam on Linux
+  (`steam_fake.go`), covering the Steam route, token brokering and a Steam outage with route flips.
+- Ghost (`tools/ghost`) is rewritten as a client of the real relay; its zip now carries `relay.exe`
+  (`start-relay.bat`).
+- Removed: `runRelay` and the dev relay-only run, the relay's old room protocol (`legacy.go`),
+  `steam_other.go` (replaced by `steam_fake.go`), `ghost_relay.py` and its local relay.
+- Known limits: Steam-lobby friends use the Steam route
+  only; "Prefer Steam" (returns to Steam as soon as it works) vs "Automatic" is my reading of the
+  plan; the Steam route has not been tried on real Steam.
+
+## 0.3.46
+Plan step 2: the relay becomes a lobby coordinator (relay 0.2.0, protocol 2). The mod and bridge
+DLL (0.7.0) are unchanged: this version is how you get the new relay tested; it still plays as
+0.3.45 does. Redeploy the relay (see relay/README.md) to run the new one: it also answers the
+older room protocol the bridge speaks today, so nothing changes for players yet.
+- Relay: lobby registry (a host opens a lobby and sends a heartbeat every 10 s; three missed, or
+  the host leaving, drops it), lobby list with live updates, join brokering (the relay asks the
+  host, which accepts or refuses; the answer carries both Steam IDs and a one-time token),
+  forwarding between a lobby's host and its members, host-only kick, version check
+  (relay protocol; bridge and game build per lobby), per-IP rate limit on wrong passwords.
+- Relay settings through environment variables: name, message of the day, lobby and player
+  limits, message and buffer sizes, matchmaking-only mode, health and status ports, log level.
+  `LMP_PASSWORD` is now required (the relay refuses to start without it).
+- Relay: `/healthz` (and an optional `/status`) on port 8080; `relay -healthcheck` for Docker.
+- Docker: the compose file pulls `ghcr.io/tuyauetanche/librarianmp-relay`, published by the new
+  "Relay image" workflow when relay/ changes on main; it has `env_file`, a healthcheck and an
+  optional read-only certificate volume. The first publish makes a private package: make it
+  public in the package settings.
+- Tests: the relay has its own Go tests (version and password checks, rate limit, heartbeat,
+  lobby list, join brokering and refusals, forwarding, kick, limits, health, the older rooms);
+  `scripts/test.sh` runs them and checks `/healthz`.
+- Ghost no longer shows the relay password in its window (the hello line's key is `pass`; it
+  masked `password`). Rotate your relay password if it was ever on screen.
+- Not done here: the bridge does not use lobbies yet (steps 3 and 4); the old room code in the
+  relay is removed with it.
+
 ## 0.3.45
 Plan step 1: cleanup and restructure. Bridge DLL 0.7.0 (the exe code removed from it; it works as 0.6.0 did).
 - The network starts by itself when a level loads: no key to press. `"hosting": false` in

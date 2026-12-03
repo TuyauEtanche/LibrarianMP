@@ -47,7 +47,10 @@ You never have to edit this file; the friend package comes set up. Settings that
 |---|---|
 | `name` | your name tag; empty = Steam name |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
-| `password`, `room` | relay password and room |
+| `password` | relay password |
+| `route` | how you connect: `auto` (default: Steam first, relay if Steam is not up within 5 s, and back if it fails), `steam` (prefer Steam: goes back to it after it has worked for 30 s without a break), `relay` (relay only) |
+| `allow_relay` | host: let players connect through the relay (default `true`) |
+| `max_players`, `lobby_name`, `lobby_password` | the lobby you host: size (default 4), name, optional password |
 | `hosting` | `true` (default): connect when a level loads; `false`: play alone |
 | `auto_update` | `true` (default): look for a newer release and offer it; `false`: off; `"test"`: development builds (see below) |
 | `save_sync` | a joiner loads the host's save (own saves backed up first); default `true` |
@@ -107,14 +110,16 @@ game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge DLL (in the 
 - **bridge/**: Go, built as `LibrarianMP-Net-<ver>.dll` (cgo + MinGW-w64), a Lua C module the mod
   loads with `package.loadlib`; it runs as goroutines inside the game (`dll.go`, `lmpnet.c`). UE4SS
   exports no Lua API, so it links its own Lua 5.4.7 (`third_party/`). The mod and the bridge talk
-  through append-only JSON-lines files. Steam goes through the game's own `steam_api64.dll`
+  through append-only JSON-lines files. Every player link is sequenced (`link.go`): messages are numbered and
+  acknowledged, so the link can move between Steam and the relay without losing any. Steam goes through the game's own `steam_api64.dll`
   (`ISteamNetworkingMessages`, friends-only lobby); Steam friends and relay players share one
   session whose host runs the hub (`room.go`, `hub.go`). `update.go` is the updater,
   `relaunch_windows.go` restarts the game after an update.
-- **relay/**: the relay server, with Docker files.
+- **relay/**: the relay: a lobby coordinator (registry, list, join brokering, forwarding, health
+  endpoint), with Docker files; its image is published to GitHub Container Registry.
 - **package/**: templates for the install zip (readme, uninstaller, UE4SS settings).
 - **test/**: `harness.lua`, a fake UE4SS and game for running the mod outside the game.
-- **tools/ghost/**: a local relay, optionally with a simulated second player (Ghost).
+- **tools/ghost/**: Ghost, a simulated second player that joins a real relay (run `start-relay.bat` for a local one, then `start-ghost.bat`).
 - **docs/game-classes.txt**: reflection dump of the game's book and bookcase classes.
 
 ### Build and test
