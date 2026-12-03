@@ -1,0 +1,90 @@
+-- LibrarianMP: config.json: defaults, the format version and migration of old files.
+-- Loaded by main.lua into the mod's shared environment: top-level names here are seen by every
+-- module (see main.lua).
+
+-- ------------------------------------------------------------------ config
+DEFAULTS = {
+    server = "", tls = false, password = "", room = "library", name = "",
+    config_version = 2,      -- the config.json format (old files are migrated, see CONFIG_VERSION)
+    dev_mode = false,        -- developer keys (Ctrl+F4 to Ctrl+F10), traces and dev-only keys below
+    hosting = true,          -- connect when a level loads; false: play alone with the mod installed
+    mode = "both",           -- dev_mode only: "relay" skips Steam (the bridge reads it)
+    servers = nil,           -- list of { server = "host:port", tls = bool }, tried in order
+    sync_books = true,       -- send/apply book pick-ups and put-downs
+    shelve_glow = true,      -- give others' shelved books the game's placement glow (yellow / faint orange)
+    avatar_anim = true,      -- give avatars the character's animation blueprint (idle pose)
+    model = "3d",            -- how the others see me, if they have that model (see "player models")
+    others_model = "",       -- how I see everyone else; "" = each player's own "model"
+    player_models = nil,     -- { ["name"] = "model" }: how I see one player (wins over others_model)
+    models = nil,            -- { ["name"] = { type = ..., ... } }: my own models, beside the built-in ones
+    pose_hz = 15,
+    live_drops = true,
+    show_carried = true,     -- show the book another player picked up in front of them (else hide it)       -- stream a dropped book's position while it falls (and show others' falling)
+    landing = "snap",        -- another player's thrown book: "snap" settles under physics, then moves to
+                             -- exactly where it rests for the thrower (same for both players);
+                             -- "physics" leaves it where your physics settled it (may differ by a bit)
+    interp_delay = 0.15,     -- seconds remote players and falling books are shown behind, to smooth them
+    log_messages = false,    -- log every network message (debugging)
+    trace = false,           -- dev_mode: write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it)
+    auto_update = true,      -- look for a newer release on GitHub at start and offer it (Ctrl+F11);
+                             -- "test": look every 90 s and install + restart with no questions
+    save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
+    coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into
+}
+-- config.json format. Version 2 (mod 0.3.45): the network starts when a level loads, the bridge is
+-- the DLL only, and connection switches are for development. Old files lose the keys that no longer
+-- do anything (dev-only ones stay while "dev_mode" is on); the file is backed up first.
+CONFIG_VERSION = 2
+REMOVED_KEYS = { "autoconnect", "net", "join_button", "menu_delay", "menu_start", "real_shelving" }
+DEV_KEYS = { "mode", "steam_host", "host_after" }
+-- Key order when the mod writes config.json (others follow, sorted).
+CONFIG_ORDER = { "config_version", "name", "servers", "password", "room", "hosting", "model", "others_model",
+    "player_models", "models", "landing", "live_drops", "sync_books", "auto_update", "dev_mode" }
+
+function write_config(t, path)
+    local keys, seen = {}, {}
+    for _, k in ipairs(CONFIG_ORDER) do if t[k] ~= nil then keys[#keys + 1] = k; seen[k] = true end end
+    local rest = {}
+    for k in pairs(t) do if not seen[k] then rest[#rest + 1] = k end end
+    table.sort(rest)
+    for _, k in ipairs(rest) do keys[#keys + 1] = k end
+    local lines = {}
+    for i, k in ipairs(keys) do
+        lines[i] = ("  %s: %s%s"):format(json.encode(k), json.encode(t[k]), i < #keys and "," or "")
+    end
+    local f = io.open(path, "w")
+    if not f then return false end
+    f:write("{\n" .. table.concat(lines, "\n") .. "\n}\n"); f:close()
+    return true
+end
+
+-- Brings a parsed config.json up to CONFIG_VERSION; returns true when it changed.
+function migrate_config(t)
+    local from = tonumber(t.config_version) or 1
+    if from >= CONFIG_VERSION then return false end
+    for _, k in ipairs(REMOVED_KEYS) do t[k] = nil end
+    if t.dev_mode ~= true then for _, k in ipairs(DEV_KEYS) do t[k] = nil end end
+    t.config_version = CONFIG_VERSION
+    return true
+end
+
+cfg = {}
+do
+    local path = ROOT .. "/config.json"
+    local f = io.open(path, "r")
+    local raw = f and f:read("a"); if f then f:close() end
+    local parsed = raw and json.decode(raw) or nil
+    if type(parsed) == "table" and migrate_config(parsed) then
+        -- The updater never touches config.json, so old files are brought up to date here.
+        local bak = ("%s/config.before-%s.json"):format(ROOT, VERSION)
+        local b = io.open(bak, "r")
+        if b then b:close() else b = io.open(bak, "w"); if b then b:write(raw); b:close() end end
+        log(write_config(parsed, path) and ("config.json updated to format %d (old copy: %s)"):format(CONFIG_VERSION, bak)
+            or "config.json could not be updated (read-only?): using it as it is")
+    end
+    for k, v in pairs(DEFAULTS) do cfg[k] = v end
+    if type(parsed) == "table" then for k, v in pairs(parsed) do cfg[k] = v end end
+    if not parsed then log("config.json missing or unreadable: using defaults") end
+    if cfg.dev_mode ~= true then cfg.dev_mode = false; cfg.mode = DEFAULTS.mode; cfg.trace = false end
+    if type(cfg.name) ~= "string" or cfg.name:match("^%s*$") then cfg.name = os.getenv("USERNAME") or "Librarian" end
+end

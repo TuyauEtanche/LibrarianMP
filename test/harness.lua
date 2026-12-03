@@ -246,6 +246,16 @@ os.execute = function(cmd)
     for d in cmd:gmatch('mkdir "([^"]+)"') do real_execute('mkdir -p "' .. d:gsub("\\", "/") .. '"') end
 end
 
+-- The mod's log goes through print: note when this game sees the other one (see the warm-up below).
+other_seen = false
+do
+    local real_print = print
+    print = function(...)
+        local line = table.concat({ ... }, " ")
+        if line:match("%] %S+ joined\n?$") or line:match("connected as #%d+, [1-9]%d* other") then other_seen = true end
+        return real_print(...)
+    end
+end
 local warned = {}
 setmetatable(_G, { __index = function(_, k)
     if not warned[k] then warned[k] = true; print("[harness] WARNING: undefined global read: " .. tostring(k)) end
@@ -256,7 +266,18 @@ local tickfn = hooks["/Game/Librarian/Blueprints/Character/BP_LibrarianCharacter
 assert(tickfn, "tick not hooked")
 
 local function lerp(a, b, t) return a + (b - a) * t end
-local function sleep(s) local t = os.clock() + s; while os.clock() < t do end end
+-- Real-time pacing through the bridge DLL (LMP_TEST_LIB): os.clock counts this process's CPU
+-- time, and with the bridge's threads inside the process it runs ahead unevenly.
+local lmp_t = os.getenv("LMP_TEST_LIB") and package.loadlib(os.getenv("LMP_TEST_LIB"), "luaopen_lmpnet")
+local frame_next
+local function sleep(s)
+    if not lmp_t then local t = os.clock() + s; while os.clock() < t do end; return end
+    local now = lmp_t("now")
+    -- Frames are kept on a fixed real-time grid: a slow frame is followed by a shorter wait.
+    frame_next = (frame_next and math.abs(frame_next - now) < 1000) and frame_next + s * 1000 or now + s * 1000
+    local wait = math.floor(frame_next - now + 0.5)
+    if wait > 0 then lmp_t("sleep", tostring(math.min(wait, 1000))) end
+end
 local self_w = { get = function() return pawn end }
 local dt_w = { get = function() return 1 / 30 end }
 local frames = math.floor(secs * 30)
@@ -269,16 +290,17 @@ local spell_n = { 0, 0 }
 local spell_from = {}                  -- A: where each spell book leaves the hand
 local steps = {}                     -- B: per-frame movement of A's avatar while A walks
 local prev_av
+-- Both games connect when the level loads (the first tick). Tick, without running the script,
+-- until this game sees the other one (at most 10 s), so the script never starts before the other
+-- game has joined (in "both" mode finding the host's session takes a few seconds).
+do
+    local t0 = os.clock()
+    while not other_seen and os.clock() - t0 < 10 do tickfn(self_w, dt_w); sleep(1 / 30) end
+    print(("[harness %s] other game seen=%s after %.1f s"):format(role, tostring(other_seen), os.clock() - t0))
+end
 for f = 1, frames do
     local t = f / 30
-    -- B connects the way a player does, with the key; A connects at start (autoconnect).
-    -- B joins by clicking the Join Player row the mod adds to the pause menu: the row is added,
-    -- pressed and released, all at the first frame (as early as the old connect key).
-    if role == "B" and f == 1 and loopfn then
-        loopfn()
-        local b = pause_children[#pause_children]
-        if b then b.pressed = true; loopfn(); b.pressed = false; loopfn() end
-    end
+    -- Both games connect by themselves when the level loads (the first tick).
     if role == "B" and f == 5 then keybinds[Key.F4]() end -- menu discovery must not fail with no widgets
     if role == "A" then
         pawn.loc.X = pawn.loc.X + 3          -- A walks
@@ -422,10 +444,3 @@ do
         rd(SAVES .. "/Map01/Save30/SlotData.sav"), own, table.concat(opened, ","), tostring(gi.NextLoadSlotInfo.SlotNum)))
 end
 
-if role == "B" then
-    local b = pause_children[#pause_children]
-    local sp = pause_children[#pause_children - 1]
-    print(("[harness B] join row children=%d button=%s text=%s label=%s resumed=%s menulist=%d"):format(#pause_children,
-        tostring(b and b.__name), tostring(b and b.content and b.content.__name), tostring(b and b.content and b.content.label),
-        tostring(pausew.resumed), #pausew.MenuList))
-end

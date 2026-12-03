@@ -1,94 +1,67 @@
 # LibrarianMP
 
-Online co-op for **Librarian: Tidy Up the Arcane Library!** (Steam app 4197610, Unreal Engine 5.5),
-as a UE4SS 3.0.1 Lua mod plus a small companion program.
+Online co-op for **Librarian: Tidy Up the Arcane Library!** (Steam app 4197610), as a UE4SS mod.
 
-Every player runs their own game from the same save. Players see each other as avatars with name
-tags; a book one player picks up disappears for everyone, and a book one player shelves is shelved
-in everyone's game with the bookcase's own `InsertBook`, so it counts toward everyone's progress.
+Every player runs their own game, in the host's library. You see each other as avatars with name
+tags, a book one player picks up disappears for everyone, and a book one player shelves is shelved
+in everyone's game, so it counts toward everyone's progress.
 
-## How it fits together
+## For players
 
-```
-game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge  <-- network -->  other players
-                                                   (LibrarianMP-Net.dll inside the game,
-                                                    or LibrarianMP-Bridge.exe beside it)
-```
+### Install
 
-- **mod/LibrarianMP/Scripts** — the Lua mod. Hooks the character tick (all game-object work happens
-  there, on the game thread), sends poses and book events, applies other players' events.
-- **bridge/** — Go. UE4SS Lua has no sockets, so the mod and the bridge talk through append-only
-  JSON-lines files. Two builds of the same code:
-  - **DLL** (default, `LibrarianMP-Net-<ver>.dll`, cgo + MinGW-w64): a Lua C module the mod loads
-    with `package.loadlib`; it runs the bridge as goroutines inside the game (`dll.go`,
-    `lmpnet.c`). UE4SS exports no Lua API, so it links its own Lua 5.4.7 (`third_party/`).
-  - **exe** (`LibrarianMP-Bridge-<ver>.exe`, no cgo): started by the mod when the DLL can't load.
+1. In Steam: right-click the game > **Manage** > **Browse local files**. That opens the game folder
+   (the one with `Librarian.exe`).
+2. Download `LibrarianMP-<version>-Install-with-UE4SS.zip` from the
+   [latest release](https://github.com/TuyauEtanche/LibrarianMP/releases/latest) and extract
+   everything into that folder. Say yes if Windows asks to merge folders.
+3. Start the game from Steam as usual.
 
-  Network modes:
-  - **steam** (default): loads the game's own `steam_api64.dll`, joins a Steam friend who is hosting
-    (friends-only lobby) or hosts itself; traffic over `ISteamNetworkingMessages`. The host's bridge
-    runs the room (`hub.go`).
-  - **relay** (fallback, or `"mode": "relay"`): TCP/TLS to the relay server.
-- **relay/** — optional Go relay server with Docker files.
-- **package/** — templates for the friend install zip (readme, uninstaller, UE4SS settings).
-- **test/** — `harness.lua`, a fake UE4SS/game environment for running the mod outside the game.
-- **tools/ghost/** — local testing: a local relay (optionally with a simulated second player, Ghost), and a Python
-  stand-in for the bridge exe.
-- **docs/game-classes.txt** — reflection dump of the game's book/bookcase classes (Ctrl+F7 in game).
+If UE4SS 3.0.1 is already installed, `LibrarianMP-<version>-Mod.zip` goes into
+`Librarian/Binaries/Win64` instead.
 
-## Build
+### Playing together
 
-Needs Go 1.22+ (cross-compiles the Windows exe from any OS), `zip`, and for the DLL the MinGW-w64
-C compiler (`apt-get install gcc-mingw-w64-x86-64`). Tests also use `luatex` and `lua5.4`.
+Load a level and the mod connects by itself: no key to press. Steam friends and players on the
+same relay end up in one session. The player who joins later gets the host's library: their own
+saves are backed up to `Mods/LibrarianMP/save-backups/` first and are never changed.
 
-```sh
-scripts/build.sh                          # bridge exe into mod/LibrarianMP/bridge, relay into build/
-scripts/build.sh --ue4ss <ue4ss-folder>   # also dist/LibrarianMP-<version>-Install.zip
-scripts/test.sh                           # Go tests + two simulated games (needs luatex)
-```
+To play alone with the mod installed, set `"hosting": false` in `config.json`.
 
-For friend packages with your real relay settings, copy `mod/LibrarianMP/config.json` to
-`local/friend-config.json` and fill in `servers` and `password`. `local/` is gitignored.
+### Updates
 
-## Releases
+The mod checks GitHub for a newer version when the game starts. When one is offered in a level,
+**Ctrl+F11** installs it, and Ctrl+F11 again restarts the game with it. (An in-game prompt replaces
+the key in a later version.)
 
-Test builds: pushing a version bump to the `test` branch publishes a pre-release `v<version>-test`
-(`.github/workflows/prerelease.yml`); games with `"auto_update": "test"` install it by themselves.
-Merging `test` (or a PR) into `main` publishes the full release that every player is offered.
+### Uninstall
 
-Merging a PR into `main` publishes a GitHub release (`.github/workflows/release.yml`) tagged with the
-mod version in `main.lua`, with that version's CHANGELOG section as notes and the mod zip, bridge exe
-and relay builds attached. A merge that doesn't bump the mod version publishes nothing.
+Close the game and double-click `Uninstall LibrarianMP.bat` in the game folder. It removes only
+LibrarianMP's files (and the UE4SS loader if no other UE4SS mod uses it). Your saves are never touched.
 
-## Config (`Mods/LibrarianMP/config.json`)
+### Settings (`Librarian/Binaries/Win64/Mods/LibrarianMP/config.json`)
+
+You never have to edit this file; the friend package comes set up. Settings that exist today:
 
 | key | meaning |
 |---|---|
-| `mode` | `both` (default): Steam friends and relay players in the same session; `steam` (relay only as fallback) or `relay` |
-| `net` | the bridge: `auto` (default: the DLL, else the exe), `dll` or `exe` |
-| `steam_host` | `auto` (join a friend's session, else host), `host`, or `join` |
-| `auto_update` | look for a newer GitHub release at start and offer it in game (Ctrl+F11); default `true`; `"test"`: check every 90 s and install + restart by itself; `false`: off |
-| `host_after` | seconds to look for a session before hosting one (default 6-9) |
-| `name` | name tag; empty = Steam name (or Windows user name in relay mode) |
+| `name` | your name tag; empty = Steam name |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
 | `password`, `room` | relay password and room |
-| `autoconnect` | `true` connects at game start; default `false`: connect with Ctrl+F5 in a level |
-| `save_sync` | a joiner loads the host's save (own saves backed up to `save-backups/` first) |
-| `coop_slot` | save slot the host's save goes into on a joiner's PC (default 30) |
-| `real_shelving` | shelve other players' books with the game's `InsertBook` (counts progress) |
-| `live_drops` | show a dropped or thrown book falling, frame by frame, on the other players' screens (default `true`) |
-| `landing` | another player's thrown book: `snap` (default) settles it under physics, then moves it to exactly where it rests for the thrower, the same for both players; `physics` leaves it where your own physics settled it |
-| `model` | how the other players see you, if they have that model (default `3d`) |
-| `others_model` | how you see everyone else, e.g. `placeholder`; empty (default) = each player's own `model` |
-| `player_models` | how you see one player: `{ "Name": "model" }` (wins over `others_model`) |
-| `models` | your own models, beside the built-in `3d` and `placeholder` (see below) |
-| `interp_delay` | seconds other players and falling books are shown behind, so their motion stays smooth (default `0.15`) |
+| `hosting` | `true` (default): connect when a level loads; `false`: play alone |
+| `auto_update` | `true` (default): look for a newer release and offer it; `false`: off; `"test"`: development builds (see below) |
+| `save_sync` | a joiner loads the host's save (own saves backed up first); default `true` |
+| `coop_slot` | the save slot the host's save goes into on a joiner's PC (default 30) |
+| `live_drops` | show a dropped or thrown book falling on the other players' screens (default `true`) |
+| `landing` | another player's thrown book: `snap` (default) ends exactly where it rests for the thrower; `physics` leaves it where your own physics settled it |
+| `model`, `others_model`, `player_models`, `models` | how players look (see below) |
+| `interp_delay` | seconds other players and falling books are shown behind, so they move smoothly (default `0.15`) |
+| `config_version` | the file's format; the mod updates old files by itself and keeps a copy (`config.before-<version>.json`) |
 
-## Player models
+### Player models
 
-Other players are drawn with a model. Built in: `3d` (the game's character, or a stand-in body
-when the game has none to copy) and `placeholder` (a picture of a figure). Add your own in
-`models`:
+Other players are drawn with a model. Built in: `3d` (the game's character) and `placeholder` (a
+picture of a figure). Add your own in `models`:
 
 ```json
 "models": {
@@ -98,30 +71,92 @@ when the game has none to copy) and `placeholder` (a picture of a figure). Add y
 "others_model": "joe"
 ```
 
-- `billboard`: a PNG in `Mods/LibrarianMP/models/` (transparency is cut out), standing on the
-  floor and always turned toward you. `height` in cm (width follows the picture), `z` raises it,
-  `brightness` (default `0.4`, or config `billboard_brightness`; the picture is unlit, so `1` glows), `orient` 0-7 if it shows turned or mirrored: **Ctrl+F6** cycles it in game and shows the number
-  next to the name tag.
+- `billboard`: a PNG in `Mods/LibrarianMP/models/`, standing on the floor and always turned toward
+  you. `height` in cm (width follows the picture), `z` raises it, `brightness` (default `0.4`; the
+  picture is unlit, so `1` glows), `orient` 0-7 if it shows turned or mirrored.
 - `mesh`: any static mesh the game has (`scale`, `z`, `yaw` optional).
 
-A picture in `models/` with no definition is a model by its file name (`joe.png` → `"joe"`,
-180 cm tall). A model that can't be shown (missing file, unknown name) falls back to `3d`, with the reason in
-`UE4SS.log`. Each player needs the picture in their own `models` folder to see it.
+A picture in `models/` with no definition is a model by its file name (`joe.png` is `"joe"`, 180 cm
+tall). A model that can't be shown falls back to `3d`, with the reason in `UE4SS.log`. Each player
+needs the picture in their own `models` folder to see it.
 
-## Keys in game
+### Something wrong?
 
-- **Ctrl+F6** — turn billboard pictures (orientation 0-7), if one shows sideways or mirrored
+Logs: `Librarian/Binaries/Win64/UE4SS.log` (`[LibrarianMP]` lines) and
+`Mods/LibrarianMP/ipc/bridge.log`. If Windows Defender or Smart App Control asks about
+`LibrarianMP-Net-<version>.dll` or `dwmapi.dll`, allow it: the DLL is the mod's network connection
+and `dwmapi.dll` is UE4SS, the mod loader.
 
-- **Ctrl+F5** — connect to the other players (the network is off until you do; or set `autoconnect`)
-- **Ctrl+F4** — write `LibrarianMP-menu-discovery.txt` (menu widget tree, for a future Join button)
-- **Ctrl+F8** — connection status to `UE4SS.log`
-- **Ctrl+F11** — when offered: install the newer release, then restart the game with it
-- **Ctrl+F9** — start/stop the book trace `LibrarianMP-trace.log` (next to the game exe); **Ctrl+F10** — mark the moment in it. To trace from the start, set `"trace": true` in config.json or create an empty `Mods/LibrarianMP/trace-on.txt`.
-- **Ctrl+F7** — write `Mods/LibrarianMP/discovery.txt` (class dump for development)
+## For developers
 
-## Install / uninstall (players)
+The plan for the project is [docs/PLAN.md](docs/PLAN.md); [CLAUDE.md](CLAUDE.md) has the rules learned
+the hard way.
 
-Extract the install zip into the game folder; run `Uninstall LibrarianMP.bat` there to remove it.
-See `package/LibrarianMP - README.txt`.
+### How it fits together
+
+```
+game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge DLL (in the game)  <-- Steam / relay -->  other players
+```
+
+- **mod/LibrarianMP/Scripts**: the Lua mod. `main.lua` holds the versions and loads the modules into
+  one shared environment: `core` (state, helpers), `config` (defaults, migration), `ui` (on-screen
+  messages), `net` (bridge, messages), `avatars`, `books`, `debug` (traces and dumps, `dev_mode`
+  only), `savegame` (save sync in the game; file handling in `savesync.lua`), `updater` and `game`
+  (the character tick, hooks, keys, start-up). All game-object work happens in the character tick,
+  on the game thread.
+- **bridge/**: Go, built as `LibrarianMP-Net-<ver>.dll` (cgo + MinGW-w64), a Lua C module the mod
+  loads with `package.loadlib`; it runs as goroutines inside the game (`dll.go`, `lmpnet.c`). UE4SS
+  exports no Lua API, so it links its own Lua 5.4.7 (`third_party/`). The mod and the bridge talk
+  through append-only JSON-lines files. Steam goes through the game's own `steam_api64.dll`
+  (`ISteamNetworkingMessages`, friends-only lobby); Steam friends and relay players share one
+  session whose host runs the hub (`room.go`, `hub.go`). `update.go` is the updater,
+  `relaunch_windows.go` restarts the game after an update.
+- **relay/**: the relay server, with Docker files.
+- **package/**: templates for the install zip (readme, uninstaller, UE4SS settings).
+- **test/**: `harness.lua`, a fake UE4SS and game for running the mod outside the game.
+- **tools/ghost/**: a local relay, optionally with a simulated second player (Ghost).
+- **docs/game-classes.txt**: reflection dump of the game's book and bookcase classes.
+
+### Build and test
+
+Needs Go 1.22+, `zip`, and for the DLL the MinGW-w64 C compiler (`apt-get install
+gcc-mingw-w64-x86-64`). The tests need `gcc` and `lua5.4`.
+
+```sh
+scripts/build.sh                          # bridge DLL into mod/LibrarianMP/bridge, relay into build/
+scripts/build.sh --ue4ss <ue4ss-folder>   # also dist/LibrarianMP-<version>-Install.zip
+scripts/test.sh                           # Go tests + two simulated games through a local relay
+```
+
+For friend packages with your real relay settings, copy `mod/LibrarianMP/config.json` to
+`local/friend-config.json` and fill in `servers` and `password`. `local/` is gitignored.
+
+### Developer mode
+
+`"dev_mode": true` in `config.json` turns on the developer keys and the dev-only settings. Release
+builds refuse a shipped config with it on.
+
+| key | purpose |
+|---|---|
+| Ctrl+F4 | write `LibrarianMP-menu-discovery.txt` (menu widget tree, for placing UI) |
+| Ctrl+F5 | restart the network (a reconnect) |
+| Ctrl+F6 | cycle billboard orientation (shown next to the name tag) |
+| Ctrl+F7 | write the class and save discovery dumps |
+| Ctrl+F8 | connection status to `UE4SS.log` |
+| Ctrl+F9 | start or stop the book trace `LibrarianMP-trace.log`; `"trace": true` or an empty `Mods/LibrarianMP/trace-on.txt` traces from the start |
+| Ctrl+F10 | mark the moment in the trace |
+
+Dev-only settings (ignored, and dropped from old files, without `dev_mode`): `mode` (`"relay"`
+skips Steam), `steam_host` (`auto`, `host`, `join`), `host_after` (seconds to look for a session
+before hosting), `trace`. Other debugging settings: `log_messages` (log every network message) and
+`net_lib` (load the bridge from another path, used by the tests).
+
+### Releases
+
+Test builds: pushing a version bump to the `test` branch publishes a pre-release `v<version>-test`
+(`.github/workflows/prerelease.yml`); games with `"auto_update": "test"` install it and restart by
+themselves. Merging into `main` publishes the full release every player is offered
+(`.github/workflows/release.yml`), tagged with the mod version in `main.lua`, with that version's
+CHANGELOG section as notes. A merge that doesn't bump the mod version publishes nothing.
 
 UE4SS is MIT-licensed (its license ships in the zip as `UE4SS-LICENSE.txt`).

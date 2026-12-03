@@ -19,8 +19,8 @@ Things learned the hard way:
 - Don't build menu widgets from Lua by copying the game's (0.3.41 Join Player rows): the copy
   keeps the original's text binding and events, showed "Quit Game" and crashed the title screen
   in 0.3.42. UI comes from the UI pak (docs/PLAN.md).
-- Menu code (the Join Player rows, Ctrl+F4 dump) runs where there is no character tick (title
-  screen): it is queued with `ExecuteInGameThread` from a `LoopAsync`, never run in the async thread.
+- Menu code (the Ctrl+F4 dump) runs where there is no character tick (title screen): it is queued
+  with `ExecuteInGameThread`, never run in an async thread.
 - Register new hooks via `ExecuteInGameThread`, never from inside the tick hook itself.
 - Drop every cached UObject when the world changes (`drop_world_cache`); never call methods on
   objects from a previous world.
@@ -36,38 +36,45 @@ Things learned the hard way:
 - Echo guard: game calls made to apply remote events run inside `applying(...)` so our own hooks
   don't send them back.
 
+## Mod layout
+- `main.lua` holds `VERSION` and `NET_VERSION` (the build scripts read them there) and loads the
+  modules (core, config, ui, net, avatars, books, debug, savegame, updater, game) into ONE shared
+  environment: a module's top-level names are seen by every module, so write top-level functions
+  and tables without `local`; locals inside functions stay local. Top-level statements may only use
+  what earlier modules defined. The harness flags reads of names nobody defined.
+- `config_version` (config.lua): when the meaning of config keys changes, bump `CONFIG_VERSION` and
+  extend `migrate_config`. The updater never writes config.json, so the mod migrates it (with a copy).
+- `dev_mode` gates the Ctrl+F4 to F10 keys, traces, discovery dumps and dev-only keys (`mode`,
+  `steam_host`, `host_after`). Ctrl+F11 (install an update) stays for everyone until the update
+  prompt (plan step 9).
+
 ## Bridge
-- Two builds of bridge/: the DLL (`-tags dll -buildmode=c-shared`, cgo, MinGW-w64; Lua C module
-  `luaopen_lmpnet`, see dll.go/lmpnet.c) loaded into the game by default, and the exe as fallback.
-  The DLL has its own version (`NetVersion` in bridge/main.go = `NET_VERSION` in main.lua). Inside
-  the game never call `os.Exit`/`log.Fatal` (it closes the game): use `stopRun`. Never use Steam
-  manual dispatch in-process (`inProcess`): it takes the game's callbacks.
+- bridge/ builds as the DLL only (`-tags dll -buildmode=c-shared`, cgo, MinGW-w64; Lua C module
+  `luaopen_lmpnet`, see dll.go/lmpnet.c), loaded into the game. Its version is `NetVersion` in
+  bridge/main.go = `NET_VERSION` in main.lua. Inside the game never call `os.Exit`/`log.Fatal` (it
+  closes the game): use `stopRun`. Never use Steam's manual callback dispatch: it takes the game's
+  callbacks (`pollInProcess` collects lobby call results instead).
 - UE4SS exports no Lua API: the DLL links its own Lua 5.4.7 (UE4SS's version) and uses it on the
   game's state. Keep lmpnet.c to calls that allocate nothing (type checks, tolstring on strings,
   pushinteger).
-- Exe build: `GOOS=windows`, `-H windowsgui`, no cgo. Steam is called through
-  `syscall.LazyDLL` on the game's `Engine/Binaries/ThirdParty/Steamworks/Steamv157/Win64/steam_api64.dll`
-  (SDK 1.57 flat API: `SteamUser_v021`, `SteamFriends_v017`, `SteamMatchmaking_v009`,
-  `SteamNetworkingMessages_SteamAPI_v002`, manual callback dispatch). All Steam calls on one locked
-  OS thread.
-- `"mode": "both"` (default) and Steam inside the game run `runRoom` (room.go): one bridge hosts
-  the hub; Steam friends reach it by lobby, relay players by the host's `lmphost` announcement and
-  `tun` messages through the relay. The exe's own Steam mode keeps the old `runSteam` loop.
+- Steam is called through `syscall.LazyDLL` on the game's
+  `Engine/Binaries/ThirdParty/Steamworks/Steamv157/Win64/steam_api64.dll` (SDK 1.57 flat API:
+  `SteamUser_v021`, `SteamFriends_v017`, `SteamMatchmaking_v009`, `SteamNetworkingMessages_SteamAPI_v002`).
+- The bridge runs `runRoom` (room.go): one bridge hosts the hub; Steam friends reach it by lobby,
+  relay players by the host's `lmphost` announcement and `tun` messages through the relay.
+  `"mode": "relay"` (dev_mode) runs `runRelay` alone.
 - The updater (bridge/update.go, DLL only) installs `LibrarianMP-<ver>-Mod.zip` from the latest
   GitHub release, checked against the release's `SHA256SUMS.txt`: keep those asset names and the
   zip's `Mods/LibrarianMP/` layout in scripts/release-assets.sh. It never writes config.json, ipc/,
   or a bridge file that already exists (versioned names).
-- Changing shared bridge code: bump `NetVersion` (new DLL); bump the exe `Version` only if the exe's
-  behaviour changes.
-- The exe name carries the bridge's version (`LibrarianMP-Bridge-<ver>.exe`) because a running
-  game keeps the old exe locked. The bridge has its OWN version, like the relay: bump `Version` in
-  bridge/main.go and `BRIDGE_VERSION` in main.lua together, only when bridge/ changes
+- The DLL name carries its version (`LibrarianMP-Net-<ver>.dll`) because a running game keeps the
+  loaded DLL locked. Changing bridge/: bump `NetVersion` and `NET_VERSION` together
   (`scripts/build.sh` checks they match). Mod-only changes bump `VERSION` in main.lua alone and
-  ship no new exe: Windows Smart App Control blocks new unsigned exes it has no reputation for.
+  ship no new DLL.
 - Restarting the game (bridge/relaunch_windows.go): never wait in a child of the game, since Steam
   counts the game's children as the game and ignores a launch while they live. The helper is
   created through WMI (Win32_Process.Create) so it sits outside the game's process tree.
-- The bridge exits when the game process is gone or `ipc/session.txt` changes.
+- A run ends when `ipc/session.txt` changes (a new session) or the mod sends `quit`; the DLL stays loaded.
 - `go vet` on Windows reports "possible misuse of unsafe.Pointer" for reads of Steam-owned memory;
   expected.
 
@@ -78,9 +85,14 @@ Things learned the hard way:
   (`"auto_update": "test"`). The owner merges `test` into `main` for full releases.
 
 ## Testing
-- `scripts/test.sh`: hub unit tests and two fake games (test/harness.lua) through real bridges and
-  a relay, once in relay mode and once in both mode: A under `lua5.4` with the bridge in-process
-  (the DLL built as a .so), B under `luatex --luaonly` with the exe. Steam mode can only be tested on Windows with Steam running.
+- `scripts/test.sh`: Go tests and two fake games (test/harness.lua) through a local relay, once in
+  relay mode and once in both mode, each under `lua5.4` with the bridge in-process (the DLL built as
+  a Linux .so). Both connect when their level loads; the harness waits until they see each other
+  before its script starts, and paces frames on real time through the DLL's `now`/`sleep` (never
+  busy-wait on `os.clock`: it counts CPU time, which the bridge's threads push ahead). Steam can
+  only be tested on Windows with Steam running.
+- No `lua5.4` in a cloud session? Build one from `third_party/lua-5.4.7` with a 15-line `main()`
+  that sets `arg` and runs the script (gcc is there); no package install needed.
 
 ## Secrets
 - Never commit real relay addresses, passwords, LAN IPs or player names. They live in

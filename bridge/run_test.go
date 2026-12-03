@@ -9,8 +9,6 @@ import (
 
 // In the DLL a new session (mod reload) and "quit" must end the run, never the process.
 func TestInProcessRunsRestartAndStop(t *testing.T) {
-	inProcess = true
-	defer func() { inProcess = false }()
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "config.json")
 	os.WriteFile(cfg, []byte(`{"mode":"relay","servers":[{"server":"127.0.0.1:1","tls":false}]}`), 0o644)
