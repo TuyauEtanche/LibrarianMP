@@ -1,0 +1,69 @@
+# How the game's books and bookcases behave
+
+Our own notes, written from a one-time study of the game's Blueprints (December 2026, game build
+5.5.3-39772772). They describe behaviour only. The decompiled Blueprints themselves are the
+developer's code and stay out of this repo. `docs/game-classes.txt` lists the classes and functions.
+
+## Books (BP_GrabbingBook, parent BP_GrabbingItem)
+
+- **Floor copy.** A book lying still is drawn as an instance in BP_HISM_Manager, with the book
+  actor hidden. `SetActorVisible(true)` shows the actor and hides its instance at once.
+  `SetActorVisible(false)` places the instance at the actor's transform and hides the actor 0.2 s
+  later.
+- **AttachedActor** is the bookcase holding the book:
+  - Set by `MoveToBookCase` (only when the local player owns the book; see below), by
+    `MoveToCaseWithSkill` (spells) and by the bookcase's `SetPlacingBookInfo` (save load).
+  - Cleared by `DetachActor`, which also calls the bookcase's `BookDetached`, but only when the
+    book is attached to that bookcase.
+- **OwningCharacter** is the local player carrying it. It is set by the grab and cleared on drop
+  (`HoldCancel`, `Cancel`) and by `MoveToBookCase`.
+- **`CanBeGrab`** is true only when the book has neither an AttachedActor nor an OwningCharacter.
+- **`MoveToBookCase(target, case)`** does nothing at all when the local player doesn't own the
+  book. Otherwise it records AttachedActor and plays the `ToBookCase` timeline. When the timeline
+  ends, the book stops ticking and plays the placement glow if `NeedPlayCorrectEffect` is set; the
+  floor copy appears when the glow ends, or at once when there is no glow.
+- **`SetSimulate(on)`:**
+  - With `on`: physics starts. After 3 s the book checks its speed every second, and puts itself to
+    rest once it has been still for two checks or has moved for more than 10.
+  - With `off` on an attached book: physics stops and the book records its transform. Nothing else.
+  - With `off` on a loose book: the actor moves to the mesh and the mesh is re-attached. Then the
+    game projects the book onto the navigation mesh. If that works, the book turns into its floor
+    copy (unless its same-type highlight is on). If not, the book is moved to its **SpawnTransform**
+    and the notice "The book went past the boundaries of the map, thus returned to its original
+    position." appears. A top shelf is too far above the floor for the projection.
+- **Grab** (`Interact`): `SetSimulate(false)` first, then the actor is shown, `DetachActor`, and
+  `PickUpGameItem` into the player's bag. The book's place in the hand stack is its index in the
+  bag times `Height`.
+- **`ToggleSameTypeEffect(off)`** on a loose, unowned book calls `SetActorVisible(IsSimulating)`,
+  so a resting book becomes its floor copy.
+
+## Bookcases (BP_BookCase; the 4x5, 4x16 and 6x16 versions only set the layout)
+
+- **`InsertBook(idx, book)`**, in this order:
+  1. Calls the book's `MoveToBookCase` with the slot's transform. This does nothing for another
+     player's book, so that book stays unattached.
+  2. Puts the book in `PlacingBookInfo[idx]`.
+  3. Drops the book from the **local player's** bag (`DropGameItem`).
+  4. Raises the counters: `GameManager.BookInserted`, and `RowFinished` when the row is complete.
+  5. Gives the book its verdict (`Correct`).
+
+  So a remote shelving counts, but the mod must attach the book itself.
+- **`BookDetached(book)`** lowers the counters (`BookTaken`, and `RowUnfinished` if the row was
+  done) and empties the book's slot. It does not clear the book's AttachedActor.
+- **`SetPlacingBookInfo(idx, book)`** ignores anything that isn't a book (nil included). It fills
+  the slot, attaches the book, snaps it to the slot and checks whether the row is finished.
+- **`ReturnBookToCase`** is the spell path: `MoveToCaseWithSkill`, then the slot is filled when the
+  book arrives (`BookDonePlace`).
+
+## What this means for the mod
+
+- After applying another player's shelving with `InsertBook`, set the book's `AttachedActor` to the
+  bookcase (0.3.56). Without it:
+  - Putting the book to rest on a high shelf sent it back to its spawn point.
+  - Grabbing it later skipped `BookDetached`, so the slot kept the book and the counters didn't go
+    down.
+- Call `SetSimulate(false)` only on a book that is falling. On a loose book at rest it is useless,
+  and off the floor it sends the book back to its spawn point.
+- When another player shelves a book that is also in your hands, `InsertBook` takes it out of your
+  bag but leaves it drawn in your hands, which leaves a gap in the stack. Two players holding the
+  same book is the plan's "Conflicts" item.

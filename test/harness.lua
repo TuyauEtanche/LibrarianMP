@@ -12,6 +12,11 @@ local function obj(name, fields)
 end
 
 -- world: 5 books, one bookcase with 8 slots
+-- The bookcase's slots sit on a top shelf, too high above the floor's navigation mesh: as in the
+-- game (BP_GrabbingBook SetSimulate), a book put to rest there that isn't attached to a bookcase is
+-- sent back to where it spawned ("The book went past the boundaries of the map").
+local SLOT_Z, NAV_Z = 700, 400
+local map_resets = 0
 local same_type_off = {} -- book name -> ToggleSameTypeEffect(false) calls
 local books = {}
 local hooks = {} -- RegisterHook targets, by function path
@@ -22,6 +27,10 @@ for i = 1, 5 do
         -- Like the game: the actor (aloc) and its mesh SM_Book_1 (loc, what you see). While the mesh
         -- simulates physics it moves on its own and the actor stays behind.
         aloc = { X = i * 100, Y = 0, Z = 0 }, sim = false,
+        spawn = { X = i * 100, Y = 0, Z = 0 },
+        -- The bookcase it belongs to (set by the game's MoveToBookCase and SetPlacingBookInfo, cleared
+        -- by its DetachActor when a player grabs it).
+        AttachedActor = nil,
         K2_GetActorLocation = function(self) return self.aloc end,
         K2_GetActorRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end,
         K2_SetActorLocationAndRotation = function(self, l)
@@ -44,7 +53,20 @@ for i = 1, 5 do
             local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:SetActorVisible"]
             if h then h({ get = function() return self end }, { get = function() return v end }) end
         end,
-        SetSimulate = function(self, on) self.sim = on; self.simf = 0; if not on and not self.copy then self:SetActorVisible(false) end end,
+        -- As decompiled: SetSimulate(false) on a book attached to a bookcase only stops physics. A loose
+        -- book is put to rest where it is if the navigation mesh is near (actor hidden, floor copy
+        -- shown), else it goes back to its spawn point with a notice.
+        SetSimulate = function(self, on)
+            self.sim = on; self.simf = 0
+            if on then return end
+            if self.AttachedActor and self.AttachedActor:IsValid() then return end
+            if self.loc.Z > NAV_Z then
+                map_resets = map_resets + 1
+                self.loc = { X = self.spawn.X, Y = self.spawn.Y, Z = self.spawn.Z }; self.aloc = self.loc
+                return
+            end
+            if not self.copy then self:SetActorVisible(false) end
+        end,
         IsSimulatePhysics = function(self) return self.sim end,
         coll = true, SetActorEnableCollision = function(self, c) self.coll = c end,
         K2_GetRootComponent = function() return { SetSimulatePhysics = function() end } end,
@@ -94,20 +116,35 @@ case.InsertBook = function(self, idx, b)
     -- animation never ran for a book shelved on behalf of another player (one not grabbed here).
     local mtb = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:MoveToBookCase"]
     if mtb then
-        local tf = { Translation = { X = 900, Y = 10, Z = 150 + idx }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 } }
+        local tf = { Translation = { X = 900, Y = 10, Z = SLOT_Z + idx }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 } }
         mtb({ get = function() return b end }, { get = function() return tf end })
     end
     -- A book grabbed here: the game's own animation ends with its placement glow.
-    if b.grabbed then b.loc = { X = 900, Y = 10, Z = 150 + idx }; b.aloc = b.loc; b:ToBookCase__FinishedFunc() end
+    -- MoveToBookCase does nothing for a book the local player doesn't hold: only a grabbed one is
+    -- attached to the bookcase (decompiled; the mod must attach the others itself).
+    if b.grabbed then b.AttachedActor = self; b.loc = { X = 900, Y = 10, Z = SLOT_Z + idx }; b.aloc = b.loc; b:ToBookCase__FinishedFunc() end
     b.grabbed = false
 end
 case.BookDetached = function(self, b)
+    self.taken = (self.taken or 0) + 1 -- the game lowers its counters here (GameManager:BookTaken)
     for i, x in ipairs(self.PlacingBookInfo) do if x == b then self.PlacingBookInfo[i] = empty end end
 end
 -- Placement previews: the game's Looking shows a green preview; only EndLooking clears it.
 case.EndLooking = function(self) self.ended = (self.ended or 0) + 1 end
 case.ToggleCorrectBookCaseEffect = function() end
-case.SetPlacingBookInfo = function(self, idx, b) self.PlacingBookInfo[idx + 1] = b or empty end
+-- As decompiled: it ignores anything but a book (a nil does nothing), and attaches the book.
+case.SetPlacingBookInfo = function(self, idx, b)
+    if not b then return end
+    self.PlacingBookInfo[idx + 1] = b; b.AttachedActor = self
+end
+-- A player grabbing a book (the game's Interact): physics off first, then DetachActor, which tells
+-- the book's bookcase only if the book is attached to it, and clears the attachment.
+local function grab_book(bk)
+    bk:SetSimulate(false)
+    local ac = bk.AttachedActor
+    if ac and ac.BookDetached then ac:BookDetached(bk) end
+    bk.AttachedActor = nil; bk.grabbed = true
+end
 -- A second bookcase nobody shelves into: clearing another player's placement highlights must leave
 -- it alone (0.3.52 cleared every bookcase and all 3,072 books, a 0.3 s freeze each time).
 local other_case = obj("BP_BookCase_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_BookCase_C_8",
@@ -340,6 +377,7 @@ local dt_w = { get = function() return 1 / 30 end }
 local frames = math.floor(secs * 30)
 local fall_z, fall_seen = {}, 0      -- B: heights book 3 is shown at while A's copy falls
 local midslide_swap = false
+local glow_copy, shelved_by_a -- book 2 shelved by A, as B sees it
 local midair_copy = 0                  -- B: swaps that left book 3's floor copy showing mid-flight
 local SKILL_HOOK = "/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:MoveToCaseWithSkill"
 local spell_seen = { {}, {} }          -- B: distinct spots books 4 and 5 are shown at while A's spell shelves them
@@ -445,7 +483,8 @@ for f = 1, frames do
             books[5]:SetActorHiddenInGame(true) end
         if f == 300 then
             bag.Items = {}
-            for i = 4, 5 do local bk = books[i]; spell_from[i] = { X = bk.loc.X, Y = bk.loc.Y, Z = bk.loc.Z }; bk.grabbed = false end
+            -- (MoveToCaseWithSkill attaches each book to its bookcase as the spell starts.)
+            for i = 4, 5 do local bk = books[i]; spell_from[i] = { X = bk.loc.X, Y = bk.loc.Y, Z = bk.loc.Z }; bk.grabbed = false; bk.AttachedActor = case end
             local h = hooks[SKILL_HOOK]
             if h then h({ get = function() return books[4] end }) end
             pawn.IsAutoShelving = true
@@ -457,7 +496,7 @@ for f = 1, frames do
             local u = (f - 300) / 18
             for i = 4, 5 do
                 local bk, a = books[i], spell_from[i]
-                bk.loc = { X = lerp(a.X, 900, u), Y = lerp(a.Y, 10, u), Z = lerp(a.Z, 150 + i, u) + 60 * math.sin(math.pi * u) }
+                bk.loc = { X = lerp(a.X, 900, u), Y = lerp(a.Y, 10, u), Z = lerp(a.Z, SLOT_Z + i, u) + 60 * math.sin(math.pi * u) }
                 bk.aloc = bk.loc
             end
         end
@@ -476,13 +515,22 @@ for f = 1, frames do
             local h = hooks["/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_GrabbingBook_C:SetActorVisible"]
             if h then h({ get = function() return bk end }, { get = function() return false end }) end
         end
-        if f == 168 then print(("[harness B] shelved by A: book2 loc=%d,%d,%d copy=%s swapped=%s"):format(books[2].loc.X, books[2].loc.Y, books[2].loc.Z,
-            books[2].copy and books[2].copyloc and ("%.0f,%.0f,%.0f"):format(books[2].copyloc.X, books[2].copyloc.Y, books[2].copyloc.Z) or "none",
-            tostring(midslide_swap))) end
-        if f == 170 then case:BookDetached(books[2]); books[2].grabbed = true; bag.Items = { books[2] } end  -- B takes it off the shelf
+        -- (Printed at the end: the floor copy is placed when the placement glow ends, after 1 s.)
+        if f == 168 then shelved_by_a = ("book2 loc=%d,%d,%d"):format(books[2].loc.X, books[2].loc.Y, books[2].loc.Z) end
+        if f == 170 then grab_book(books[2]); bag.Items = { books[2] } end  -- B takes it off the shelf
         if f == 220 then bag.Items = {}; case:InsertBook(0, books[2]) end          -- and shelves it in slot 1
     end
     if f == 200 then print(("[harness %s] t=6.7s book2 hidden=%s slot3=%s"):format(role, tostring(books[2].hidden), tostring(case.PlacingBookInfo[3] == books[2]))) end
+    -- The placement glow lasts 1 s; its end turns the book into its floor copy (CorrectEffect's end).
+    for _, bk in ipairs(books) do
+        if bk.glowf then
+            bk.glowf = bk.glowf + 1
+            if bk.glowf == 30 then
+                bk:SetActorVisible(false)
+                if bk == books[2] and not glow_copy then glow_copy = ("%.0f,%.0f,%.0f"):format(bk.copyloc.X, bk.copyloc.Y, bk.copyloc.Z) end
+            end
+        end
+    end
     -- The game's physics on B (A's throw is scripted): falls to the floor (z 12 here), and the game puts
     -- a book that has lain still for a second to rest.
     if role == "B" then
@@ -577,6 +625,10 @@ if not STACK then
     print(("[harness %s] book1 shelved during the join slot8=%s"):format(role, tostring(case.PlacingBookInfo[8] == books[1])))
 end
 print(("[harness %s] placement glows on book2=%s"):format(role, table.concat(books[2].glows, ",")))
+if role == "B" then
+    print(("[harness B] shelved by A: %s copy=%s swapped=%s"):format(shelved_by_a or "?", glow_copy or "none", tostring(midslide_swap)))
+end
+print(("[harness %s] map boundary resets=%d, taken off shelves=%d"):format(role, map_resets, case.taken or 0))
 print(("[harness %s] book2 hidden=%s loc=%d,%d,%d slot1=%s slot3=%s inserts=%d"):format(role, tostring(books[2].hidden),
     books[2].loc.X, books[2].loc.Y, books[2].loc.Z, tostring(case.PlacingBookInfo[1] == books[2]), tostring(case.PlacingBookInfo[3] == books[2]), case.inserts))
 if role == "B" then

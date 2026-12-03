@@ -86,7 +86,12 @@ sim() {
     line=$(grep "harness $r\] book2" "$W/$r.out" || true)
     echo "$line"
     # inserts: A's two shelvings of book 2, B's, and book 1 shelved by A while B was joining (once).
-    case "$line" in *"slot1=true"*"inserts=5"*) ;; *) fail=1 ;; esac
+    case "$line" in *"slot1=true slot3=false inserts=5"*) ;; *) fail=1 ;; esac
+    # The bookcase's slots are on a shelf above the floor's navigation mesh: a shelved book the mod
+    # leaves unattached is sent back to its spawn point by the game (0.3.55: books shelved by
+    # another player on a top shelf), and taking it off the shelf must reach the bookcase.
+    line=$(grep "harness $r\] map boundary resets" "$W/$r.out" || true); echo "$line"
+    case "$line" in *"resets=0, taken off shelves="[1-9]*) ;; *) echo "$r: book sent back to its spawn point, or never taken off its shelf"; fail=1 ;; esac
     line=$(grep "harness $r\] book1 shelved during the join" "$W/$r.out" || true); echo "$line"
     case "$line" in *"slot8=true") ;; *) fail=1 ;; esac
     grep -q "undefined global" "$W/$r.out" && { grep "undefined global" "$W/$r.out"; fail=1; }
@@ -105,13 +110,13 @@ sim() {
   line=$(grep "harness B\] t=3.3s" "$W/B.out" || true); echo "$line"
   case "$line" in *"hidden=false carried=true floorcopy=false"*) ;; *) fail=1 ;; esac
   line=$(grep "harness B\] shelved by A" "$W/B.out" || true); echo "$line"
-  case "$line" in *"loc=900,10,152 copy=900,10,152 swapped=true"*) ;; *) fail=1 ;; esac
+  case "$line" in *"loc=900,10,702 copy=900,10,702 swapped=true"*) ;; *) fail=1 ;; esac
   line=$(grep "harness B\] midair" "$W/B.out" || true); echo "$line"
   case "$line" in *"copies=0"*) ;; *) fail=1 ;; esac
   line=$(grep "harness B\] avatar steps" "$W/B.out" || true); echo "$line"
   case "$line" in *"smooth=true"*) ;; *) fail=1 ;; esac
   line=$(grep "harness B\] spell" "$W/B.out" || true); echo "$line"
-  case "$line" in *"book4 slot=true at=900,10,154"*"book5 slot=true at=900,10,155"*) ;; *) fail=1 ;; esac
+  case "$line" in *"book4 slot=true at=900,10,704"*"book5 slot=true at=900,10,705"*) ;; *) fail=1 ;; esac
   for k in 4 5; do m=$(echo "$line" | sed -n "s/.*book$k slot=[a-z]* at=[-0-9,]* moves=\([0-9]*\).*/\1/p"); [ "${m:-0}" -ge 8 ] || fail=1; done
   line=$(grep "harness B\] billboard" "$W/B.out" || true); echo "$line"
   case "$line" in *"tex=testpic.png mesh=Plane scale=0.9,1.8 "*"z=90") ;; *) fail=1 ;; esac

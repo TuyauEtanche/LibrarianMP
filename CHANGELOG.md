@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.56
+Mod 0.3.56 (bridge DLL unchanged at 0.9.1, relay at 0.3.0). From a study of the game's own book
+and bookcase code (notes in `docs/game-notes.md`).
+- Fix: books another player shelved on a high shelf (the 2nd floor's top shelf) went back to where
+  they first appeared in your game, with "The book went past the boundaries of the map". In your
+  game, the bookcase never took such a book as its own: the game only does that for a book you hold.
+  When the mod then set the book down, the game treated it as a loose book far above the floor and
+  sent it back. The mod now attaches the book to its bookcase as the game does.
+- Fix: grabbing a book another player had shelved didn't take it off that bookcase in your game. The
+  slot kept the book and "Books well placed" didn't go down. This is likely why a grabbed book could
+  turn out to be a "fake" that snapped back to the shelf.
+- Fix: a book another player took off a high shelf could go back to its spawn point too. The mod
+  stopped its physics even though it wasn't falling, which ran the same check.
+- A book another player shelves becomes the game's cheap floor copy once its glow ends, as your own
+  do. Before, it stayed a full actor.
+- The mod's fallback for emptying a slot used a call the game ignores. It is gone: the game's own
+  detach always empties the slot.
+- Test: the harness's book and bookcase now behave like the game's (slots on a shelf above the
+  floor, attachment, the boundary check). Each sim asserts that no book is sent back to its spawn
+  point and that taking a book off a shelf reaches the bookcase. 0.3.55 fails it with four resets.
+
 ## 0.3.55
 Mod 0.3.55 (no code change; bridge DLL unchanged at 0.9.1, relay at 0.3.0).
 - Fix: on a fresh install from `LibrarianMP-<version>-Install-with-UE4SS.zip`, the mod never

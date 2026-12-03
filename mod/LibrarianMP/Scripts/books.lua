@@ -172,13 +172,45 @@ end
 -- The game picks a book up with SetSimulate(false) then SetActorVisible(true), and it also swaps
 -- books near the crosshair back and forth on its own, so a book we move is kept visible each tick.
 
---- Take a book over so we can move it (someone else carries or throws it), in the game's order:
---- stop physics (which rests it), then show the actor and hide its floor copy. Then move it.
-function freeze_and_move(b, loc, r)
-    local ok = pcall(function() b:SetSimulate(false) end)
-    if not ok then
+-- A book's bookcase (decompiled BP_GrabbingBook/BP_BookCase, 0.3.56): the book's AttachedActor is
+-- the bookcase holding it. The game sets it in MoveToBookCase (which does nothing for a book the
+-- local player doesn't hold, so never for another player's shelving), in MoveToCaseWithSkill and
+-- in the bookcase's SetPlacingBookInfo (save load), and clears it in DetachActor when a player
+-- grabs the book; DetachActor tells the bookcase (BookDetached: empties the slot, lowers the
+-- counters) only if the book is attached to it. And SetSimulate(false) on a book that isn't
+-- attached checks the navigation mesh under it: a book resting far above the floor (a top shelf)
+-- is sent back to its spawn point with "The book went past the boundaries of the map".
+function attach_book(b, case)
+    pcall(function() b.AttachedActor = case end)
+end
+function unattach_book(b)
+    pcall(function() b.AttachedActor = nil end)
+    local still; pcall(function() still = b.AttachedActor end)
+    if valid(still) then log("could not clear a book's bookcase: " .. short(full_name(b) or "?")) end
+end
+
+--- Whether physics moves the book now (nil if that can't be read).
+function book_simulating(b)
+    local sim; pcall(function() sim = b:IsSimulatePhysics() end)
+    if type(sim) ~= "boolean" then
         local mesh = book_mesh(b)
-        if mesh then pcall(function() mesh:SetSimulatePhysics(false) end) end
+        if mesh then pcall(function() sim = mesh:IsSimulatingPhysics("None") end) end
+    end
+    if type(sim) ~= "boolean" then return nil end
+    return sim
+end
+
+--- Take a book over so we can move it (someone else carries or throws it), in the game's order:
+--- stop physics if it falls (which rests it), then show the actor and hide its floor copy. Then
+--- move it. A book at rest needs no SetSimulate(false), and for one off the floor (on a shelf it
+--- was just taken from) that call would send it back to its spawn point (see attach_book).
+function freeze_and_move(b, loc, r)
+    if book_simulating(b) ~= false then
+        local ok = pcall(function() b:SetSimulate(false) end)
+        if not ok then
+            local mesh = book_mesh(b)
+            if mesh then pcall(function() mesh:SetSimulatePhysics(false) end) end
+        end
     end
     pcall(function() b:SetActorVisible(true) end)
     if loc and not near_origin(loc) then set_book_pose(b, loc, r) end
@@ -234,10 +266,13 @@ end
 function detach_here(b)
     local case, cname, idx = find_case_slot(b)
     if not case then return false end
+    -- The game's own detach empties the slot and lowers the counters; then the book is loose here
+    -- (as the game's DetachActor leaves it). (SetPlacingBookInfo can't empty a slot: the game
+    -- ignores anything but a book there.)
     local ok = applying(function() case:BookDetached(b) end)
-    -- If the game's own detach did not clear the slot, clear it directly.
+    unattach_book(b)
     if slot_book(case, idx) and full_name(slot_book(case, idx)) == full_name(b) then
-        applying(function() case:SetPlacingBookInfo(idx, nil) end)
+        log("BookDetached left " .. short(full_name(b) or "?") .. " in its slot")
     end
     if S.slot_of then S.slot_of[full_name(b) or ""] = nil end
     return ok
@@ -283,8 +318,8 @@ function play_glow(b, sh)
     local n = full_name(b) or ""
     local g = sh.glow
     if not cfg.shelve_glow or not valid(b) then return end
-    if (S.glowed[n] or -1) >= sh.t then trace("glow: the game's own animation ended on " .. short(n)); return end
-    if g ~= "abs" and g ~= "near" then trace(("glow: none for %s (%s)"):format(short(n), tostring(g))); return end
+    if (S.glowed[n] or -1) >= sh.t then trace("glow: the game's own animation ended on " .. short(n)); return true end
+    if g ~= "abs" and g ~= "near" then trace(("glow: none for %s (%s)"):format(short(n), tostring(g))); return false end
     local loc, r = book_pose(b)
     local pose = loc and { loc = loc, r = r }
     local ok, err = pcall(function() b.CorrectEffect:PlayFromStart() end)
@@ -292,9 +327,20 @@ function play_glow(b, sh)
     if not ok then
         local ok2, err2 = finish_like_game(b, pose)
         trace("glow: ran the game's animation end instead" .. (ok2 and "" or (", failed: " .. tostring(err2))))
-        return
+        return true
     end
     S.glowcheck[n] = { b = b, t = S.clock, pose = pose }
+    return true
+end
+
+--- The end of a shelving the mod finished, as the game ends its own (ToBookCase__FinishedFunc):
+--- the book stops ticking, and turns into its floor copy now, or when its glow ends (the glow's
+--- own end does that). Without this an attached book stayed shown as a full actor.
+function shelving_rest(b, sh)
+    pcall(function() b:SetSimulate(false) end) -- attached: physics off, nothing else
+    pcall(function() b:SetActorTickEnabled(false) end)
+    if not play_glow(b, sh) then pcall(function() b:SetActorVisible(false) end) end
+    schedule_clear(sh)
 end
 
 --- The game shows where a held book would go (a green preview book in the slot the player aims
@@ -477,7 +523,7 @@ function apply_book(pawn, m)
         local case = cases_by_name(false)[m.case]
         if not valid(case) then case = cases_by_name(true)[m.case] end
         local here = valid(case) and slot_book(case, m.idx)
-        if here and full_name(here) == full_name(b) then set_book_hidden(b, false); return end
+        if here and full_name(here) == full_name(b) then set_book_hidden(b, false); attach_book(b, case); return end
         set_book_hidden(b, false)
         local inserted = false
         if valid(case) and not here then
@@ -500,6 +546,8 @@ function apply_book(pawn, m)
             inserted = ok
             if not ok then log("InsertBook failed: " .. tostring(err)); S.shelving[bname] = nil
             else
+                -- InsertBook leaves another player's book unattached here (see attach_book).
+                attach_book(b, case)
                 sh.glow = placement_glow(b)
                 trace(("shelving %s for #%s: glow %s"):format(short(bname), tostring(m.from), tostring(sh.glow)))
             end
@@ -559,14 +607,12 @@ function shelve_tick()
             keep_shown(b)
             if u >= 1 then
                 S.shelving[n] = nil
-                -- At rest in the slot, as the game ends it. Show it first: SetSimulate(false) only
-                -- moves the floor copy when the book is shown, and the game may have swapped it
-                -- for its copy mid-slide (the copy then stayed short of the shelf).
+                -- At rest in the slot, as the game ends it. Show it first: the game may have swapped
+                -- it for its floor copy mid-slide, and the copy must be placed from the slot (it
+                -- then stayed short of the shelf).
                 pcall(function() b:SetActorVisible(true) end)
-                pcall(function() b:SetSimulate(false) end)
                 trace("shelving done by the mod: " .. short(n))
-                play_glow(b, sh)
-                schedule_clear(sh)
+                shelving_rest(b, sh)
             end
         else
             local t = sh.target
@@ -582,10 +628,8 @@ function shelve_tick()
                 local off = not now or math.abs(now.X - t.X) + math.abs(now.Y - t.Y) + math.abs(now.Z - t.Z) > 5
                 if off then
                     freeze_and_move(b, { X = t.X, Y = t.Y, Z = t.Z }, { Pitch = t.P, Yaw = t.Yw, Roll = t.R })
-                    pcall(function() b:SetSimulate(false) end)
                     trace(("shelving: %s ended at %s, not in its slot: moved it there"):format(short(n), now and fmt3(now) or "?"))
-                    play_glow(b, sh)
-                    schedule_clear(sh)
+                    shelving_rest(b, sh)
                 else
                     trace("shelving: the game's animation put " .. short(n) .. " in its slot")
                     play_glow(b, sh) -- no-op if the game's own animation end played it

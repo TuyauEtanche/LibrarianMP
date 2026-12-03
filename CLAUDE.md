@@ -31,6 +31,11 @@ Things learned the hard way:
 - Book identity: `ItemInfo.AssetIdx` + `ItemInfo.Chapter` (`book:<aidx>|<chapter>`); actor name
   suffix disambiguates duplicates. Bookcases are level-placed, so their full names match on every
   machine. `PlacingBookInfo` is the slot array (0-based slot index in game calls).
+- A book's `AttachedActor` is its bookcase. `InsertBook` sets it only for a book the local player
+  holds, so after applying another player's shelving the mod sets it (`attach_book`). Call
+  `SetSimulate(false)` only on a falling book: on a loose book off the floor (a top shelf) the game
+  sends the book back to its spawn point ("went past the boundaries of the map"). How the game's books
+  and bookcases behave: docs/game-notes.md (0.3.56; never commit decompiled Blueprints).
 - Useful game functions (see docs/game-classes.txt): `BP_BookCase_C:InsertBook(slot, book)`,
   `BookDetached(book)`, `SetPlacingBookInfo(slot, book)`; `GameManager:GetAllBookActorWithIndex`;
   book `MoveToBookCase`, `SetActorVisible`.
