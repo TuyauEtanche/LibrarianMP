@@ -58,7 +58,7 @@ jobs:
           sudo apt-get install -y -qq lua5.4 gcc-mingw-w64-x86-64 >/dev/null
           scripts/test.sh
 
-      - name: UE4SS for the bundle (the experimental build in package/ue4ss: UE 5.5 needs it)
+      - name: UE4SS for the bundle (experimental build in package/ue4ss, UE 5.5 needs it)
         if: steps.ver.outputs.exists == 'false'
         run: |
           (cd package/ue4ss && sha256sum -c SHA256SUMS)
