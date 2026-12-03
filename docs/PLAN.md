@@ -395,6 +395,7 @@ Each step ends with tests passing, a version bump and a CHANGELOG entry, so ever
 10. Host migration and the shared library.
 11. Steam Deck and Linux pass: Proton install, controller-only play, on-screen keyboard, 1280×800.
 12. Counters check, French text, polish.
+    - Smooth movement from slow senders: positions are sent from the tick hook, so a player whose game runs at a low frame rate (a weak laptop, a Steam Deck saving battery, or an unfocused window, which Unreal throttles) looks choppy to everyone else. Send position updates at a steady rate where possible, and make the smoothing handle sparse updates gracefully (for example by extrapolating briefly instead of freezing, then easing back).
 
 Build every UI step for controller and Proton from the start; step 11 is the final check, not the first time it runs there.
 
