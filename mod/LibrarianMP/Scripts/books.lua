@@ -312,6 +312,96 @@ function game_shelve(pawn, case, idx, b)
     return true
 end
 
+--- Where a bookcase's slots are (its SpawnPoints, in slot order), read once per world: a spell
+--- names its target slot by transform only.
+function slot_spots(cname, case)
+    S.slot_spots = S.slot_spots or {}
+    local spots = S.slot_spots[cname]
+    if spots then return spots end
+    spots = {}
+    pcall(function()
+        local sp = case.SpawnPoints
+        for i = 1, #sp do
+            local c = sp[i]
+            spots[i] = (valid(c) and v3(c:K2_GetComponentLocation())) or false
+        end
+    end)
+    S.slot_spots[cname] = spots
+    return spots
+end
+
+--- The slot (0-based) of a bookcase at a world location, or nil.
+function slot_at(cname, case, loc)
+    local best, bd
+    for i, l in ipairs(slot_spots(cname, case)) do
+        if l then
+            local d = math.abs(l.X - loc.X) + math.abs(l.Y - loc.Y) + math.abs(l.Z - loc.Z)
+            if not bd or d < bd then best, bd = i - 1, d end
+        end
+    end
+    if bd and bd < 5 then return best end
+    return nil
+end
+
+--- A spell of mine (Auto-Shelving) sends one of my books to a slot (the game's MoveToCaseWithSkill,
+--- hooked): tell the others once, so their games fly it there with their own spell flight
+--- (BP_BookCase ReturnBookToCase) instead of being streamed its path. Its "shelved" follows when
+--- it lands here (follow_drops), as before.
+function send_spell(b, tfp, casep, popp)
+    local tf, case, pop
+    pcall(function() tf = tfp:get() end)
+    pcall(function() case = casep:get() end)
+    pcall(function() pop = popp:get() end)
+    local n, k = full_name(b), book_key(b)
+    local cname = valid(case) and full_name(case)
+    local loc
+    pcall(function() loc = v3(tf.Translation) end)
+    local idx = cname and loc and slot_at(cname, case, loc)
+    if not (n and k and idx) then
+        trace("spell " .. short(n or "?") .. ": target slot not found, its flight is streamed")
+        return
+    end
+    local m = { t = "book", key = k, st = "spell", obj = n:match("([^%.:]+)$"), case = cname, idx = idx,
+                pop = pop == true or nil }
+    -- Where it leaves from: the book if it is shown, else my hands.
+    local hidden; pcall(function() hidden = b.bHidden end)
+    local l, r
+    if hidden ~= true then l, r = book_pose(b) end
+    if not l then l, r = hand_pose() end
+    if l then m.x, m.y, m.z, m.p, m.yw, m.r = r1(l.X), r1(l.Y), r1(l.Z), r1(r.Pitch), r1(r.Yaw), r1(r.Roll) end
+    send_book(m)
+    local st = S.settling[n]
+    if st then st.spell_sent = true end
+end
+
+--- Stop the game's spell flight of a book here (someone took it mid-flight).
+function cancel_spell(b, bname)
+    S.spelling[bname] = nil
+    pcall(function() b.BezierCurveMove:Stop() end)
+    pcall(function() b.NS_MagicTrail_01:SetActive(false, false) end)
+end
+
+--- Others' spell flights here: the game fills the slot when the book arrives. If it hasn't after
+--- 12 s, shelve it the usual way (every 0.5 s, only while there is one).
+function spell_tick(pawn)
+    for n, sp in pairs(S.spelling) do
+        local b = sp.b
+        local here = valid(sp.case) and slot_book(sp.case, sp.idx)
+        if not valid(b) or not valid(sp.case) then
+            S.spelling[n] = nil
+        elseif here and full_name(here) == n then
+            S.spelling[n] = nil
+            note_slot(sp.case, sp.idx, b)
+        elseif S.clock - sp.t > 12 then
+            cancel_spell(b, n)
+            if not here then
+                local ok = game_shelve(pawn, sp.case, sp.idx, b)
+                trace(("spell flight of %s never arrived: shelved it (%s)"):format(short(n), tostring(ok)))
+            end
+        end
+    end
+end
+
 function pick_book(m)
     local books = find_books(m.key, true)
     if #books == 0 then return nil end
@@ -411,6 +501,34 @@ function apply_book(pawn, m)
     local was_flying = S.flying[bname] ~= nil
     S.flying[bname] = nil -- any other state ends a flight
     S.landing[bname] = nil
+    if S.spelling[bname] and m.st ~= "shelved" and m.st ~= "spell" then cancel_spell(b, bname) end
+
+    if m.st == "spell" and m.case and m.idx then
+        -- Another player's spell sends this book to a slot: the game flies it there (with its
+        -- trail), fills the slot when it arrives, counts it and plays the glow.
+        S.remote_held[m.key] = nil
+        local case = cases_by_name(false)[m.case]
+        if not valid(case) then case = cases_by_name(true)[m.case] end
+        local here = valid(case) and slot_book(case, m.idx)
+        if not valid(case) or here then return end -- the "shelved" that follows settles it
+        detach_here(b)
+        set_book_hidden(b, false)
+        if not (hand and book_pose(b)) and m.x then
+            freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 })
+        else
+            freeze_and_move(b, nil)
+        end
+        if m.pop then game_shelve(pawn, case, m.idx, b); return end
+        local ok, err = applying(function() case:ReturnBookToCase(m.idx, b, false) end)
+        if ok then
+            S.spelling[bname] = { b = b, case = case, cname = m.case, idx = m.idx, t = S.clock }
+        else
+            log("ReturnBookToCase failed: " .. tostring(err))
+            game_shelve(pawn, case, m.idx, b)
+        end
+        trace(("spell flight of %s for #%s through the game: %s"):format(short(bname), tostring(m.from), tostring(ok)))
+        return
+    end
 
     if m.st == "held" then
         S.carry_stats.held = S.carry_stats.held + 1
@@ -435,6 +553,10 @@ function apply_book(pawn, m)
 
     elseif m.st == "shelved" and m.case and m.idx then
         S.remote_held[m.key] = nil
+        -- Its spell flight here fills that slot when it arrives.
+        local sp = S.spelling[bname]
+        if sp and sp.cname == m.case and sp.idx == m.idx and S.clock - sp.t < 12 then return end
+        if sp then cancel_spell(b, bname) end
         local case = cases_by_name(false)[m.case]
         if not valid(case) then case = cases_by_name(true)[m.case] end
         local here = valid(case) and slot_book(case, m.idx)
@@ -768,7 +890,7 @@ function follow_drops()
             local age = S.clock - st.t0
             local hidden; pcall(function() hidden = b.bHidden end)
             local sent = st.sent
-            if cfg.live_drops and hidden ~= true and (not sent
+            if cfg.live_drops and hidden ~= true and not st.spell_sent and (not sent
                 or math.abs(loc.X - sent.X) + math.abs(loc.Y - sent.Y) + math.abs(loc.Z - sent.Z) > 0.5
                 or math.abs(r.Pitch - sent.P) + math.abs(r.Yaw - sent.Yw) + math.abs(r.Roll - sent.R) > 1) then
                 st.sent = { X = loc.X, Y = loc.Y, Z = loc.Z, P = r.Pitch, Yw = r.Yaw, R = r.Roll }

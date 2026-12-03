@@ -29,6 +29,7 @@ S = {
     just_shelved = {},   -- book full name -> clock when my shelve hook reported it
     skill = {},          -- book full name -> clock: my book sent to a shelf by a spell (Auto-Shelving)
     shelve_queue = {},   -- book full name -> { m=, t=, b= }: my shelvings, sent a moment later (see flush_shelves)
+    spelling = {},       -- book full name -> { b=, case=, cname=, idx=, t= }: others' spell flights the game plays here
     landing = {},        -- book full name -> { b=, t= }: others' books finishing their landing under physics
     carried = {},        -- book full name -> { b=, name=, from=, tr= }: books others hold, shown in their hands
     carry_last = {},     -- peer id -> book full name: the book they picked up last (shown when none is streamed)

@@ -168,6 +168,7 @@ function tick(pawn, dt)
     if next(S.flying) then pcall(move_flying) end
     if next(S.carried) then pcall(move_carried) end
     if next(S.landing) then pcall(land_tick) end
+    if next(S.spelling) and S.clock - (S.spell_t or -1e9) >= 0.5 then S.spell_t = S.clock; pcall(spell_tick, pawn) end
     -- The shelf-slot table (books.lua): built once 5 s into a level, then one bookcase re-read every 0.25 s.
     if not S.slot_of and S.world_t and S.clock - S.world_t > 5 then pcall(slot_index) end
     if S.slot_of and S.clock - (S.slot_scan_t or -1e9) >= 0.25 then S.slot_scan_t = S.clock; pcall(slot_refresh_tick) end
@@ -239,12 +240,16 @@ hook_visible = function()
     log(ok and "hooked book SetActorVisible" or ("could not hook SetActorVisible: " .. tostring(err)))
     -- A spell (Auto-Shelving) flying one of my books to a shelf.
     pcall(function()
-        RegisterHook(BOOK_BP .. ":MoveToCaseWithSkill", function(self)
+        RegisterHook(BOOK_BP .. ":MoveToCaseWithSkill", function(self, TargetTransform, AttachedActor, BezierPointOffset, IsPop)
             if S.applying or not S.my_id or not S.joined or not cfg.sync_books then return end
             local b; pcall(function() b = self:get() end)
             if not valid(b) then return end
             local n = full_name(b)
-            if n and (S.bag[n] or S.shelve_queue[n] or (S.pawn and in_my_bag(S.pawn, b))) then pcall(mark_skill, b) end
+            if n and (S.bag[n] or S.shelve_queue[n] or (S.pawn and in_my_bag(S.pawn, b))) then
+                pcall(mark_skill, b)
+                local ok, err = pcall(send_spell, b, TargetTransform, AttachedActor, IsPop)
+                if not ok then log("spell sync error: " .. tostring(err)) end
+            end
         end)
     end)
 end

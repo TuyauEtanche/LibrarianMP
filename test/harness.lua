@@ -34,6 +34,8 @@ for i = 1, 5 do
         K2_GetActorLocation = function(self) return self.aloc end,
         K2_GetActorRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end,
         K2_SetActorLocationAndRotation = function(self, l)
+            self.modmoves = (self.modmoves or 0) + 1 -- only the mod calls this here
+            if self.spellf then self.modmoves_spell = (self.modmoves_spell or 0) + 1 end -- during the game's spell flight
             self.aloc = { X = l.X, Y = l.Y, Z = l.Z }
             if not self.sim then self.loc = { X = l.X, Y = l.Y, Z = l.Z } end
         end,
@@ -123,6 +125,21 @@ case.InsertBook = function(self, idx, b)
     self.inserts = self.inserts + 1
     -- The game's verdict: here this case is book 2's, and slot 3 (idx 2) is its exact place.
     b.NeedPlayCorrectEffect = false
+    b:Correct(idx == 2)
+end
+-- Slot positions (as SpawnPoints components) and the spell's way of sending a book to a slot,
+-- as decompiled: ReturnBookToCase starts the book's spell flight (MoveToCaseWithSkill: attached,
+-- shown, a Bezier flight with a trail) and gives the verdict; when the flight ends, the book's
+-- BookDonePlace fills the slot and counts it, and the glow plays.
+case.SpawnPoints = {}
+for i = 1, 8 do
+    case.SpawnPoints[i] = obj("SpawnPoint" .. i, { K2_GetComponentLocation = function() return { X = 900, Y = 10, Z = SLOT_Z + i - 1 } end })
+end
+case.ReturnBookToCase = function(self, idx, b, pop)
+    self.returns = (self.returns or 0) + 1
+    b.MovingIndex = idx; b.AttachedActor = self
+    b:SetActorVisible(true)
+    b.spellf = { from = { X = b.loc.X, Y = b.loc.Y, Z = b.loc.Z }, to = { X = 900, Y = 10, Z = SLOT_Z + idx }, f = 0, case = self }
     b:Correct(idx == 2)
 end
 case.BookDetached = function(self, b)
@@ -487,10 +504,17 @@ for f = 1, frames do
             -- (MoveToCaseWithSkill attaches each book to its bookcase as the spell starts.)
             for i = 4, 5 do local bk = books[i]; spell_from[i] = { X = bk.loc.X, Y = bk.loc.Y, Z = bk.loc.Z }; bk.grabbed = false; bk.AttachedActor = case end
             local h = hooks[SKILL_HOOK]
-            if h then h({ get = function() return books[4] end }) end
+            -- The hook gets MoveToCaseWithSkill's parameters: target, bookcase, Bezier offset, pop.
+            local function spell(i)
+                if not h then return end
+                local tf = { Translation = { X = 900, Y = 10, Z = SLOT_Z + i }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 } }
+                h({ get = function() return books[i] end }, { get = function() return tf end }, { get = function() return case end },
+                  { get = function() return 0 end }, { get = function() return false end })
+            end
+            spell(4)
             pawn.IsAutoShelving = true
             case:InsertBook(5, books[5])
-            if h then h({ get = function() return books[5] end }) end
+            spell(5)
         end
         if f == 301 then pawn.IsAutoShelving = false end
         if f > 300 and f <= 318 then
@@ -515,6 +539,20 @@ for f = 1, frames do
         if f == 220 then bag.Items = {}; case.preview = false; case:InsertBook(0, books[2]) end
     end
     if f == 200 then print(("[harness %s] t=6.7s book2 hidden=%s slot3=%s"):format(role, tostring(books[2].hidden), tostring(case.PlacingBookInfo[3] == books[2]))) end
+    -- A spell flight started here by ReturnBookToCase (0.6 s), then BookDonePlace and the glow.
+    for _, bk in ipairs(books) do
+        local t = bk.spellf
+        if t then
+            t.f = t.f + 1
+            local u = math.min(1, t.f / 18)
+            bk.loc = { X = lerp(t.from.X, t.to.X, u), Y = lerp(t.from.Y, t.to.Y, u), Z = lerp(t.from.Z, t.to.Z, u) + 60 * math.sin(math.pi * u) }; bk.aloc = bk.loc
+            if u >= 1 then
+                bk.spellf = nil
+                t.case.PlacingBookInfo[bk.MovingIndex + 1] = bk; t.case.inserts = t.case.inserts + 1
+                if bk.NeedPlayCorrectEffect then bk.CorrectEffect:PlayFromStart() end
+            end
+        end
+    end
     -- The game's slide into a slot (ToBookCase, 0.5 s), then its end.
     for _, bk in ipairs(books) do
         local t = bk.tobc
@@ -642,9 +680,10 @@ if role == "B" then
     print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d physics=%s solid=%s floorcopy=%s"):format(fall_seen, tostring(books[3].hidden),
         books[3].loc.X, books[3].loc.Y, books[3].loc.Z, tostring(books[3].sim), tostring(books[3].coll), tostring(books[3].copy)))
     print(("[harness B] midair floor copies=%d"):format(midair_copy))
-    print(("[harness B] spell: book4 slot=%s at=%.0f,%.0f,%.0f moves=%d | book5 slot=%s at=%.0f,%.0f,%.0f moves=%d | inserts=%d"):format(
+    print(("[harness B] spell: book4 slot=%s at=%.0f,%.0f,%.0f moves=%d | book5 slot=%s at=%.0f,%.0f,%.0f moves=%d | inserts=%d game flights=%d mod moves=%d,%d"):format(
         tostring(case.PlacingBookInfo[5] == books[4]), books[4].loc.X, books[4].loc.Y, books[4].loc.Z, spell_n[1],
-        tostring(case.PlacingBookInfo[6] == books[5]), books[5].loc.X, books[5].loc.Y, books[5].loc.Z, spell_n[2], case.inserts))
+        tostring(case.PlacingBookInfo[6] == books[5]), books[5].loc.X, books[5].loc.Y, books[5].loc.Z, spell_n[2], case.inserts,
+        case.returns or 0, books[4].modmoves_spell or 0, books[5].modmoves_spell or 0))
     print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3)))
     if track_x0 and (outage_from or os.getenv("LMP_TEST_TRACK")) then
         print(("[harness B] A kept moving: dx=%.0f expected=%d"):format(track_x1 - track_x0, (frames - 440) * 3))

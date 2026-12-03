@@ -122,6 +122,9 @@ sim() {
   case "$line" in *"smooth=true"*) ;; *) fail=1 ;; esac
   line=$(grep "harness B\] spell" "$W/B.out" || true); echo "$line"
   case "$line" in *"book4 slot=true at=900,10,704"*"book5 slot=true at=900,10,705"*) ;; *) fail=1 ;; esac
+  # A's spell plays as the game's own spell flight on B (ReturnBookToCase, 0.3.58), one message per
+  # book instead of a streamed path; the mod never moves a book during that flight.
+  case "$line" in *"game flights=2 mod moves=0,0"*) ;; *) echo "B: A's spell was not flown by B's game alone"; fail=1 ;; esac
   for k in 4 5; do m=$(echo "$line" | sed -n "s/.*book$k slot=[a-z]* at=[-0-9,]* moves=\([0-9]*\).*/\1/p"); [ "${m:-0}" -ge 8 ] || fail=1; done
   line=$(grep "harness B\] billboard" "$W/B.out" || true); echo "$line"
   case "$line" in *"tex=testpic.png mesh=Plane scale=0.9,1.8 "*"z=90") ;; *) fail=1 ;; esac

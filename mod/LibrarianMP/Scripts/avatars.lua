@@ -321,7 +321,7 @@ function drop_world_cache()
     S.book_index, S.book_index_t = nil, -1e9
     S.bag, S.settling, S.cases, S.flying, S.carried, S.landing = {}, {}, nil, {}, {}, {}
     S.carry_last = {}
-    S.slot_of, S.slot_scan, S.slot_scan_t = nil, nil, nil
+    S.slot_of, S.slot_scan, S.slot_scan_t, S.slot_spots, S.spelling = nil, nil, nil, nil, {}
     S.skill, S.shelve_queue, S.pawn = {}, {}, nil
 end
 

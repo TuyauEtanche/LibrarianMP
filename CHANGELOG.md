@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.58
+Mod 0.3.58 (bridge DLL unchanged at 0.9.1, relay at 0.3.0). Second step of relying on the game's own
+code.
+- Another player's Auto-Shelving spell now plays as the game's own spell flight in your game: the
+  curve, the magic trail and the glow. Your bookcase fills the slot and counts the book when it
+  arrives (`ReturnBookToCase`).
+  - The caster sends one message per book: which bookcase, which slot, and where it leaves from.
+    Before, each book's whole path was streamed many times a second, and your mod moved the book
+    along it every frame.
+  - The caster's game names the target slot only by its position, so the mod finds the slot from
+    the bookcase's slot positions, read once per bookcase.
+  - Safety nets: if the slot can't be found, the flight is streamed as before. If a flight hasn't
+    arrived after 12 s, the book is shelved the usual way. If someone grabs a book mid-flight, its
+    flight stops.
+- Test: the harness's bookcase flies books with the spell call as the game does. The sims assert
+  that both spell books are flown by the receiver's game, and that its mod never moves them during
+  the flight.
+
 ## 0.3.57
 Mod 0.3.57 (bridge DLL unchanged at 0.9.1, relay at 0.3.0). First step of relying on the game's own
 code instead of the mod's copies of it, for performance.

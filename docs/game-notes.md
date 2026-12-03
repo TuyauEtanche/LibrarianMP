@@ -52,8 +52,20 @@ developer's code and stay out of this repo. `docs/game-classes.txt` lists the cl
   done) and empties the book's slot. It does not clear the book's AttachedActor.
 - **`SetPlacingBookInfo(idx, book)`** ignores anything that isn't a book (nil included). It fills
   the slot, attaches the book, snaps it to the slot and checks whether the row is finished.
-- **`ReturnBookToCase`** is the spell path: `MoveToCaseWithSkill`, then the slot is filled when the
-  book arrives (`BookDonePlace`).
+- **`ReturnBookToCase(idx, book, pop)`** is the spell path, and it works for any book, whoever owns
+  it:
+  1. It calls `MoveToCaseWithSkill` (attaches the book, shows it, starts a Bezier flight with the
+     magic trail).
+  2. It sets `MovingIndex`.
+  3. It gives the verdict (`Correct`).
+  4. It binds the book's `BookDonePlace`.
+
+  When the flight ends, the book broadcasts `BookDonePlace` (only if `NeedPlayCorrectEffect`, which
+  `Correct` sets). The bookcase's handler then fills `PlacingBookInfo[MovingIndex]`, calls
+  `BookInserted` and checks the row, and the glow plays. With `pop`, the book is put in place at
+  once, hidden, and never broadcasts, so the slot stays empty.
+- **`MoveToCaseWithSkill(target, case, offset, pop)`** names its target only by transform. The
+  mod matches it against the bookcase's `SpawnPoints` to find the slot (0.3.58).
 
 ## What this means for the mod
 
@@ -66,6 +78,9 @@ developer's code and stay out of this repo. `docs/game-classes.txt` lists the cl
     down.
 - Call `SetSimulate(false)` only on a book that is falling. On a loose book at rest it is useless,
   and off the floor it sends the book back to its spawn point.
+- To apply another player's spell, call `ReturnBookToCase(idx, book, false)` on the bookcase. The
+  slot fills when the book arrives, so the caster's later "shelved" is ignored while that flight
+  is under way (0.3.58).
 - `BookDetached` shows the bookcase's slot preview (`PreviewBookLocation`). Only `Interact` and
   `EndLooking` hide it again. After applying another player's detach, call `EndLooking` unless the
   local player is aiming at that bookcase (`LookingIdx >= 0`).
