@@ -66,7 +66,7 @@ class Relay:
                     continue
                 t = m.get("t")
                 if c is None:
-                    shown = {k: ("***" if k == "password" else v) for k, v in m.items()}
+                    shown = {k: ("***" if k in ("pass", "password") else v) for k, v in m.items()}
                     log("first line from", addr, json.dumps(shown))
                     c = Client(self.next_id, writer); self.next_id += 1
                     c.name = str(m.get("name") or "Player")
