@@ -15,6 +15,9 @@ function log(msg) print(("[%s] %s\n"):format(MOD, tostring(msg))) end
 -- ------------------------------------------------------------------ state
 S = {
     net = "off", net_msg = "", my_id = nil, started = false,
+    role = nil,          -- "host" (my library is the shared one) or "client" (I joined someone's), nil: no session
+    joined = false,      -- the shared world is loaded here: my events go out, others' are applied
+    host_id = nil, host_name = nil, in_replay = false, level_loads = 0,
     peers = {},          -- id -> { name=, pose=, cur=, actor=, tag=, map=, last=os.clock() }
     world_key = nil,     -- changes when a new world loads: every cached object is dropped then
     map = "",

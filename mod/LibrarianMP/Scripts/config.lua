@@ -5,9 +5,10 @@
 -- ------------------------------------------------------------------ config
 DEFAULTS = {
     server = "", tls = false, password = "", room = "library", name = "",
-    config_version = 2,      -- the config.json format (old files are migrated, see CONFIG_VERSION)
+    config_version = 3,      -- the config.json format (old files are migrated, see CONFIG_VERSION)
     dev_mode = false,        -- developer keys (Ctrl+F4 to Ctrl+F10), traces and dev-only keys below
-    hosting = true,          -- connect when a level loads; false: play alone with the mod installed
+    hosting = true,          -- open your library to other players when a level loads; false: play alone
+                             -- (you can still join a game with Ctrl+F3)
     mode = "both",           -- dev_mode only: "relay" skips Steam (the bridge reads it)
     servers = nil,           -- list of { server = "host:port", tls = bool }, tried in order
     sync_books = true,       -- send/apply book pick-ups and put-downs
@@ -33,16 +34,21 @@ DEFAULTS = {
     allow_relay = true,      -- host: let players use the relay route (false: Steam only)
     max_players = 4,         -- host: players in the session, 2 to 8
     lobby_name = "",         -- host: the name in the relay's lobby list ("" = "<name>'s Library")
-    lobby_password = "",     -- host: players who join through the relay must give it ("" = none)
+    who_can_join = "anyone", -- host: "anyone" on the relay, "password" (lobby_password), or "friends"
+                             -- (Steam friends and invites only, not listed on the relay)
+    lobby_password = "",     -- host: the password asked when who_can_join is "password"
     save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
     coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into
 }
 -- config.json format. Version 2 (mod 0.3.45): the network starts when a level loads, the bridge is
--- the DLL only, and connection switches are for development. Old files lose the keys that no longer
--- do anything (dev-only ones stay while "dev_mode" is on); the file is backed up first.
-CONFIG_VERSION = 2
-REMOVED_KEYS = { "autoconnect", "net", "join_button", "menu_delay", "menu_start", "real_shelving" }
-DEV_KEYS = { "mode", "steam_host", "host_after" }
+-- the DLL only, and connection switches are for development. Version 3 (mod 0.3.52): every game
+-- hosts when its level loads and joins only when asked, so the join-or-host search keys go;
+-- a lobby_password becomes who_can_join "password". Old files lose the keys that no longer do
+-- anything (dev-only ones stay while "dev_mode" is on); the file is backed up first.
+CONFIG_VERSION = 3
+REMOVED_KEYS = { "autoconnect", "net", "join_button", "menu_delay", "menu_start", "real_shelving",
+    "steam_host", "host_after" }
+DEV_KEYS = { "mode" }
 -- Key order when the mod writes config.json (others follow, sorted).
 CONFIG_ORDER = { "config_version", "name", "servers", "password", "room", "hosting", "model", "others_model",
     "player_models", "models", "landing", "live_drops", "sync_books", "auto_update", "dev_mode" }
@@ -70,6 +76,10 @@ function migrate_config(t)
     if from >= CONFIG_VERSION then return false end
     for _, k in ipairs(REMOVED_KEYS) do t[k] = nil end
     if t.dev_mode ~= true then for _, k in ipairs(DEV_KEYS) do t[k] = nil end end
+    -- Until version 3 a lobby password alone made the lobby ask for it.
+    if t.who_can_join == nil and type(t.lobby_password) == "string" and t.lobby_password ~= "" then
+        t.who_can_join = "password"
+    end
     t.config_version = CONFIG_VERSION
     return true
 end

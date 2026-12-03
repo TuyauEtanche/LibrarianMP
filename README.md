@@ -22,11 +22,23 @@ If UE4SS 3.0.1 is already installed, `LibrarianMP-<version>-Mod.zip` goes into
 
 ### Playing together
 
-Load a level and the mod connects by itself: no key to press. Steam friends and players on the
-same relay end up in one session. The player who joins later gets the host's library: their own
-saves are backed up to `Mods/LibrarianMP/save-backups/` first and are never changed.
+Load a level and your library is open to others: no key to press. Steam friends and players on the
+same relay can join it.
 
-To play alone with the mod installed, set `"hosting": false` in `config.json`.
+To join a friend instead, load a level and press **Ctrl+F3**: it joins the friend whose Steam invite
+you accepted, else a friend's game on Steam, else an open game on the relay (one without a lobby
+password). If players are already in your library, or you are in someone else's game, the first
+press says so and a second press within 10 s goes ahead. Accepting a friend's invite in the Steam
+overlay joins at once when nobody would be disconnected. (The Lobby Browser and in-game menus
+replace the key in a later version.)
+
+Joining loads the host's library: the host's game saves first, your own saves are backed up to
+`Mods/LibrarianMP/save-backups/` and are never changed, and whatever happened while you loaded is
+brought in afterwards. The others see you once you are in. If the game you joined ends, your
+library is open to others again.
+
+To play alone with the mod installed, set `"hosting": false` in `config.json` (Ctrl+F3 still joins a
+game).
 
 ### Updates
 
@@ -50,8 +62,10 @@ You never have to edit this file; the friend package comes set up. Settings that
 | `password` | relay password |
 | `route` | how you connect: `auto` (default: Steam first, relay if Steam is not up within 5 s, and back if it fails), `steam` (prefer Steam: goes back to it after it has worked for 30 s without a break), `relay` (relay only) |
 | `allow_relay` | host: let players connect through the relay (default `true`) |
-| `max_players`, `lobby_name`, `lobby_password` | the lobby you host: size (default 4), name, optional password |
-| `hosting` | `true` (default): connect when a level loads; `false`: play alone |
+| `max_players`, `lobby_name` | the lobby you host: size (2 to 8, default 4), name (default "\<name>'s Library") |
+| `who_can_join` | who can join your library: `anyone` on the relay (default), `password` (players give `lobby_password`), `friends` (Steam friends and invites only, not listed on the relay) |
+| `lobby_password` | the password asked when `who_can_join` is `password` |
+| `hosting` | `true` (default): your library is open to others when a level loads; `false`: play alone (Ctrl+F3 still joins) |
 | `auto_update` | `true` (default): look for a newer release and offer it; `false`: off; `"test"`: development builds (see below) |
 | `save_sync` | a joiner loads the host's save (own saves backed up first); default `true` |
 | `coop_slot` | the save slot the host's save goes into on a joiner's PC (default 30) |
@@ -152,8 +166,7 @@ builds refuse a shipped config with it on.
 | Ctrl+F10 | mark the moment in the trace |
 
 Dev-only settings (ignored, and dropped from old files, without `dev_mode`): `mode` (`"relay"`
-skips Steam), `steam_host` (`auto`, `host`, `join`), `host_after` (seconds to look for a session
-before hosting), `trace`. Other debugging settings: `log_messages` (log every network message) and
+skips Steam), `trace`. Other debugging settings: `log_messages` (log every network message) and
 `net_lib` (load the bridge from another path, used by the tests).
 
 ### Releases

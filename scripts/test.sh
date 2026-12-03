@@ -33,17 +33,20 @@ for i in $(seq 50); do curl -sf http://127.0.0.1:17998/latest >/dev/null && brea
 #   steam   fake Steam, friends visible: B joins A's Steam lobby (Steam route only)
 #   token   fake Steam, friends hidden: B joins through the relay's lobby list, brokered with
 #           the one-time token, and plays over Steam
+#   closed  like steam, but A takes no new players for its first 6 s: B's joins are refused and
+#           B hosts again until it gets in
 #   switch  like token, with B changing its route setting during play (relay, Steam, relay, Steam)
 #           and Steam going down for a while (on B's frames, so it is ordered with B's changes):
 #           every change must lose nothing
 sim() {
-  MODE=$1; W="$T/sim-$MODE"; mkdir -p "$W/steam"
+  MODE=$1; W="$T/sim-$MODE"; rm -rf "$W"; mkdir -p "$W/steam" # a repeated sim starts afresh (no old lobbies)
   CFGMODE=both; { [ $MODE = relay ] || [ $MODE = restart ]; } && CFGMODE=relay
   GAMEENV=""; case $MODE in token|switch|restart-steam) GAMEENV="LMP_FAKE_NOFRIENDS=1" ;; esac
   EXTRA=""; BSECS=16; ASECS=18
   if [ $MODE = switch ]; then
     EXTRA="LMP_TEST_OUTAGE=450:800"; BSECS=36; ASECS=38
   fi
+  [ $MODE = closed ] && EXTRA="LMP_TEST_CLOSED_SECS=6"
   if [ $MODE = restart ] || [ $MODE = restart-steam ]; then
     EXTRA="LMP_TEST_TRACK=1"; BSECS=44; ASECS=46
     # The relay is stopped for three seconds while both games play: nobody may be dropped.
@@ -57,12 +60,12 @@ sim() {
     # B has testpic.png with no definition: the file name alone makes it a model.
     [ $r = B ] && cp mod/LibrarianMP/models/placeholder.png "$W/$r/Mods/LibrarianMP/models/testpic.png"
     net=',"net_lib":"'$DLL'"'; secs=$BSECS
-    # Both mode: A (connected from the start) hosts at once; B, connecting later, joins it.
-    hostafter=; [ $r = A ] && hostafter=',"host_after":0.3'
+    # Both games host when their level loads; B joins A with Ctrl+F3 (the harness presses it).
+    hostafter=
     # A's network ends with its process (the bridge is inside it), and the Go threads make its
     # os.clock run ahead: keep it running a little longer so B still sees A at its end.
     [ $r = A ] && { net="$net"',"update_url":"http://127.0.0.1:17998/latest","auto_update":"test"'; secs=$ASECS; }
-    echo '{"mode":"'$CFGMODE'","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-'$MODE'","name":"Player'$r'","trace":true,"dev_mode":true,"config_version":2'$model$net$hostafter'}' \
+    echo '{"mode":"'$CFGMODE'","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-'$MODE'","name":"Player'$r'","trace":true,"dev_mode":true,"config_version":3'$model$net$hostafter'}' \
       > "$W/$r/Mods/LibrarianMP/config.json"
     n=1; [ $r = B ] && n=2
     routes=""; [ $MODE = switch ] && [ $r = B ] && routes="30:relay,150:steam,300:relay,420:steam,810:relay,830:steam"
@@ -82,7 +85,10 @@ sim() {
   for r in A B; do
     line=$(grep "harness $r\] book2" "$W/$r.out" || true)
     echo "$line"
-    case "$line" in *"slot1=true"*"inserts=4"*) ;; *) fail=1 ;; esac
+    # inserts: A's two shelvings of book 2, B's, and book 1 shelved by A while B was joining (once).
+    case "$line" in *"slot1=true"*"inserts=5"*) ;; *) fail=1 ;; esac
+    line=$(grep "harness $r\] book1 shelved during the join" "$W/$r.out" || true); echo "$line"
+    case "$line" in *"slot8=true") ;; *) fail=1 ;; esac
     grep -q "undefined global" "$W/$r.out" && { grep "undefined global" "$W/$r.out"; fail=1; }
     # The green placement preview is switched off after another player's placement.
     grep -q "harness $r\] preview cleared=true" "$W/$r.out" || { echo "$r: placement preview not cleared"; fail=1; }
@@ -113,6 +119,18 @@ sim() {
     grep -q "level loaded: connecting" "$W/$r.out" || { echo "$r did not connect when the level loaded"; fail=1; }
     grep -q "LibrarianMP bridge .* session" "$W/$r/Mods/LibrarianMP/ipc/bridge.log" || { echo "$r: no bridge.log from the DLL"; fail=1; }
   done
+  # The join flow: A hosted when its level loaded, B joined with Ctrl+F3, loaded A's save, and
+  # only then got the replay (book 1, shelved by A meanwhile, skipped while loading) and was announced.
+  grep -q "harness A\] shelved book1 while PlayerB is joining" "$W/A.out" || { echo "A did not shelve book 1 during the join"; fail=1; }
+  grep -q "hosting as #1" "$W/A.out" && grep -q "hosting as #1" "$W/B.out" || { echo "a game did not host when its level loaded"; fail=1; }
+  grep -q "joined PlayerA's session as #2" "$W/B.out" || { echo "B did not join A"; fail=1; }
+  grep -q "connect: PlayerB is joining" "$W/A.out" || { echo "A was not told that B is joining"; fail=1; }
+  line=$(grep "joined: the latest state of PlayerA's library" "$W/B.out" || true); echo "$line"
+  case "$line" in *"; "[1-9]*" events skipped while loading)"*) ;; *) echo "B did not skip A's events while loading"; fail=1 ;; esac
+  # A hears of B only after B has loaded A's save and asked for the replay.
+  r=$(grep -n "save sync: ready" "$W/B.out" | head -1 | cut -d: -f1); [ -n "$r" ] || { echo "B never said ready"; fail=1; }
+  grep -q "joined PlayerB\|PlayerB joined" "$W/B.out" && { echo "B announced itself"; fail=1; }
+  grep -q "Player[AB] left" "$W/A.out" "$W/B.out" && { echo "a player left"; fail=1; }
   # Save sync: the player who joined second loads the other's save into slot 30, after backing up its own.
   a=$(grep "harness A\] save sync" "$W/A.out" || true); b=$(grep "harness B\] save sync" "$W/B.out" || true); echo "$a"; echo "$b"
   ok=0
@@ -132,6 +150,9 @@ sim() {
   case $MODE in
     relay|restart) grep -q "relay: joining PlayerA's lobby" "$bl" && grep -q "linked to PlayerA through relay" "$bl" \
              || { echo "B did not join A through the relay"; fail=1; } ;;
+    closed) grep -q "connect: could not join: the game is not taking new players" "$W/B.out" \
+             || { echo "B was not refused while A took no new players"; fail=1; }
+           grep -q "linked to .* through steam" "$bl" || { echo "B did not get in once A opened again"; fail=1; } ;;
     steam) grep -q "steam: joined lobby" "$bl" && grep -q "linked to .* through steam" "$bl" \
              || { echo "B did not join A through the Steam lobby"; fail=1; }
            grep -q "link Fake3" "$W/A/Mods/LibrarianMP/ipc/bridge.log" && { echo "A let a stranger in"; fail=1; }
@@ -168,12 +189,12 @@ sim() {
 # pick-up once, its game work per second stays flat and small, and it shows the whole stack.
 # (0.3.48: every line re-ran the pick-up on B, and B got slower and slower until unplayable.)
 sim_stack() {
-  W="$T/sim-stack"; mkdir -p "$W/steam"; secs=26
+  W="$T/sim-stack"; rm -rf "$W"; mkdir -p "$W/steam"; secs=26
   for r in A B; do
     mkdir -p "$W/$r/Mods/LibrarianMP/ipc"; cp -r mod/LibrarianMP/models "$W/$r/Mods/LibrarianMP/"
-    hostafter=; [ $r = A ] && hostafter=',"host_after":0.3'
+    hostafter=
     s=$secs; [ $r = A ] && s=$((secs + 2))
-    echo '{"mode":"both","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-stack","name":"Player'$r'","dev_mode":true,"config_version":2,"auto_update":"off","net_lib":"'$DLL'"'$hostafter'}' \
+    echo '{"mode":"both","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-stack","name":"Player'$r'","dev_mode":true,"config_version":3,"auto_update":"off","net_lib":"'$DLL'"'$hostafter'}' \
       > "$W/$r/Mods/LibrarianMP/config.json"
     n=1; [ $r = B ] && n=2
     (cd "$W/$r" && env LMP_FAKE_NOFRIENDS=1 LMP_TEST_STACK=1 LMP_FAKE_STEAM="$W/steam" LMP_FAKE_STEAM_ID=7656119000000000$n LMP_TEST_LIB="$DLL" timeout $((s + 20)) lua5.4 "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $s > "$W/$r.out" 2>&1 &)
@@ -208,4 +229,4 @@ sim_stack() {
   grep -h "link .*broken\|route refused: gap" "$W/A/Mods/LibrarianMP/ipc/bridge.log" "$W/B/Mods/LibrarianMP/ipc/bridge.log" && fail=1
   [ $fail = 0 ] && echo "game simulation (stack): OK" || { echo "game simulation (stack): FAILED"; exit 1; }
 }
-for m in ${SIMS:-relay steam token switch restart restart-steam stack}; do if [ $m = stack ]; then sim_stack; else sim $m; fi; done
+for m in ${SIMS:-relay steam closed token switch restart restart-steam stack}; do if [ $m = stack ]; then sim_stack; else sim $m; fi; done

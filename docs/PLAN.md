@@ -371,8 +371,8 @@ Remove what this design makes unused. Confirm each item is really unused before 
 
 - **Bridge .exe path:** the exe fallback, its versioned-filename handling, the old `runSteam` loop, the `net` key, and the JSON-lines file exchange if only the exe needs it.
 - ~~**Python bridge stand-in** in `tools/ghost`~~ (Ghost is now a plain relay client; 0.3.47), which exists only for the exe path. Move the test game that runs with the exe onto the DLL (.so) build.
-- **Replaced config keys:** `autoconnect`, `steam_host`, `host_after`, `mode` (keep a relay-only setting under `dev_mode` if tests need it), and `real_shelving` if it is always on. Config migration removes them from existing files.
-- **Auto join-or-host search** and the lower-Steam-ID tie-break.
+- **Replaced config keys:** `autoconnect`, ~~`steam_host`, `host_after`~~ (removed in 0.3.52), `mode` (keep a relay-only setting under `dev_mode` if tests need it), and `real_shelving` if it is always on. Config migration removes them from existing files.
+- ~~**Auto join-or-host search** and the lower-Steam-ID tie-break.~~ (removed in 0.3.52)
 - ~~**Relay rooms**~~ (removed in 0.3.47) and keyed state replay, replaced by lobbies and host-served state.
 - **Diagnostic-only code** such as the billboard brightness logging from 0.3.35. Trace hooks still worth keeping move behind `dev_mode`.
 - **Split `main.lua`** (about 122 KB) into modules: net, books, avatars, savesync, updater, ui, config, debug.
@@ -386,7 +386,7 @@ Each step ends with tests passing, a version bump and a CHANGELOG entry, so ever
 1. ~~Cleanup and restructure: modules, DLL only, config migration, developer mode.~~ Done in 0.3.45. Until later steps replace them: the network starts by itself when a level loads (hosting arrives in step 4), `mode`/`steam_host`/`host_after` work under `dev_mode` only (the Relay only setting comes back in step 3), and Ctrl+F11 installs updates for everyone (the prompt arrives in step 9).
 2. ~~Relay coordinator: lobby registry, list, join brokering, version check, health endpoint, Docker image.~~ Done in 0.3.46 (relay 0.2.0). The relay also still answers the old room protocol the bridge speaks; steps 3 and 4 move the bridge onto lobbies and remove it (Cleanup: relay rooms).
 3. ~~Connection routes: transport interface, sequence numbers and resume, Steam route through the relay, automatic switching.~~ Done in 0.3.47 (bridge 0.8.0, relay 0.3.0): `link.go` sequenced links, host-enforced token, `route`/`allow_relay`, relay rooms and `legacy.go` removed, Ghost rewritten as a relay client; reviewed and hardened in 0.3.48 (bridge 0.8.1). Not yet tried on real Steam. The host is still found by the bridge's scan (lowest Steam ID wins) until step 4.
-4. Host model: open on map load, explicit host and client roles, forced save and event replay on join.
+4. ~~Host model: open on map load, explicit host and client roles, forced save and event replay on join.~~ Done in 0.3.52 (bridge 0.9.0). The replay is state-based: once the joiner has loaded the host's fresh save, the host's hub sends the latest state of every book and then announces the player, so whatever happened during the transfer arrives once. Host options `who_can_join`, live `max_players` and `accepting` are in the bridge (UI in steps 5 to 7). Until the Lobby Browser (step 6), Ctrl+F3 joins a game, for everyone; a Steam invite joins at once when nobody would be disconnected, else Ctrl+F3 confirms. Not yet tried on real Steam.
 5. UI foundation: walk TuyauEtanche through building the UI pak (see The UI pak), then a tick source for menus and the status panel.
 6. Main menu: Join Game, Lobby Browser, join screen.
 7. Pause menu session panel, kick and ban.

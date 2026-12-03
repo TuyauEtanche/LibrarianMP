@@ -9,12 +9,15 @@ INSTALL
 3. Start Steam, then start the game as usual.
 
 PLAYING TOGETHER
-Load a level and the mod connects by itself: Steam friends and players on the
-same relay end up in one session, over Steam when it works and through the relay
-otherwise (it switches by itself without losing anything). The first player in becomes the host;
-players who join later get the host's library. Their own saves are backed up
-first (Mods\LibrarianMP\save-backups) and are never changed. The session
-lasts while the host is playing.
+Load a level and your library is open to your friends: Steam friends and
+players on the same relay can join it. To join a friend instead, load any
+level and press Ctrl+F3 (a friend's game first, else an open game on the
+relay; if you already have players, press it twice). You then play in your
+friend's library: your own saves are backed up first
+(Mods\LibrarianMP\save-backups) and are never changed. Accepting a friend's
+Steam invite also joins their game. The session lasts while the host plays.
+Traffic goes over Steam when it works and through the relay otherwise (it
+switches by itself without losing anything).
 
 Your name above your head is your Steam name. To change it, open
    Librarian\Binaries\Win64\Mods\LibrarianMP\config.json

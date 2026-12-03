@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.3.52
+Plan step 4: the host model (mod 0.3.52, bridge DLL 0.9.0; the relay is unchanged at 0.3.0).
+Everyone in a session must update: a game refuses to join a host whose bridge version differs
+(through the relay as before, now also through a friend's Steam lobby), with a message saying so.
+- Every game hosts its own library as soon as its level loads; joining is now something you choose.
+  **Ctrl+F3** joins a game: the friend whose Steam invite you accepted, else a friend's game on
+  Steam, else an open game on the relay (one with no lobby password). If players are already in
+  your library, or you are in someone else's game, the first press says so and a second press
+  within 10 s goes ahead. Ctrl+F3 is for everyone until the Lobby Browser (plan step 6) replaces it.
+- Accepting a friend's invite in the Steam overlay joins at once when nobody would be disconnected;
+  otherwise the game says so and Ctrl+F3 confirms (for 5 minutes).
+- When the game you joined ends (the host left, you were refused, the link broke), you are told why
+  on screen and your own library is open to others again.
+- Joining: the host's game saves fresh for each joiner and shows "<name> is joining". The joiner
+  loads that save (own saves backed up as before), then tells the host it is ready. The host's hub
+  then sends the latest state of every book and only then shows the new player to everyone
+  ("<name> joined"). Whatever happened while the joiner was loading arrives once, after the load:
+  before, events during the transfer were applied to the joiner's old world and lost. A joiner
+  sends nothing (pose, books) until then.
+- On-screen notices for players joining and leaving.
+- Host options in `config.json`: `who_can_join` (`anyone` on the relay, `password`, `friends`: Steam
+  friends and invites only, not listed on the relay). The bridge also takes `max_players` and
+  `accepting` (closing the door without ending the session) at any time from the mod (`net_set`),
+  for the status panel and pause menu to come.
+- A refused join (`full`, `closed`) now ends the attempt at once instead of waiting 15 s. A friend's
+  Steam lobby that never answers is skipped for a minute, so the next Ctrl+F3 tries other games.
+- `hosting: false` now means "don't open my library"; you can still join a game with Ctrl+F3.
+- A level load always counts as a new world (the load-map hook), even when the level and the
+  character keep their names, so cached objects are dropped when a joiner loads the host's save.
+- Config format 3: `steam_host` and `host_after` are removed (also from dev configs); a
+  `lobby_password` from before becomes `who_can_join: "password"`.
+- Removed: the automatic join-or-host search, the lower-Steam-ID tie-break, the hub's state replay
+  at hello (now after `ready`). Ghost sends `ready` as soon as it is welcomed.
+- Tests: in every game simulation both games host and B joins with Ctrl+F3; A shelves a book while
+  B loads its save, and B must get it from the replay, inserted once. New `closed` simulation: A
+  takes no new players for 6 s, B is refused through Steam, hosts again and gets in after. The
+  hub test covers ready, replay and announcing.
+- Not tried on real Steam yet (the Steam route as a whole is still untested there).
 ## 0.3.51
 Mod 0.3.51 (bridge DLL unchanged at 0.8.3, relay at 0.3.0). A game whose network DLL Windows
 refuses can update again.

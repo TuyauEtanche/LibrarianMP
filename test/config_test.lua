@@ -25,22 +25,29 @@ local old = '{"mode":"both","steam_host":"auto","name":"Ada","servers":[{"server
     .. '"password":"pw","room":"library","autoconnect":true,"net":"auto","real_shelving":true,'
     .. '"join_button":true,"auto_update":"test","landing":"physics"}'
 local cfg, file, bak = load_config(old)
-for _, k in ipairs({ "mode", "steam_host", "autoconnect", "net", "real_shelving", "join_button" }) do
+for _, k in ipairs({ "mode", "steam_host", "autoconnect", "net", "real_shelving", "join_button", "who_can_join" }) do
     check(file[k] == nil, k .. " removed from the file")
 end
-check(file.config_version == 2, "config_version written")
+check(file.config_version == 3, "config_version written")
 check(file.name == "Ada" and file.password == "pw" and file.servers[1].server == "x:1", "settings kept")
 check(file.auto_update == "test" and file.landing == "physics", "other keys kept")
 check(bak == old, "the old file is kept as config.before-<version>.json")
 check(cfg.mode == "both" and cfg.dev_mode == false and cfg.hosting == true, "defaults without dev_mode")
 
 -- A developer config keeps its dev-only keys.
-cfg, file = load_config('{"dev_mode":true,"mode":"relay","host_after":0.3,"autoconnect":true}')
-check(file.mode == "relay" and file.host_after == 0.3 and file.autoconnect == nil, "dev keys kept in dev_mode")
+cfg, file = load_config('{"dev_mode":true,"mode":"relay","host_after":0.3,"steam_host":"host","autoconnect":true}')
+check(file.mode == "relay" and file.autoconnect == nil, "dev keys kept in dev_mode")
+check(file.host_after == nil and file.steam_host == nil, "the join-or-host search keys go, even in dev_mode")
 check(cfg.mode == "relay", "dev_mode honours mode")
 
+-- A version 2 file with a lobby password: the lobby keeps asking for it.
+cfg, file = load_config('{"config_version":2,"lobby_password":"secret","host_after":1}')
+check(file.config_version == 3 and file.who_can_join == "password" and file.host_after == nil, "lobby_password becomes who_can_join password")
+cfg, file = load_config('{"config_version":2,"lobby_password":""}')
+check(file.who_can_join == nil and cfg.who_can_join == "anyone", "no password: anyone can join")
+
 -- dev-only keys in a current file do nothing without dev_mode; the file is left alone.
-local cur = '{"config_version":2,"mode":"relay","trace":true}'
+local cur = '{"config_version":3,"mode":"relay","trace":true}'
 cfg, file, bak = load_config(cur)
 check(cfg.mode == "both" and cfg.trace == false, "mode and trace ignored without dev_mode")
 check(bak == nil and file.mode == "relay", "a current file is not rewritten")

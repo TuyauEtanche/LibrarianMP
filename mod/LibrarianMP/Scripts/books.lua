@@ -730,7 +730,7 @@ end
 --- Hook target: the local player (or their skill) shelving a book. Sent a moment later, from the
 --- tick (flush_shelves): the spell may call MoveToCaseWithSkill on the book just after.
 function on_insert_book(case, idx, b)
-    if S.applying or not S.my_id or not cfg.sync_books then return end
+    if S.applying or not S.my_id or not S.joined or not cfg.sync_books then return end
     if not (valid(case) and valid(b)) then return end
     local n = full_name(b)
     if not n then return end

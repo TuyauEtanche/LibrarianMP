@@ -27,13 +27,15 @@ function tick(pawn, dt)
     if S.want_update then S.want_update = false; update_key(pawn) end
 
     -- Network in.
-    -- The network starts by itself in the first level (hosting on); Ctrl+F5 (dev_mode) restarts it.
+    -- The network starts by itself in the first level and hosts this library (hosting on);
+    -- Ctrl+F3 joins someone else's game; Ctrl+F5 (dev_mode) restarts the network.
     if not S.started and not S.auto_tried and cfg.hosting ~= false then
         S.auto_tried = true
-        log("level loaded: connecting")
+        log("level loaded: connecting, hosting this library")
         connect_now()
         if not S.started then notify_net("could not start the network (see UE4SS.log)") end
     end
+    if S.want_join then S.want_join = false; join_game(nil) end
     if S.want_connect then
         S.want_connect = false
         notify_net(S.started and "reconnecting..." or "connecting to the other players...")
@@ -53,8 +55,8 @@ function tick(pawn, dt)
         for _, m in ipairs(p) do pcall(apply_book, pawn, m) end
     end
 
-    -- My pose out.
-    if S.my_id and S.clock - S.last_pose_t >= 1 / (cfg.pose_hz or 15) then
+    -- My pose out (a joining player is shown once the host's world has loaded here).
+    if S.my_id and S.joined and S.clock - S.last_pose_t >= 1 / (cfg.pose_hz or 15) then
         S.last_pose_t = S.clock
         local mesh_loc, mesh_rot, act_loc
         pcall(function()
@@ -145,19 +147,19 @@ function tick(pawn, dt)
 
     -- My books out: the bag 5x per second is plenty; dropped books at pose rate so the fall is smooth.
     S.book_acc = (S.book_acc or 0) + dt
-    if S.my_id and S.book_acc >= 0.2 then
+    if S.my_id and S.joined and S.book_acc >= 0.2 then
         S.book_acc = 0
         local ok, err = pcall(track_my_books, pawn)
         if not ok then log("book tracking error: " .. tostring(err)) end
     end
     S.drop_acc = (S.drop_acc or 0) + dt
-    if S.my_id and cfg.sync_books and next(S.settling) and S.drop_acc >= 1 / (cfg.pose_hz or 15) then
+    if S.my_id and S.joined and cfg.sync_books and next(S.settling) and S.drop_acc >= 1 / (cfg.pose_hz or 15) then
         S.drop_acc = 0
         local ok, err = pcall(follow_drops)
         if not ok then log("drop tracking error: " .. tostring(err)) end
     end
     S.carry_acc = (S.carry_acc or 0) + dt
-    if S.my_id and cfg.sync_books and next(S.bag) and S.carry_acc >= 1 / (cfg.pose_hz or 15) then
+    if S.my_id and S.joined and cfg.sync_books and next(S.bag) and S.carry_acc >= 1 / (cfg.pose_hz or 15) then
         S.carry_acc = 0
         local ok, err = pcall(follow_carry, pawn)
         if not ok then log("carry tracking error: " .. tostring(err)) end
@@ -264,7 +266,7 @@ hook_visible = function()
     -- A spell (Auto-Shelving) flying one of my books to a shelf.
     pcall(function()
         RegisterHook(BOOK_BP .. ":MoveToCaseWithSkill", function(self)
-            if S.applying or not S.my_id or not cfg.sync_books then return end
+            if S.applying or not S.my_id or not S.joined or not cfg.sync_books then return end
             local b; pcall(function() b = self:get() end)
             if not valid(b) then return end
             local n = full_name(b)
@@ -302,6 +304,10 @@ RegisterHook("/Script/Engine.PlayerController:ClientRestart", function()
 end)
 pcall(function()
     RegisterLoadMapPostHook(function()
+        -- A level was (re)loaded: the next tick starts from a new world even if the level and the
+        -- character keep their names (a joiner loading the host's save into the same library).
+        S.level_loads = (S.level_loads or 0) + 1
+        S.world_key = nil
         if tick_hooked then return end
         ExecuteInGameThread(hook_tick)
     end)
@@ -319,6 +325,9 @@ if cfg.dev_mode then
     RegisterKeyBind(Key.F10, { ModifierKey.CONTROL }, function() S.want_mark = true end)
     log("dev_mode is on: Ctrl+F4 to Ctrl+F10 work and traces can run")
 end
+-- Ctrl+F3 joins a game: a friend's (Steam invite or lobby), else an open one on the relay. Everyone
+-- keeps it until the Lobby Browser (plan step 6).
+pcall(function() RegisterKeyBind(Key.F3, { ModifierKey.CONTROL }, function() S.want_join = true end) end)
 -- Ctrl+F11 installs an offered update. Everyone keeps it until the update prompt (plan step 9).
 pcall(function() RegisterKeyBind(Key.F11, { ModifierKey.CONTROL }, function() S.want_update = true end) end)
 -- Tracing from the start (dev_mode): "trace": true in config.json, or a file
@@ -331,6 +340,7 @@ end
 if cfg.dev_mode and (cfg.trace or trace_marker()) then S.want_trace = true end
 
 update_start()
-log(("v%s: %s"):format(VERSION, cfg.hosting ~= false and "connects when a level loads" or "hosting is off: playing alone"))
+log(("v%s: %s"):format(VERSION, cfg.hosting ~= false and "connects when a level loads (hosting); Ctrl+F3 joins a game"
+    or "hosting is off: playing alone; Ctrl+F3 joins a game"))
 -- Late-loaded mod (hot reload): the character may already exist.
 pcall(function() if valid(FindFirstOf("BP_LibrarianCharacter_C")) then ExecuteInGameThread(hook_tick) end end)

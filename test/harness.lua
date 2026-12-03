@@ -212,6 +212,7 @@ do
     pausew.VerticalBox_168 = widget("VerticalBox_168", {
         AddChildToVerticalBox = function(_, c) pause_children[#pause_children + 1] = c; return widget("Slot") end })
 end
+joinshelve_done = false
 local loopfn
 function LoopAsync(ms, fn) loopfn = fn end
 function StaticConstructObject(cls, outer, name, a, b, c, d, template)
@@ -224,15 +225,17 @@ function StaticConstructObject(cls, outer, name, a, b, c, d, template)
 end
 local keybinds = {}
 function RegisterKeyBind(key, mods, fn) keybinds[key] = fn end
-function RegisterLoadMapPostHook() end
+local loadmap_hooks = {}
+function RegisterLoadMapPostHook(fn) loadmap_hooks[#loadmap_hooks + 1] = fn end
 function ExecuteInGameThread(fn) fn() end
-Key = { F4 = 14, F5 = 15, F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4, F11 = 16 }; ModifierKey = { CONTROL = 1 }
+Key = { F3 = 13, F4 = 14, F5 = 15, F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4, F11 = 16 }; ModifierKey = { CONTROL = 1 }
 function FText(s) return s end
 function FName(s) return s end
 function StaticFindObject(path)
     local o = obj(path:match("([^%.]+)$"))
     if path:find("GameplayStatics") then
-        o.OpenLevel = function(_, ctx, name) opened[#opened + 1] = name end
+        -- The level loads again: the game's load-map hooks run (the character keeps its name).
+        o.OpenLevel = function(_, ctx, name) opened[#opened + 1] = name; for _, h in ipairs(loadmap_hooks) do h() end end
     end
     if path:find("KismetRenderingLibrary") then
         -- Loads a picture from disk, as the engine does: only if the file is there.
@@ -269,7 +272,7 @@ do
     local real_print = print
     print = function(...)
         local line = table.concat({ ... }, " ")
-        if line:match("%] %S+ joined\n?$") or line:match("connected as #%d+, [1-9]%d* other") then other_seen = true end
+        if line:match("%] %S+ joined\n?$") or line:match("session as #%d+, [1-9]%d* other") then other_seen = true end
         return real_print(...)
     end
 end
@@ -317,13 +320,42 @@ local spell_n = { 0, 0 }
 local spell_from = {}                  -- A: where each spell book leaves the hand
 local steps = {}                     -- B: per-frame movement of A's avatar while A walks
 local prev_av
--- Both games connect when the level loads (the first tick). Tick, without running the script,
--- until this game sees the other one (at most 10 s), so the script never starts before the other
--- game has joined (in "both" mode finding the host's session takes a few seconds).
+-- Both games host their own library when the level loads (the first tick). B then joins A's game
+-- with Ctrl+F3, as a player would (again every 2 s while it finds nothing: A may not be listed yet).
+-- Tick, without running the script, until this game sees the other one and B has loaded A's save
+-- and got the replay (at most 25 s): A hears that B joined only then, so both scripts start together.
 do
-    local t0 = os.clock()
-    while not other_seen and os.clock() - t0 < 10 do tickfn(self_w, dt_w); sleep(1 / 30) end
-    print(("[harness %s] other game seen=%s after %.1f s"):format(role, tostring(other_seen), os.clock() - t0))
+    -- Real seconds (os.clock is CPU time, which barely moves while the harness sleeps).
+    local function rt() return lmp_t and lmp_t("now") / 1000 or os.clock() end
+    local t0, pressed = rt(), -1e9
+    local closed_secs, closed_at = tonumber(os.getenv("LMP_TEST_CLOSED_SECS") or ""), nil
+    local E = LMP_ENV
+    while not (other_seen and E.S.joined) and rt() - t0 < 25 do
+        -- LMP_TEST_CLOSED_SECS (A): the host stops accepting players for that long once it hosts,
+        -- then opens the door again: B's joins meanwhile must be refused, and B must get in after.
+        if role == "A" and closed_secs and E.S.role == "host" then
+            if not closed_at then
+                closed_at = rt(); E.net_set(nil, nil, nil, false); print("[harness A] not accepting new players")
+            elseif closed_at > 0 and rt() - closed_at > closed_secs then
+                closed_at = 0; E.net_set(nil, nil, nil, true); print("[harness A] accepting new players again")
+            end
+        end
+        -- While B loads A's save, A shelves book 1 (after its save point): B must get it from the
+        -- replay, shelved once.
+        if role == "A" and not STACK and not joinshelve_done and E.S.save.out then
+            joinshelve_done = true
+            case:InsertBook(7, books[1])
+            print("[harness A] shelved book1 while PlayerB is joining")
+        end
+        if role == "B" and E.S.role == "host" and rt() - pressed > 2 then
+            pressed = rt()
+            keybinds[Key.F3]()
+            print("[harness B] pressed Ctrl+F3 (join a game)")
+        end
+        tickfn(self_w, dt_w); sleep(1 / 30)
+    end
+    print(("[harness %s] other game seen=%s role=%s joined=%s after %.1f s"):format(role, tostring(other_seen),
+        tostring(E.S.role), tostring(E.S.joined), rt() - t0))
 end
 -- Stack mode counters, per second: book lines B handled, B's game calls, lines A sent.
 local per_sec = { msgs = {}, work = {}, sent = {}, maxframe = {} }
@@ -507,6 +539,9 @@ if STACK then
     end
 end
 print(("[harness %s] preview cleared=%s"):format(role, tostring((case.ended or 0) > 0)))
+if not STACK then
+    print(("[harness %s] book1 shelved during the join slot8=%s"):format(role, tostring(case.PlacingBookInfo[8] == books[1])))
+end
 print(("[harness %s] placement glows on book2=%s"):format(role, table.concat(books[2].glows, ",")))
 print(("[harness %s] book2 hidden=%s loc=%d,%d,%d slot1=%s slot3=%s inserts=%d"):format(role, tostring(books[2].hidden),
     books[2].loc.X, books[2].loc.Y, books[2].loc.Z, tostring(case.PlacingBookInfo[1] == books[2]), tostring(case.PlacingBookInfo[3] == books[2]), case.inserts))

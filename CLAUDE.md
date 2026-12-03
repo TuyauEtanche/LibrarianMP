@@ -49,9 +49,14 @@ Things learned the hard way:
   what earlier modules defined. The harness flags reads of names nobody defined.
 - `config_version` (config.lua): when the meaning of config keys changes, bump `CONFIG_VERSION` and
   extend `migrate_config`. The updater never writes config.json, so the mod migrates it (with a copy).
-- `dev_mode` gates the Ctrl+F4 to F10 keys, traces, discovery dumps and dev-only keys (`mode`,
-  `steam_host`, `host_after`). Ctrl+F11 (install an update) stays for everyone until the update
-  prompt (plan step 9).
+- `dev_mode` gates the Ctrl+F4 to F10 keys, traces, discovery dumps and the dev-only key `mode`.
+  Ctrl+F3 (join a game) stays for everyone until the Lobby Browser (plan step 6), Ctrl+F11 (install
+  an update) until the update prompt (plan step 9).
+- Roles (plan step 4): `S.role` is "host" (the local welcome says `host`) or "client"; `S.joined` is
+  true once the shared world is loaded here. A client drops others' book events until the hub's
+  `replay`, and sends no pose or book of its own before that. Gate anything new that sends or
+  applies game state on `S.joined`. `join_game`/`leave_game`/`net_set` (net.lua) are what the UI
+  will call.
 
 ## Bridge
 - bridge/ builds as the DLL only (`-tags dll -buildmode=c-shared`, cgo, MinGW-w64; Lua C module
@@ -65,9 +70,19 @@ Things learned the hard way:
 - Steam is called through `syscall.LazyDLL` on the game's
   `Engine/Binaries/ThirdParty/Steamworks/Steamv157/Win64/steam_api64.dll` (SDK 1.57 flat API:
   `SteamUser_v021`, `SteamFriends_v017`, `SteamMatchmaking_v009`, `SteamNetworkingMessages_SteamAPI_v002`).
-- The bridge runs `runRoom` (room.go): one bridge hosts the hub. Players join through the relay's
+- The bridge runs `runRoom` (room.go): every game hosts its own session (the hub) when its level
+  loads (`hosting` on) and becomes a client only on the player's `net_join` (Ctrl+F3, later the
+  Lobby Browser) or a Steam invite; leaving or losing that game (`endSession`) hosts again. There is
+  no automatic join-or-host search any more: never add one back. Players join through the relay's
   lobby list (`join_req`, brokered by the host: `join_ask`/`join_ans`/`join_peer`) or, as Steam
-  friends, through the Steam lobby. Every player link is sequenced (`link.go`: numbered frames, acks,
+  friends, through the Steam lobby. Host options: `who_can_join` (`friends` = no relay lobby,
+  `password` = locked), and `max_players`/`accepting` changeable live through `net_set`; refusals
+  (`full`, `closed`...) reach the player as `lx` and break the link at once (link.go).
+- Joining (hub.go): hello gets a welcome only; the joiner loads the host's save (savegame.lua), then
+  sends `ready`; the hub replays its keyed state (`replay` ... `replay_end`) and only then
+  broadcasts `join`. A peer that never got ready is never announced, nor its leave. The replay is
+  the latest state per key, so applying it must stay idempotent (a "shelved" for a book already in
+  that slot does nothing; "fly" lines are skipped during a replay). Every player link is sequenced (`link.go`: numbered frames, acks,
   unacked buffer, `lo`/`lk` open and switch with each side's received count), so it moves between
   Steam and the relay with no loss. Auto = Steam first, relay after 5 s, back on failure; `route`
   `steam`/`relay` and host `allow_relay` come from config or Lua's `net_set`.
@@ -130,8 +145,11 @@ Things learned the hard way:
   (`"auto_update": "test"`). The owner merges `test` into `main` for full releases.
 
 ## Testing
-- `scripts/test.sh`: Go tests and two fake games (test/harness.lua) through a local relay in seven
-  sims: `relay` (no Steam), `steam` (fake Steam, friends visible), `token` (friends hidden: relay-
+- `scripts/test.sh`: Go tests and two fake games (test/harness.lua) through a local relay in eight
+  sims. In each, both games host when their level loads and B joins A with Ctrl+F3 (the harness
+  presses it once B hosts); while B loads A's save, A shelves book 1, which B must get from the
+  replay, inserted once. Sims: `relay` (no Steam), `steam` (fake Steam, friends visible), `closed`
+  (as steam, but A takes no new players for 6 s: B is refused and hosts until it gets in), `token` (friends hidden: relay-
   brokered, Steam route, token enforced) and `switch` (token plus route flips and a Steam outage,
   asserting no lost lines), `restart` and `restart-steam` (the relay is stopped for 3 s mid-play,
   the player on the relay / on Steam: nobody may be dropped) and `stack` (A carries all books for

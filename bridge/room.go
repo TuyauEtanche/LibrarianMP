@@ -11,9 +11,10 @@ package main
 // The host opens a lobby on the relay (lobby_open) so that players can find it, and answers the
 // relay's join_ask for each player who wants in (join_ans).
 //
-// Until plan step 4 (explicit host and client roles) a bridge still looks for a game to join and
-// hosts one itself when it finds none; when two players host at once, the one with the higher
-// Steam id gives way while nobody has joined it.
+// Roles are explicit (plan step 4): a game hosts its own session as soon as its level loads
+// ("hosting": false skips that), and becomes a client only when the player asks to join a game
+// (net_join: Ctrl+F3 until the Lobby Browser, or a Steam invite). Leaving or losing that game makes
+// it host its own again.
 
 import (
 	"bytes"
@@ -170,16 +171,29 @@ var netSet struct {
 	mu         sync.Mutex
 	route      string
 	allowRelay bool
+	maxPlayers int
+	accepting  bool
 	ver        int
 }
 
-func setNetInit(route string, allowRelay bool) {
-	netSet.mu.Lock()
-	netSet.route, netSet.allowRelay, netSet.ver = normPref(route), allowRelay, 1
-	netSet.mu.Unlock()
+func clampPlayers(n int) int {
+	if n < 2 || n > 8 {
+		return 4
+	}
+	return n
 }
 
-func setNet(route *string, allowRelay *bool) {
+func setNetInit(route string, allowRelay bool, maxPlayers int) {
+	netSet.mu.Lock()
+	netSet.route, netSet.allowRelay, netSet.ver = normPref(route), allowRelay, 1
+	netSet.maxPlayers, netSet.accepting = clampPlayers(maxPlayers), true
+	netSet.mu.Unlock()
+	cmds.mu.Lock()
+	cmds.q = nil // a new run: nothing asked of the last one carries over
+	cmds.mu.Unlock()
+}
+
+func setNet(route *string, allowRelay *bool, maxPlayers *int, accepting *bool) {
 	netSet.mu.Lock()
 	if route != nil {
 		netSet.route = normPref(*route)
@@ -187,14 +201,82 @@ func setNet(route *string, allowRelay *bool) {
 	if allowRelay != nil {
 		netSet.allowRelay = *allowRelay
 	}
+	if maxPlayers != nil {
+		netSet.maxPlayers = clampPlayers(*maxPlayers)
+	}
+	if accepting != nil {
+		netSet.accepting = *accepting
+	}
 	netSet.ver++
 	netSet.mu.Unlock()
 }
 
-func getNet() (string, bool, int) {
+type netSettings struct {
+	route      string
+	allowRelay bool
+	maxPlayers int
+	accepting  bool
+	ver        int
+}
+
+func getNet() netSettings {
 	netSet.mu.Lock()
 	defer netSet.mu.Unlock()
-	return netSet.route, netSet.allowRelay, netSet.ver
+	return netSettings{netSet.route, netSet.allowRelay, netSet.maxPlayers, netSet.accepting, netSet.ver}
+}
+
+// What the player asks of the session: join a game (Ctrl+F3 today, the Lobby Browser later) or
+// leave the one they joined.
+type command struct {
+	join  bool
+	lobby string // a relay lobby id; "": the game a Steam invite is waiting for, else any open game
+	leave bool
+}
+
+var cmds struct {
+	mu sync.Mutex
+	q  []command
+}
+
+func pushCommand(c command) {
+	cmds.mu.Lock()
+	if len(cmds.q) < 16 {
+		cmds.q = append(cmds.q, c)
+	}
+	cmds.mu.Unlock()
+}
+
+func takeCommands() []command {
+	cmds.mu.Lock()
+	defer cmds.mu.Unlock()
+	q := cmds.q
+	cmds.q = nil
+	return q
+}
+
+// notice is a short message for the player (the mod shows it on screen). code lets the mod add
+// what to do (a key to press) without the bridge knowing the keys.
+func notice(code, msg string, n int) {
+	toLua(mustLine(map[string]any{"t": "notice", "code": code, "msg": msg, "n": n}))
+}
+
+// whoCanJoin: "anyone" on the relay, "password" (a lobby password), or "friends" (Steam friends
+// and invites only, not listed on the relay). Older configs only had lobby_password.
+func whoCanJoin(who, pass string) string {
+	switch who {
+	case "anyone", "friends":
+		return who
+	case "password":
+		if pass == "" {
+			log.Printf("room: who_can_join is \"password\" but lobby_password is empty: anyone can join")
+			return "anyone"
+		}
+		return who
+	}
+	if pass != "" {
+		return "password"
+	}
+	return "anyone"
 }
 
 func relayError(code, msg string) string {
@@ -262,25 +344,17 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 	if cfg.LobbyName == "" {
 		cfg.LobbyName = cfg.Name + "'s Library"
 	}
-	maxPlayers := cfg.MaxPlayers
-	if maxPlayers < 2 || maxPlayers > 8 {
-		maxPlayers = 4
-	}
-	route, allowRelay, netVer := getNet()
+	hostingOn := cfg.Hosting == nil || *cfg.Hosting
+	who := whoCanJoin(cfg.WhoCanJoin, cfg.LobbyPassword)
+	locked := who == "password"
+	ns := getNet()
+	route, allowRelay, netVer, maxPlayers, accepting := ns.route, ns.allowRelay, ns.ver, ns.maxPlayers, ns.accepting
 
 	var rl *relayLink
 	if len(cfg.Servers) > 0 {
 		hello := mustLine(map[string]any{"t": "hello", "proto": 2, "pass": cfg.Password, "name": cfg.Name,
 			"ver": cfg.modVer, "net": NetVersion, "build": "", "steam": strconv.FormatUint(me, 10)})
 		rl = startRelayLink(r, cfg, hello)
-	}
-	mode := cfg.SteamHost
-	if mode == "" {
-		mode = "auto"
-	}
-	hostAfter := 6*time.Second + time.Duration(rand.Intn(3000))*time.Millisecond
-	if cfg.HostAfter > 0 {
-		hostAfter = time.Duration(cfg.HostAfter * float64(time.Second))
 	}
 	ways := []string{}
 	if st != nil {
@@ -292,13 +366,13 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 	how := strings.Join(ways, " and ")
 
 	const (
-		stScan    = iota
-		stJoining // a Steam lobby or a relay lobby is being joined
+		stIdle    = iota // no session: hosting is off and the player has not joined a game
+		stJoining        // a Steam lobby or a relay lobby is being joined
 		stClient
 		stCreating
 		stHost
 	)
-	state := stScan
+	state := stIdle
 	var now time.Time
 	var (
 		steamLobby    uint64 // the Steam lobby this bridge hosts
@@ -314,14 +388,16 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		lobbyAsked    time.Time
 		lastBeat      time.Time
 		lastPlayers   int
+		lastMax       int
+		lastAccepting bool
 		cl            *clientConn
 		h             *hub
 		welcomed      bool
 		lastHello     time.Time
-		scanStart     = time.Now()
-		lastScan      time.Time
 		stateSince    time.Time
 		lastAccept    time.Time
+		invited       uint64 // a Steam lobby a friend invited us to, waiting for the player's yes
+		invitedAt     time.Time
 	)
 	skipSteam := map[uint64]time.Time{} // Steam lobbies not to try again before then
 	steamSkips := func() map[uint64]bool {
@@ -345,18 +421,19 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		if state != stHost || h == nil || rl == nil || lobbyID == "" {
 			return
 		}
-		if n := h.count() + 1; n != lastPlayers {
-			lastPlayers = n
-			rl.sendJSON(map[string]any{"t": "lobby_update", "players": n, "max": maxPlayers})
+		if n := h.count() + 1; n != lastPlayers || maxPlayers != lastMax || accepting != lastAccepting {
+			lastPlayers, lastMax, lastAccepting = n, maxPlayers, accepting
+			rl.sendJSON(map[string]any{"t": "lobby_update", "players": n, "max": maxPlayers, "accepting": accepting})
 		}
 	}
+	// Friends-only sessions are not listed on the relay.
 	openLobby := func() {
-		if rl == nil || !relayUp || state != stHost || lobbyID != "" || now.Sub(lobbyAsked) < 2*time.Second {
+		if rl == nil || !relayUp || state != stHost || who == "friends" || lobbyID != "" || now.Sub(lobbyAsked) < 2*time.Second {
 			return
 		}
 		lobbyAsked = now
 		rl.sendJSON(map[string]any{"t": "lobby_open", "name": cfg.LobbyName, "host": cfg.Name, "players": 1,
-			"max": maxPlayers, "locked": cfg.LobbyPassword != "", "accepting": true})
+			"max": maxPlayers, "locked": locked, "accepting": accepting})
 	}
 	dropMember := func(key uint64) {
 		mem := members[key]
@@ -524,7 +601,11 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			refuse("nosession")
 			return
 		}
-		if h == nil || h.count()+1 >= maxPlayers {
+		if h == nil || !accepting {
+			refuse("closed")
+			return
+		}
+		if h.count()+1 >= maxPlayers {
 			refuse("full")
 			return
 		}
@@ -608,16 +689,48 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		}
 		cl, joinSteamLobb, joinRelayLobb, welcomed = nil, 0, "", false
 	}
-	toScan := func(reason string) {
-		if state == stHost {
+	host := func() {
+		if st != nil {
+			log.Printf("steam: creating a friends-only lobby")
+			status("connecting", "opening your library to other players")
+			st.createLobby()
+			setState(stCreating)
+			return
+		}
+		startHub()
+	}
+	// endSession ends this game's part in a session (as host or player) and, with hosting on,
+	// opens the player's own library again: whatever world they are in now is theirs to host.
+	endSession := func(reason string) {
+		if state == stHost || state == stCreating {
 			stopHosting()
 		} else {
 			leaveHost()
 		}
 		h = nil
 		status("disconnected", reason)
-		scanStart = now
-		setState(stScan)
+		notice("ended", reason, 0) // on screen: why the game they were in or joining is gone
+		setState(stIdle)
+		if hostingOn {
+			host()
+		} else {
+			status("idle", "not hosting (hosting is off)")
+		}
+	}
+	// leaveForJoin closes the session this game hosts, or leaves the one it is in, before joining
+	// another. The mod has already asked the player when that disconnects anyone.
+	leaveForJoin := func(why string) {
+		switch state {
+		case stHost, stCreating:
+			if h != nil && h.count() > 0 {
+				log.Printf("room: ending our session (%d players) to join another", h.count())
+			}
+			stopHosting()
+		case stClient, stJoining:
+			leaveHost()
+		}
+		h = nil
+		status("disconnected", why)
 	}
 	joinSteam := func(l uint64, why string) {
 		log.Printf("steam: joining lobby %d (%s)", l, why)
@@ -633,32 +746,86 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		rl.sendJSON(map[string]any{"t": "join_req", "lobby": li.ID, "steam": strconv.FormatUint(me, 10), "name": cfg.Name})
 		setState(stJoining)
 	}
-	// bestLobby is the open lobby whose host has the lowest Steam id (below limit): a game this
-	// bridge can join without a password.
-	bestLobby := func(limit uint64) (lobbyInfo, bool) {
+	// openRelayLobby is the relay lobby to join when the player asks for any game: someone else's,
+	// open, compatible and without a password (the Lobby Browser will ask for those), the fullest
+	// first. Not the game this player is in.
+	openRelayLobby := func() (lobbyInfo, bool) {
 		var best lobbyInfo
-		var bk uint64
 		found := false
 		for _, li := range lobbies {
 			k := parseKey(li.HostSteam)
-			if !li.Compatible || li.Full || li.Locked || k == me || k >= limit || now.Before(skipRelay[li.ID]) {
+			if !li.Compatible || li.Full || li.Locked || k == me || li.ID == lobbyID || now.Before(skipRelay[li.ID]) ||
+				(cl != nil && k == cl.key) {
 				continue
 			}
-			if !found || k < bk {
-				best, bk, found = li, k, true
+			if !found || li.Players > best.Players || (li.Players == best.Players && li.Name < best.Name) {
+				best, found = li, true
 			}
 		}
 		return best, found
 	}
-	host := func() {
-		if st != nil {
-			log.Printf("steam: creating a friends-only lobby")
-			status("connecting", "starting a session for your friends")
-			st.createLobby()
-			setState(stCreating)
+	// join handles the player's "join a game": the lobby asked for, else the friend's game a Steam
+	// invite is waiting for, else a friend's Steam lobby, else an open game on the relay.
+	join := func(target string) {
+		if state == stJoining {
+			notice("busy", "already joining a game", 0)
 			return
 		}
-		startHub()
+		if target != "" {
+			for _, li := range lobbies {
+				if li.ID == target {
+					leaveForJoin("joining " + li.Host + "'s game")
+					joinRelay(li)
+					return
+				}
+			}
+			notice("none", "that game is no longer open", 0)
+			return
+		}
+		if st != nil && invited != 0 && now.Sub(invitedAt) < 5*time.Minute {
+			l := invited
+			invited = 0
+			if state == stClient && cl != nil && cl.lobby == l {
+				return
+			}
+			leaveForJoin("joining a friend's game (Steam invite)")
+			delete(skipSteam, l)
+			joinSteam(l, "a friend's session (Steam invite)")
+			return
+		}
+		if st != nil {
+			skip := steamSkips()
+			skip[steamLobby] = true
+			if cl != nil {
+				skip[cl.lobby] = true
+			}
+			for _, c := range st.friendLobbies(skip) {
+				if cl != nil && c.friend == cl.key {
+					continue
+				}
+				name := st.personaName(c.friend)
+				leaveForJoin("joining " + name + "'s game")
+				joinSteam(c.lobby, name+"'s session")
+				return
+			}
+		}
+		if rl != nil && relayUp {
+			if li, ok := openRelayLobby(); ok {
+				leaveForJoin("joining " + li.Host + "'s game")
+				joinRelay(li)
+				return
+			}
+		}
+		switch {
+		case rl != nil && !relayUp && st == nil:
+			why := "the relay is not connected"
+			if relayDown != "" {
+				why += " (" + relayDown + ")"
+			}
+			notice("none", "no open game found: "+why, 0)
+		default:
+			notice("none", "no open game found: ask a friend to load their library first", 0)
+		}
 	}
 
 	// --- messages from the relay ----------------------------------------------------------------
@@ -697,9 +864,9 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			}
 			if state == stJoining && joinRelayLobb != "" {
 				joinRelayLobb = ""
-				setState(stScan)
+				endSession("could not join: lost the relay (" + m.Msg + ")")
 			}
-			if state == stScan && st == nil {
+			if state == stIdle && st == nil {
 				status("disconnected", m.Msg)
 			}
 		case "error":
@@ -710,7 +877,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		case "lobbies":
 			lobbies = m.Lobbies
 		case "lobby_opened":
-			lobbyID, lastBeat, lastPlayers = m.Lobby, now, 1
+			lobbyID, lastBeat, lastPlayers, lastMax, lastAccepting = m.Lobby, now, 1, maxPlayers, accepting
 			log.Printf("relay: lobby %s open", lobbyID)
 			updateLobby()
 		case "lobby_closed":
@@ -724,11 +891,11 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			case state == stClient && cl != nil && cl.relayID != 0:
 				cl.member = false
 				if m.Reason == "kicked" {
-					toScan("you were removed from the session by the host")
+					endSession("you were removed from the session by the host")
 				}
 			}
 		case "join_ask":
-			if state != stHost || h == nil {
+			if state != stHost || h == nil || who == "friends" {
 				rl.sendJSON(map[string]any{"t": "join_ans", "req": m.Req, "ok": false, "reason": "closed"})
 				return
 			}
@@ -737,9 +904,11 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			case key == 0 || key == me:
 				reason = "refused"
 			case members[key] != nil: // coming back
+			case !accepting:
+				reason = "closed"
 			case h.count()+1 >= maxPlayers:
 				reason = "full"
-			case cfg.LobbyPassword != "" && m.Pass != cfg.LobbyPassword:
+			case locked && subtle.ConstantTimeCompare([]byte(m.Pass), []byte(cfg.LobbyPassword)) != 1:
 				reason = "password"
 			}
 			rl.sendJSON(map[string]any{"t": "join_ans", "req": m.Req, "ok": reason == "", "reason": reason})
@@ -762,7 +931,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 				if !m.OK {
 					log.Printf("relay: the host's lobby refused us again: %s", m.Reason)
 					if m.Reason == "banned" || m.Reason == "password" {
-						toScan("could not join again: " + joinWhy(m.Reason))
+						endSession("could not join again: " + joinWhy(m.Reason))
 					}
 					return // other reasons (full, closed...): ask again in a moment
 				}
@@ -779,9 +948,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			if !m.OK {
 				log.Printf("relay: join refused: %s", m.Reason)
 				skipRelay[m.Lobby] = now.Add(10 * time.Second)
-				status("disconnected", "could not join: "+joinWhy(m.Reason))
-				scanStart = now
-				setState(stScan)
+				endSession("could not join: " + joinWhy(m.Reason))
 				return
 			}
 			key := parseKey(m.HostSteam)
@@ -816,6 +983,9 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		switch ev.kind {
 		case evLobbyCreated:
 			if state != stCreating {
+				if ev.ok && ev.lobby != 0 { // created for a session already left (the player joined another)
+					st.leaveLobby(ev.lobby)
+				}
 				return
 			}
 			if !ev.ok {
@@ -824,8 +994,8 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 					startHub()
 					return
 				}
-				status("disconnected", "Steam lobby creation failed")
-				setState(stScan)
+				status("disconnected", "Steam lobby creation failed: Steam friends can't join this session")
+				startHub()
 				return
 			}
 			steamLobby = ev.lobby
@@ -842,6 +1012,15 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			}
 			owner := st.lobbyOwner(ev.lobby)
 			v, room := st.lobbyData(ev.lobby, lobbyKey), st.lobbyData(ev.lobby, "room")
+			if ev.ok && v != "" && v != NetVersion && owner != 0 && owner != me {
+				// Another bridge version speaks another protocol (the relay refuses those too).
+				log.Printf("steam: lobby %d runs bridge %s, we run %s", ev.lobby, v, NetVersion)
+				skipSteam[ev.lobby] = now.Add(30 * time.Second)
+				st.leaveLobby(ev.lobby)
+				joinSteamLobb = 0
+				endSession("could not join: " + st.personaName(owner) + " runs another LibrarianMP version: both of you need the latest one")
+				return
+			}
 			if !ev.ok || v == "" || room != cfg.Room || owner == 0 || owner == me {
 				log.Printf("steam: lobby %d not usable (ok %v, ver %q, room %q)", ev.lobby, ev.ok, v, room)
 				// A lobby whose host has not written its data yet (it was just created) is tried
@@ -855,25 +1034,40 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 					st.leaveLobby(ev.lobby)
 				}
 				joinSteamLobb = 0
-				setState(stScan)
+				if wait == time.Second {
+					endSession("could not join: that game is still opening, try again in a moment")
+				} else {
+					endSession("could not join: that Steam lobby is not a LibrarianMP game for this version")
+				}
 				return
 			}
 			log.Printf("steam: joined lobby %d hosted by %s (%d)", ev.lobby, st.personaName(owner), owner)
 			startClient(owner, st.personaName(owner), 0, ev.lobby, "", false)
 		case evLobbyInvite:
-			if (state == stScan || (state == stHost && h != nil && h.count() == 0)) && ev.lobby != steamLobby {
-				if state == stHost {
-					stopHosting()
-					status("disconnected", "switching to a friend's session")
-				}
-				delete(skipSteam, ev.lobby)
-				joinSteam(ev.lobby, "a friend's session (Steam invite)")
+			// The player accepted a friend's invite (or "Join game") in the Steam overlay. Join at once
+			// unless that disconnects someone: then the mod asks the player first (a net_join confirms).
+			if ev.lobby == steamLobby || (cl != nil && cl.lobby == ev.lobby) {
+				return
+			}
+			invited, invitedAt = ev.lobby, now
+			switch {
+			case state == stClient && cl != nil:
+				notice("invite_busy", "a friend invited you, but you are in "+cl.hostName+"'s game", 0)
+			case state == stHost && h != nil && h.count() > 0:
+				notice("invite_busy", "a friend invited you, but you are hosting other players", h.count())
+			default:
+				join("")
 			}
 		}
 	}
 
-	log.Printf("room: ready as %s (%d) through %s, route %s, steam_host %s", cfg.Name, me, how, route, mode)
-	status("connecting", "looking for a friend's session ("+how+")")
+	log.Printf("room: ready as %s (%d) through %s, route %s, hosting %v (who can join: %s, max %d)",
+		cfg.Name, me, how, route, hostingOn, who, maxPlayers)
+	if hostingOn {
+		host()
+	} else {
+		status("idle", "not hosting (hosting is off)")
+	}
 	tick := time.NewTicker(15 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -889,12 +1083,25 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		}
 		now = time.Now()
 
-		if rt, ar, v := getNet(); v != netVer {
-			netVer, route, allowRelay = v, rt, ar
+		if ns := getNet(); ns.ver != netVer {
+			netVer, route, allowRelay, maxPlayers, accepting = ns.ver, ns.route, ns.allowRelay, ns.maxPlayers, ns.accepting
 			if cl != nil {
 				cl.link.setPref(route, now)
 			}
-			log.Printf("room: route %s, relay allowed %v", route, allowRelay)
+			log.Printf("room: route %s, relay allowed %v, max players %d, accepting %v", route, allowRelay, maxPlayers, accepting)
+			updateLobby()
+		}
+		for _, c := range takeCommands() {
+			switch {
+			case c.join:
+				join(c.lobby)
+			case c.leave && (state == stClient || state == stJoining):
+				name := "the"
+				if cl != nil {
+					name = cl.hostName + "'s"
+				}
+				endSession("you left " + name + " game")
+			}
 		}
 
 		if st != nil {
@@ -959,32 +1166,6 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		}
 
 		switch state {
-		case stScan:
-			if mode == "host" {
-				host()
-				break
-			}
-			if now.Sub(lastScan) < 2*time.Second {
-				break
-			}
-			lastScan = now
-			if st != nil {
-				if c := st.friendLobbies(steamSkips()); len(c) > 0 {
-					joinSteam(c[0].lobby, st.personaName(c[0].friend)+"'s session")
-					break
-				}
-			}
-			if rl != nil && relayUp {
-				if li, ok := bestLobby(^uint64(0)); ok {
-					joinRelay(li)
-					break
-				}
-			}
-			if mode == "auto" && now.Sub(scanStart) > hostAfter {
-				host()
-			} else if st == nil && relayDown != "" {
-				status("disconnected", relayDown)
-			}
 		case stJoining, stCreating:
 			if now.Sub(stateSince) > 15*time.Second {
 				log.Printf("room: joining or creating timed out")
@@ -996,11 +1177,11 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 					skipRelay[joinRelayLobb] = now.Add(10 * time.Second)
 				}
 				joinSteamLobb, joinRelayLobb = 0, ""
-				if state == stCreating && rl != nil {
+				if state == stCreating {
 					startHub() // relay players can still join
 					break
 				}
-				setState(stScan)
+				endSession("could not join: the game did not answer")
 			}
 		case stClient:
 			l := cl.link
@@ -1021,7 +1202,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			}
 			if cl.needRejoin && now.Sub(cl.lostAt) > relayGrace {
 				log.Printf("room: the relay did not bring the host back")
-				toScan("lost the connection to the host")
+				endSession("lost the connection to " + cl.hostName)
 				break
 			}
 			l.tick(now)
@@ -1041,16 +1222,21 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			switch {
 			case l.broken != "":
 				log.Printf("room: link broken (%s)", l.broken)
-				if l.broken == "token" || l.broken == "nosession" || l.broken == "gap" {
-					skipRelay[joinRelayLobb] = now.Add(5 * time.Second)
+				switch l.broken {
+				case "full", "closed":
+					endSession("could not join: " + joinWhy(l.broken))
+				default:
+					endSession("lost the connection to " + cl.hostName + " (" + l.broken + ")")
 				}
-				toScan("lost the connection to the host (" + l.broken + ")")
 			case !l.opened() && now.Sub(l.created) > 15*time.Second:
 				log.Printf("room: the host could not be reached")
-				toScan("could not reach the host")
+				if cl.lobby != 0 { // a friend's lobby that never answers: the next Ctrl+F3 tries the others first
+					skipSteam[cl.lobby] = now.Add(time.Minute)
+				}
+				endSession("could not reach " + cl.hostName)
 			case l.opened() && now.Sub(l.lastAnyRx()) > hubTimeout && !cl.needRejoin:
 				log.Printf("room: host went silent")
-				toScan("the host left or the connection dropped")
+				endSession(cl.hostName + " left or the connection dropped")
 			}
 		case stHost:
 			h.tick(now)
@@ -1070,36 +1256,6 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			if rl != nil && lobbyID != "" && now.Sub(lastBeat) >= beatEvery {
 				lastBeat = now
 				rl.sendJSON(map[string]any{"t": "lobby_beat"})
-			}
-			// Two players who started at the same moment both host: the one with the higher
-			// Steam id gives way while nobody has joined it yet.
-			if h.count() > 0 || mode != "auto" || now.Sub(lastScan) < 5*time.Second {
-				break
-			}
-			lastScan = now
-			if st != nil {
-				done := false
-				for _, c := range st.friendLobbies(map[uint64]bool{steamLobby: true}) {
-					if c.friend < me { // its room is checked once joined
-						log.Printf("steam: another host found, joining them instead")
-						stopHosting()
-						status("disconnected", "joining a friend who was already hosting")
-						joinSteam(c.lobby, st.personaName(c.friend)+"'s session")
-						done = true
-						break
-					}
-				}
-				if done {
-					break
-				}
-			}
-			if rl != nil && relayUp {
-				if li, ok := bestLobby(me); ok {
-					log.Printf("relay: another host found (%s), joining them instead", li.Host)
-					stopHosting()
-					status("disconnected", "joining "+li.Host+", who was already hosting")
-					joinRelay(li)
-				}
 			}
 		}
 	}

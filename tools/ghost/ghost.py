@@ -101,6 +101,9 @@ class Ghost:
             self.my_id = m.get("id")
             others = ", ".join(f"#{p['id']} {p['name']}" for p in m.get("peers", []))
             log(f"in the game as #{self.my_id}; players: {others or 'none'}")
+            # Ghost loads no save: it is ready at once. The host's hub then replays the library's
+            # latest state and tells everyone that Ghost joined (bridge/hub.go).
+            self.send_line({"t": "ready"})
         elif t == "pose" and m.get("from") == HOST_HUB_ID:
             if self.anchor is None:
                 log(f"first pose from the host: map {m.get('map')} at {m.get('x')},{m.get('y')},{m.get('z')}")
@@ -288,7 +291,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--server", default="127.0.0.1:7777", help="the relay's host:port (no TLS)")
     ap.add_argument("--password", default="ghost", help="the relay's password")
-    ap.add_argument("--net", default="0.8.0", help="bridge version to say hello with (learned from the game if different)")
+    ap.add_argument("--net", default="0.9.0", help="bridge version to say hello with (learned from the game if different)")
     ap.add_argument("--books", action="store_true", help="Ghost borrows and returns books you shelve")
     ap.add_argument("--drops", action="store_true", help="Ghost picks up books you put down and throws them back")
     ap.add_argument("--radius", type=float, default=220.0)

@@ -426,7 +426,7 @@ func (l *link) receive(r routeID, raw []byte, now time.Time) {
 		l.logf("%s route refused: %s", r, m.Why)
 		l.pending[r] = time.Time{}
 		switch m.Why {
-		case "nosession", "token", "full", "banned", "password", "gap":
+		case "nosession", "token", "full", "closed", "banned", "password", "gap":
 			l.broken = m.Why
 		default:
 			l.refused[r] = now
