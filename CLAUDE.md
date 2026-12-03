@@ -96,6 +96,12 @@ Things learned the hard way:
   GitHub release, checked against the release's `SHA256SUMS.txt`: keep those asset names and the
   zip's `Mods/LibrarianMP/` layout in scripts/release-assets.sh. It never writes config.json, ipc/,
   or a bridge file that already exists (versioned names).
+- Fallback updater (updater.lua, 0.3.51): when the DLL can't load (Smart App Control), the same
+  update steps run through PowerShell: Lua writes `update/fallback-update.ps1` (from `FB_SCRIPT`),
+  `fallback-restart.ps1` and `fallback-job.json`, starts it with `start "" /min powershell ...` (not
+  waited for) and follows `update/state.json`. Keep its install rules the same as `installZip` in
+  update.go, keep the script ASCII and Constrained-Language-safe (cmdlets only: no `::`, `Add-Type`,
+  `New-Object`, .NET types; `test/fallback_update_test.lua` checks), and pick releases and URLs in Lua.
 - The DLL name carries its version (`LibrarianMP-Net-<ver>.dll`) because a running game keeps the
   loaded DLL locked. Changing bridge/: bump `NetVersion` and `NET_VERSION` together
   (`scripts/build.sh` checks they match). Mod-only changes bump `VERSION` in main.lua alone and

@@ -10,6 +10,7 @@ ROOT=$(pwd)
 command -v lua5.4 >/dev/null || { echo "lua5.4 not found: the game simulation needs it" >&2; exit 1; }
 lua5.4 test/savesync_test.lua mod/LibrarianMP/Scripts
 (C=$(mktemp -d) && cd "$C" && lua5.4 "$ROOT/test/config_test.lua" "$ROOT/mod/LibrarianMP/Scripts"; r=$?; rm -rf "$C"; exit $r)
+(C=$(mktemp -d) && cd "$C" && lua5.4 "$ROOT/test/fallback_update_test.lua" "$ROOT/mod/LibrarianMP/Scripts" | grep -v "^\[LibrarianMP\]" | grep -v "^$"; r=${PIPESTATUS[0]}; rm -rf "$C"; exit $r)
 T=$(mktemp -d); trap 'pkill -f "$T/" 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $T" || rm -rf "$T"' EXIT
 (cd relay && go build -o "$T/relay" .)
 mkdir -p "$T/lua"

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.51
+Mod 0.3.51 (bridge DLL unchanged at 0.8.3, relay at 0.3.0). A game whose network DLL Windows
+refuses can update again.
+- Windows' Smart App Control (or an antivirus) can refuse the mod's network DLL. The updater lived in
+  that DLL, so such a game could never update, and every later version brings a new DLL that Windows
+  doesn't know either. Now, when the DLL can't load, a fallback updater does the same job through
+  PowerShell (part of Windows): the same check (full releases, or the test channel), the same prompts
+  and Ctrl+F11, the same install (checked against `SHA256SUMS.txt`, replaced files backed up to
+  `backup-<version>/`, `config.json`, `enabled.txt`, `ipc/` and existing bridge files left alone) and
+  the same restart through Steam (a helper created through WMI). The game never waits for it: the
+  script runs in the background and reports through `update/state.json` as the DLL does.
+- The script is written by the mod into `update/` (so it carries no "downloaded from the internet"
+  mark) and uses only plain PowerShell commands, so it also runs where Windows limits unsigned
+  scripts (Constrained Language Mode). The mod picks the release and passes on only the project's
+  own GitHub download URLs. Off Windows (Proton) there is no fallback; if PowerShell doesn't answer
+  within 5 minutes the step is given up and logged. `"fallback_update": false` in config.json turns
+  it off.
+- A game already stuck on 0.3.47 (DLL refused) has no fallback yet: install this version by hand
+  once (extract `LibrarianMP-0.3.51-Mod.zip` over the game); later versions then arrive by themselves.
+  The new DLL is still refused, so networking stays off on that PC until the DLL is signed or Smart
+  App Control is off.
+- Tests: `test/fallback_update_test.lua` (release choice, URL check, install and restart steps, a step
+  PowerShell never finishes, no fallback off Windows, script ASCII and free of what Constrained
+  Language Mode refuses). The PowerShell script itself is not run by the tests (no PowerShell on the
+  Linux test machines): check it on Windows.
+
 ## 0.3.50
 Performance fix (mod 0.3.50, bridge DLL 0.8.3; the relay is unchanged at 0.3.0). When one player
 carried more than one book, the other players' games got slower and slower until unplayable.
