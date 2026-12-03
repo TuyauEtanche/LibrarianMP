@@ -38,7 +38,9 @@ Things learned the hard way:
 - Never sweep every book or bookcase in response to another player's action: the library has 3,072
   books, and a game call on each (e.g. `ToggleSameTypeEffect`, which updates and hides the book's
   floor copy) freezes the game. Track the objects concerned (`clear_highlights` keeps the bookcases
-  and books other players shelved; 0.3.53).
+  and books other players shelved; 0.3.53). Where a book is shelved comes from `S.slot_of`
+  (`find_case_slot`, books.lua: built once per world, updated by the InsertBook hook, verified on
+  each lookup, one bookcase re-read every 0.25 s), never from reading every slot (0.3.54).
 - Several books can be in a player's hands at once, all shown, each streamed as "carry". The
   receiver keys carried books by book (`S.carried[name]`, `S.carry_last[peer]`), never by player:
   a "carry" for a book already carried only moves it. Anything per message must stay cheap (no

@@ -119,6 +119,19 @@ other_case.ToggleCorrectBookCaseEffect = function() end
 -- view, for the rest of the run; B counts the game work its mod does each second.
 STACK = os.getenv("LMP_TEST_STACK") == "1"
 local work = { n = 0 } -- game calls on books and bookcases (B: the receiver's work)
+-- Stack mode adds 60 more bookcases (30 empty slots each): a lookup that reads every slot of every
+-- bookcase per picked-up book shows in B's game work (0.3.53: 0.21 s for a stack of 9 in the game).
+local more_cases = {}
+if STACK then
+    for i = 1, 60 do
+        local slots = {}
+        for j = 1, 30 do slots[j] = empty end
+        local c = obj("BP_BookCase_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_BookCase_C_" .. (100 + i),
+            { RowStatus = { false }, inserts = 0, EndLooking = function() end, ToggleCorrectBookCaseEffect = function() end })
+        setmetatable(c, { __index = function(_, k) if k == "PlacingBookInfo" then work.n = work.n + 1; return slots end end })
+        more_cases[i] = c
+    end
+end
 if STACK then
     local pbi = case.PlacingBookInfo
     case.PlacingBookInfo = nil
@@ -267,7 +280,11 @@ end
 function FindAllOf(n)
     work.n = work.n + 1
     if n == "BP_GrabbingBook_C" then return books end
-    if n == "BookCaseBase" or n == "BP_BookCase_C" then return { case, other_case } end
+    if n == "BookCaseBase" or n == "BP_BookCase_C" then
+        local all = { case, other_case }
+        for _, c in ipairs(more_cases) do all[#all + 1] = c end
+        return all
+    end
     if n == "WBP_PauseMenu_C" then return { pausew } end
 end
 os.execute = function(cmd)

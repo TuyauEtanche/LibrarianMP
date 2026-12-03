@@ -169,6 +169,9 @@ function tick(pawn, dt)
     if next(S.carried) then pcall(move_carried) end
     if next(S.landing) then pcall(land_tick) end
     if next(S.shelving) then pcall(shelve_tick) end
+    -- The shelf-slot table (books.lua): built once 5 s into a level, then one bookcase re-read every 0.25 s.
+    if not S.slot_of and S.world_t and S.clock - S.world_t > 5 then pcall(slot_index) end
+    if S.slot_of and S.clock - (S.slot_scan_t or -1e9) >= 0.25 then S.slot_scan_t = S.clock; pcall(slot_refresh_tick) end
     if next(S.glowcheck) then pcall(glow_tick) end
     if S.clear_at and S.clock >= S.clear_at[1] then
         table.remove(S.clear_at, 1)

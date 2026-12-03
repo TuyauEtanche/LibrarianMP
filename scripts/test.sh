@@ -224,6 +224,10 @@ sim_stack() {
   # shown), never a shelf search per line. 5 books at 30 frames: under 400 calls a second.
   echo "$work" | awk '{ for (i = 3; i < NF; i++) if ($i > 400) bad = 1 } END { exit bad }' \
     || { echo "B does too much game work per second while A carries books"; fail=1; }
+  # Including the second A picks the stack up: with 62 bookcases, a full slot search per book
+  # (0.3.53) costs over 300 reads there; the slot table one read of each bookcase, once.
+  echo "$work" | awk '{ for (i = 1; i <= NF; i++) if ($i > 200) bad = 1 } END { exit bad }' \
+    || { echo "B searches every bookcase when A picks books up"; fail=1; }
   line=$(grep -h "harness B\] stack pickups" "$W/B.out"); n=$(echo "$line" | sed -n 's/.*applied=\([0-9]*\).*/\1/p')
   [ "${n:-99}" -le 10 ] || { echo "B applied a pick-up $n times for 5 books"; fail=1; }
   # The top book goes into A's bag (hidden there) 5 s before the end: B hides it too.

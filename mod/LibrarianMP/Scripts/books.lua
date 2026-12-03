@@ -64,23 +64,61 @@ function cases_by_name(rebuild)
     return S.cases
 end
 
+--- Where each shelved book is: book full name -> { case=, cname=, idx= } (0-based slot). Looking
+--- through every slot of every bookcase (73 bookcases, ~3,000 slots) for each book another player
+--- picked up froze the game when they grabbed a stack (0.21 s for 9 books, 0.3.53 trace), and a
+--- flying book was looked up that way every 0.2 s. So the slots are read once per world, then kept
+--- up to date: the InsertBook hook records every shelving here (the game's and ours), a detach
+--- removes the entry, and a quiet pass re-reads one bookcase every 0.25 s in case a slot changed
+--- some other way. Each lookup checks the slot still holds the book.
+function scan_case(cname, c)
+    local idx = S.slot_of
+    pcall(function()
+        local pbi = c.PlacingBookInfo
+        for i = 1, #pbi do
+            local b = pbi[i]
+            local n = valid(b) and full_name(b)
+            if n then idx[n] = { case = c, cname = cname, idx = i - 1 } end
+        end
+    end)
+end
+
+function slot_index()
+    if S.slot_of then return S.slot_of end
+    S.slot_of, S.slot_scan = {}, nil
+    for cname, c in pairs(cases_by_name(false)) do
+        if valid(c) then scan_case(cname, c) end
+    end
+    return S.slot_of
+end
+
+--- Record a shelving seen by the InsertBook hook (any book, any player, spells too).
+function note_slot(case, idx, b)
+    local n, cn = valid(b) and full_name(b), valid(case) and full_name(case)
+    if n and cn and type(idx) == "number" then slot_index()[n] = { case = case, cname = cn, idx = idx } end
+end
+
+--- One bookcase per call, round robin (from the tick, every 0.25 s).
+function slot_refresh_tick()
+    if not S.slot_of then return end
+    local cases = cases_by_name(false)
+    local cname, c = next(cases, S.slot_scan)
+    if cname == nil then cname, c = next(cases) end
+    S.slot_scan = cname
+    if cname and valid(c) then scan_case(cname, c) end
+end
+
 --- Which bookcase slot holds this book, if any: case object, its full name, and the 0-based slot.
 function find_case_slot(book)
     local name = full_name(book)
-    local fc, fn, fi
-    for cname, c in pairs(cases_by_name(false)) do
-        if valid(c) then
-            pcall(function()
-                local pbi = c.PlacingBookInfo
-                for i = 1, #pbi do
-                    local b = pbi[i]
-                    if valid(b) and full_name(b) == name then fc, fn, fi = c, cname, i - 1; return end
-                end
-            end)
-            if fc then break end
-        end
-    end
-    return fc, fn, fi
+    if not name then return nil end
+    local idx = slot_index()
+    local e = idx[name]
+    if not e then return nil end
+    local here = valid(e.case) and slot_book(e.case, e.idx)
+    if here and full_name(here) == name then return e.case, e.cname, e.idx end
+    idx[name] = nil -- it left that slot (picked up, or the entry is old)
+    return nil
 end
 
 function slot_book(case, idx)
@@ -201,6 +239,7 @@ function detach_here(b)
     if slot_book(case, idx) and full_name(slot_book(case, idx)) == full_name(b) then
         applying(function() case:SetPlacingBookInfo(idx, nil) end)
     end
+    if S.slot_of then S.slot_of[full_name(b) or ""] = nil end
     return ok
 end
 
@@ -738,6 +777,7 @@ end
 --- Hook target: the local player (or their skill) shelving a book. Sent a moment later, from the
 --- tick (flush_shelves): the spell may call MoveToCaseWithSkill on the book just after.
 function on_insert_book(case, idx, b)
+    note_slot(case, idx, b) -- every shelving, ours and the game's, before anything else
     if S.applying or not S.my_id or not S.joined or not cfg.sync_books then return end
     if not (valid(case) and valid(b)) then return end
     local n = full_name(b)

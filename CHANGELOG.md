@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.54
+Mod 0.3.54 (bridge DLL unchanged at 0.9.1, relay at 0.3.0).
+- Fix: a short freeze (0.21 s in a 0.3.53 trace) when another player picked up a stack of books.
+  For each book picked up, the mod looked for it on every shelf in your game, reading every slot of
+  every bookcase (73 bookcases, about 3,000 slots), so 9 books meant tens of thousands of reads in
+  one frame. Books flying through the air (thrown, or shelved by a spell) were looked up that way
+  every 0.2 s too. Now the mod keeps a table of which book sits in which slot: read once 5 s after a
+  level loads, updated by every shelving it sees (the game's and its own), checked against the slot
+  on each lookup, and refreshed one bookcase every 0.25 s in the background.
+- Test: the `stack` simulation has 60 more bookcases; B's game work in any second, including the
+  one when A picks the stack up, must stay under 200 calls (the old search: 348).
+
 ## 0.3.53
 Mod 0.3.53, bridge DLL 0.9.1 (relay unchanged at 0.3.0).
 - Fix: when another player shelved books, the other games froze for about 0.3 s, about once a
