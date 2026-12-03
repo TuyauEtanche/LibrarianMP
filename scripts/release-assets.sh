@@ -9,7 +9,7 @@
 #   LibrarianMP-Net-<nver>.dll                the bridge DLL on its own
 #   LibrarianMP-Relay-<rver>-linux-amd64      the relay server (Linux and Windows builds)
 #   LibrarianMP-Relay-<rver>-windows-amd64.exe
-#   LibrarianMP-<ver>-Install-with-UE4SS.zip  the same plus UE4SS 3.0.1, extracted into the game folder
+#   LibrarianMP-<ver>-Install-with-UE4SS.zip  the same plus UE4SS (package/ue4ss), extracted into the game folder
 #                                             (only when <ue4ss-dir> is given: a folder holding UE4SS's
 #                                             dwmapi.dll, UE4SS.dll and LICENSE)
 #   LibrarianMP-Ghost-Tools.zip               tools/ghost (Ghost, and the relay as relay.exe for a local relay)
@@ -37,7 +37,7 @@ fi
   echo
   echo "---"
   echo "Bridge DLL $NVER (\`LibrarianMP-Net-$NVER.dll\`), relay $RVER."
-  echo "Install: extract \`LibrarianMP-$VERSION-Install-with-UE4SS.zip\` into the game folder (the one with Librarian.exe), or, if UE4SS 3.0.1 is already installed, \`LibrarianMP-$VERSION-Mod.zip\` into \`Librarian/Binaries/Win64\`."
+  echo "Install: extract \`LibrarianMP-$VERSION-Install-with-UE4SS.zip\` into the game folder (the one with Librarian.exe), or, if a UE4SS experimental build (UE 5.5 support) is already installed, \`LibrarianMP-$VERSION-Mod.zip\` into \`Librarian/Binaries/Win64\`."
 } >> "$OUT/notes.md"
 
 # The shipped configs must be players' configs: no developer mode (Ctrl+F keys, traces); the

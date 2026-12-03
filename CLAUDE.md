@@ -1,6 +1,7 @@
 # LibrarianMP — notes for Claude
 
-Online co-op mod for Librarian: Tidy Up the Arcane Library! (UE 5.5, UE4SS 3.0.1 Lua). Read
+Online co-op mod for Librarian: Tidy Up the Arcane Library! (UE 5.5, UE4SS Lua: an experimental
+build, `package/ue4ss`; stable 3.0.1 does not support UE 5.5 and never loads the mod). Read
 README.md for the layout.
 
 ## Current plan

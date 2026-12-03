@@ -7,7 +7,7 @@
 # (apt-get install gcc-mingw-w64-x86-64); without it only the relay is built.
 #   scripts/build.sh --ue4ss <dir>       ...and assemble dist/LibrarianMP-<version>-Install.zip
 #
-# <dir> is a folder holding UE4SS 3.0.1's dwmapi.dll, UE4SS.dll and LICENSE (e.g. a game's
+# <dir> is a folder holding UE4SS's dwmapi.dll, UE4SS.dll and LICENSE (package/ue4ss) (e.g. a game's
 # Binaries/Win64 with UE4SS installed). The friend package's config.json comes from
 # local/friend-config.json when it exists (gitignored: put your real relay address and password
 # there), otherwise from the placeholder mod/LibrarianMP/config.json.

@@ -17,7 +17,7 @@ in everyone's game, so it counts toward everyone's progress.
    everything into that folder. Say yes if Windows asks to merge folders.
 3. Start the game from Steam as usual.
 
-If UE4SS 3.0.1 is already installed, `LibrarianMP-<version>-Mod.zip` goes into
+If an experimental UE4SS build (one that supports Unreal Engine 5.5) is already installed, `LibrarianMP-<version>-Mod.zip` goes into
 `Librarian/Binaries/Win64` instead.
 
 ### Playing together

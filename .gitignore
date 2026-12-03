@@ -15,3 +15,4 @@ mod/LibrarianMP/discovery.txt
 mod/LibrarianMP/models/*
 !mod/LibrarianMP/models/placeholder.png
 *.dll
+!package/ue4ss/*.dll

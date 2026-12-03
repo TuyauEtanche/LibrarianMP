@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.55
+Mod 0.3.55 (no code change; bridge DLL unchanged at 0.9.1, relay at 0.3.0).
+- Fix: on a fresh install from `LibrarianMP-<version>-Install-with-UE4SS.zip`, the mod never
+  loaded: no `UE4SS.log`, no error. The zip bundled stable UE4SS 3.0.1, which doesn't support
+  Unreal Engine 5.5 (Librarian's engine; only UE4SS's experimental builds do). It now bundles the
+  experimental build that runs this game (Git SHA `0196ef29`, the one the Archipelago mod installs),
+  kept in `package/ue4ss` with its MIT licence and checksums. Its loader also says "Failed to load
+  UE4SS.dll" when something stops it, instead of failing silently.
+- Players who installed 0.3.54 or earlier from that zip on a PC without another UE4SS: extract this
+  version's Install-with-UE4SS zip into the game folder again (it replaces `dwmapi.dll` and
+  `UE4SS.dll`). The in-game updater only updates the mod, not UE4SS.
+
 ## 0.3.54
 Mod 0.3.54 (bridge DLL unchanged at 0.9.1, relay at 0.3.0).
 - Fix: a short freeze (0.21 s in a 0.3.53 trace) when another player picked up a stack of books.

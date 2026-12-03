@@ -4,7 +4,7 @@ Last updated: 2026-12-03
 
 ## How to use this brief
 
-You are continuing **LibrarianMP**, an existing online co-op mod for *Librarian: Tidy Up the Arcane Library!* (Steam app 4197610, Unreal Engine 5.5, UE4SS 3.0.1). Repo: [github.com/TuyauEtanche/LibrarianMP](https://github.com/TuyauEtanche/LibrarianMP). Improve and extend what is there, and remove code this design makes unused. Do not start over.
+You are continuing **LibrarianMP**, an existing online co-op mod for *Librarian: Tidy Up the Arcane Library!* (Steam app 4197610, Unreal Engine 5.5, UE4SS experimental build). Repo: [github.com/TuyauEtanche/LibrarianMP](https://github.com/TuyauEtanche/LibrarianMP). Improve and extend what is there, and remove code this design makes unused. Do not start over.
 
 - Read `CLAUDE.md`, `README.md` and `CHANGELOG.md` first. They describe how the code works today.
 - Where this brief and the repo disagree (code, README or CLAUDE.md), this brief wins. Update the repo's docs to match as you go.
@@ -34,7 +34,7 @@ The repo already has a working co-op core, around mod 0.3.38 with bridge DLL 0.3
 | Updater | Checks GitHub releases at start, verifies `SHA256SUMS.txt`, backs up replaced files, keeps `config.json`, restarts through Steam. Open PR #9 adds a test channel. | Gets a real prompt (see Updater). |
 | Avatars | Avatars with name tags. Models: `3d`, `placeholder`, custom billboard PNGs and meshes. | Exposed in Mod Settings. |
 | Books | Pickup, carry with exact hand pose, bag books hidden, drop, throw with live fall, `snap`/`physics` landing, real shelving through `InsertBook`, placement glow, spell auto-shelving, 0.15 s interpolation. | Keep as is. Verify the counters (see In-game sync). |
-| Packaging | Install zip extracted over the game, `Uninstall LibrarianMP.bat`, a release bundled with UE4SS 3.0.1, release CI when the version is bumped. | Add the UI pak. Don't break other mods. |
+| Packaging | Install zip extracted over the game, `Uninstall LibrarianMP.bat`, a release bundled with UE4SS (experimental build, `package/ue4ss`: UE 5.5 needs it), release CI when the version is bumped. | Add the UI pak. Don't break other mods. |
 | Tests | `scripts/test.sh`: hub tests and two fake games through `test/harness.lua`; `tools/ghost` simulated player that joins a real relay; fake Steam on Linux. | Extend for every new feature. |
 | Debug | Ctrl+F4 to Ctrl+F11 keys, book trace log, menu/class/save discovery dumps. | Developer mode only (see Developer mode). |
 
