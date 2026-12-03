@@ -1,7 +1,16 @@
 # LibrarianMP — notes for Claude
 
 Online co-op mod for Librarian: Tidy Up the Arcane Library! (UE 5.5, UE4SS 3.0.1 Lua). Read
-README.md for the layout. Things learned the hard way:
+README.md for the layout.
+
+## Current plan
+The plan below (docs/PLAN.md) sets the direction for all new work. Where it conflicts with the
+notes further down, the plan wins: update these notes to match as each step lands, and tick off
+the plan's steps as they're done.
+
+@docs/PLAN.md
+
+Things learned the hard way:
 
 ## Game and UE4SS
 - **Only touch game objects on the game thread.** All object work runs inside the hook on
