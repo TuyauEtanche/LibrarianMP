@@ -24,7 +24,7 @@ mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 
 VERSION=$(sed -n 's/^local VERSION = "\(.*\)"/\1/p' mod/LibrarianMP/Scripts/main.lua)
 NVER=$(sed -n 's/^\tNetVersion *= "\([^"]*\)".*/\1/p' bridge/main.go)
-RVER=$(sed -n 's/^\tVersion *= "\(.*\)"/\1/p' relay/main.go)
+RVER=$(sed -n 's/^\tVersion *= "\(.*\)"/\1/p' relay/server.go)
 [ -n "$VERSION" ] && [ -n "$NVER" ] && [ -n "$RVER" ] || { echo "could not read the versions" >&2; exit 1; }
 
 # Notes: the "## <version>" section of CHANGELOG.md, without its heading.
