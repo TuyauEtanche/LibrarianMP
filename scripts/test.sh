@@ -20,6 +20,8 @@ DLL="$T/lmpnet.so"
 LMP_PASSWORD=pw LMP_HEALTH_ADDR=127.0.0.1:17997 "$T/relay" -addr 127.0.0.1:17999 > "$T/relay.log" 2>&1 &
 for i in $(seq 50); do LMP_HEALTH_ADDR=127.0.0.1:17997 "$T/relay" -healthcheck 2>/dev/null && break; sleep 0.1; done
 LMP_HEALTH_ADDR=127.0.0.1:17997 "$T/relay" -healthcheck || { echo "relay /healthz does not answer"; exit 1; }
+# Another test run still going would share its relay and mix its games into these ones.
+pgrep -f "$T/relay -addr" >/dev/null || { echo "the test relay did not start (is another test run using port 17999?)"; cat "$T/relay.log"; exit 1; }
 # A fake GitHub "latest release" (newer than any mod version) for the updater in game A's DLL.
 mkdir -p "$T/gh"; echo '{"tag_name":"v9.9.9","assets":[]}' > "$T/gh/latest"
 python3 -m http.server 17998 --bind 127.0.0.1 --directory "$T/gh" > /dev/null 2>&1 &
@@ -31,14 +33,15 @@ for i in $(seq 50); do curl -sf http://127.0.0.1:17998/latest >/dev/null && brea
 #   token   fake Steam, friends hidden: B joins through the relay's lobby list, brokered with
 #           the one-time token, and plays over Steam
 #   switch  like token, with B changing its route setting during play (relay, Steam, relay, Steam)
-#           and Steam going down for a while: every change must lose nothing
+#           and Steam going down for a while (on B's frames, so it is ordered with B's changes):
+#           every change must lose nothing
 sim() {
   MODE=$1; W="$T/sim-$MODE"; mkdir -p "$W/steam"
   CFGMODE=both; [ $MODE = relay ] && CFGMODE=relay
   GAMEENV=""; [ $MODE = token ] || [ $MODE = switch ] && GAMEENV="LMP_FAKE_NOFRIENDS=1"
   EXTRA=""; BSECS=16; ASECS=18
   if [ $MODE = switch ]; then
-    EXTRA="LMP_TEST_OUTAGE=450:800"; BSECS=42; ASECS=44
+    EXTRA="LMP_TEST_OUTAGE=450:800"; BSECS=36; ASECS=38
   fi
   for r in A B; do
     mkdir -p "$W/$r/Mods/LibrarianMP/ipc"; cp -r mod/LibrarianMP/models "$W/$r/Mods/LibrarianMP/"
@@ -58,6 +61,14 @@ sim() {
     routes=""; [ $MODE = switch ] && [ $r = B ] && routes="30:relay,150:steam,300:relay,420:steam,830:steam"
     (cd "$W/$r" && env $GAMEENV $EXTRA LMP_FAKE_STEAM="$W/steam" LMP_FAKE_STEAM_ID=7656119000000000$n LMP_TEST_ROUTES_$r="$routes" LMP_TEST_LIB="$DLL" timeout $((secs + 20)) lua5.4 "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $secs > "$W/$r.out" 2>&1 &)
   done
+  # steam: a stranger (a Steam account in no lobby, with no token) tries every kind of open and
+  # sends game lines to the host; none of it may reach the game.
+  if [ $MODE = steam ]; then
+    ( sleep 6; for m in '{"t":"lo","a":0,"id":"76561190000000003"}' '{"t":"lo","a":0,"id":"76561190000000003","res":true}' \
+        '{"t":"lo","a":0,"id":"76561190000000003","tok":"guess"}' '{"t":"f","q":1,"a":0,"d":{"t":"hello","name":"Stranger","ver":"x"}}'; do
+        for i in 1 2 3; do echo "76561190000000003 $(printf %s "$m" | base64 -w0)" >> "$W/steam/msg.76561190000000001"; sleep 0.3; done
+      done ) &
+  fi
   # Wait for both games to finish (each prints its save sync result last).
   for i in $(seq 900); do grep -q "harness A\] save sync" "$W/A.out" 2>/dev/null && grep -q "harness B\] save sync" "$W/B.out" 2>/dev/null && break; sleep 0.1; done
   fail=0
@@ -115,7 +126,9 @@ sim() {
     relay) grep -q "relay: joining PlayerA's lobby" "$bl" && grep -q "linked to PlayerA through relay" "$bl" \
              || { echo "B did not join A through the relay"; fail=1; } ;;
     steam) grep -q "steam: joined lobby" "$bl" && grep -q "linked to .* through steam" "$bl" \
-             || { echo "B did not join A through the Steam lobby"; fail=1; } ;;
+             || { echo "B did not join A through the Steam lobby"; fail=1; }
+           grep -q "link Fake3" "$W/A/Mods/LibrarianMP/ipc/bridge.log" && { echo "A let a stranger in"; fail=1; }
+           grep -q "Stranger" "$W/A.out" "$W/B.out" && { echo "a stranger's line reached a game"; fail=1; } ;;
     token|switch) grep -q "relay: joining PlayerA's lobby" "$bl" && grep -q "linked to PlayerA through steam" "$bl" \
              || { echo "B did not join A through the relay's introduction and play over Steam"; fail=1; } ;;
   esac

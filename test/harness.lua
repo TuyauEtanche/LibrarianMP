@@ -280,7 +280,7 @@ local function sleep(s)
 end
 -- Route changes for the connection tests: LMP_TEST_ROUTES_<role>="frame:route,..." sets the route
 -- (auto, steam or relay) as the player would in Mod Settings; LMP_TEST_OUTAGE="from:to" makes
--- game A cut Steam (the fake Steam's "down" file) between those frames.
+-- game B cut Steam (the fake Steam's "down" file) between those frames.
 local route_plan = {}
 for item in (os.getenv("LMP_TEST_ROUTES_" .. role) or ""):gmatch("[^,]+") do
     local fr, rt = item:match("^(%d+):(%a+)$")
@@ -395,10 +395,10 @@ for f = 1, frames do
         LMP_ENV.net_set(route_plan[f])
         print(("[harness %s] route set to %s at frame %d"):format(role, route_plan[f], f))
     end
-    if role == "A" and outage_from then
+    if role == "B" and outage_from then -- on B's frames, so it is ordered with B's route changes
         local down = (os.getenv("LMP_FAKE_STEAM") or ".") .. "/down"
-        if f == tonumber(outage_from) then io.open(down, "w"):close(); print("[harness A] Steam is down") end
-        if f == tonumber(outage_to) then os.remove(down); print("[harness A] Steam is back") end
+        if f == tonumber(outage_from) then io.open(down, "w"):close(); print("[harness B] Steam is down") end
+        if f == tonumber(outage_to) then os.remove(down); print("[harness B] Steam is back") end
     end
     tickfn(self_w, dt_w)
     if role == "B" then

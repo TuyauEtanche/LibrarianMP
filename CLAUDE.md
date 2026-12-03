@@ -66,9 +66,21 @@ Things learned the hard way:
   unacked buffer, `lo`/`lk` open and switch with each side's received count), so it moves between
   Steam and the relay with no loss. Auto = Steam first, relay after 5 s, back on failure; `route`
   `steam`/`relay` and host `allow_relay` come from config or Lua's `net_set`.
+- Link rules that keep it correct (each found by `link_chaos_test.go`; keep those tests passing):
+  only the next sequence number is delivered; a side that gets `lo` on another route answers `lk`
+  but keeps sending on the old route until a line arrives on the new one (a one-way route cannot
+  take the link away); unacked lines are sent again after 1.5 s without progress (a lost tail with
+  nothing after it); a peer that still needs lines dropped from a full buffer breaks the link
+  (`gap`) instead of asking forever; "prefer Steam" backs off (20 s doubling to 5 min) while Steam
+  keeps failing soon after a switch.
+- Every `lo` reaching the host goes through `hostOpen` (room.go), members' too: `res` continues a
+  session, a repeat of the first open (same token, or a Steam friend with nothing received yet)
+  goes to the link, anything else from a known player is a restart (fresh session).
 - The host enforces the relay's one-time token (`admit.go`): a relay-brokered player's first `lo`
   must carry it, from the announced Steam ID (Steam) or relay id (relay). Unknown tokens are ignored
-  so the player retries (the token can arrive after the first `lo`).
+  so the player retries (the token can arrive after the first `lo`). Tokenless Steam opens are
+  accepted only from members of the host's Steam lobby; others are ignored (Steam may deliver the
+  `lo` before the host sees the join), so a stranger's messages never reach the hub.
 - The updater (bridge/update.go, DLL only) installs `LibrarianMP-<ver>-Mod.zip` from the latest
   GitHub release, checked against the release's `SHA256SUMS.txt`: keep those asset names and the
   zip's `Mods/LibrarianMP/` layout in scripts/release-assets.sh. It never writes config.json, ipc/,
@@ -106,7 +118,9 @@ Things learned the hard way:
   brokered, Steam route, token enforced) and `switch` (token plus route flips and a Steam outage,
   asserting no lost lines), each under `lua5.4` with the bridge in-process (the DLL built as a
   Linux .so; `steam_fake.go` fakes Steam through a shared folder, env `LMP_FAKE_STEAM*`).
-  Route/outage hooks (`net_set`, `LMP_TEST_ROUTES_*`, `LMP_TEST_OUTAGE`) work under `dev_mode` only.
+  Route/outage hooks (`net_set`, `LMP_TEST_ROUTES_*`, `LMP_TEST_OUTAGE`, both on B's frames) work
+  under `dev_mode` only. A flaky sim is a bug until shown otherwise: loop it (`SIMS="steam steam ..."`
+  with `KEEP=1`) and read both bridge.log files; 0.3.48 found two real races that way.
   Ghost (`tools/ghost`) is a real-relay client for manual runs. Both connect when their level loads; the harness waits until they see each other
   before its script starts, and paces frames on real time through the DLL's `now`/`sleep` (never
   busy-wait on `os.clock`: it counts CPU time, which the bridge's threads push ahead). Steam can

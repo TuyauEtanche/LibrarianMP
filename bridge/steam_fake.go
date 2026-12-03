@@ -13,16 +13,18 @@ package main
 // Messages go to <folder>/msg.<to> as "<from> <base64>" lines; a lobby is <folder>/lobby.<id>.
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 type fakeSteam struct {
@@ -73,13 +75,17 @@ func (f *fakeSteam) receive() []steamMsg {
 	}
 	defer fh.Close()
 	fh.Seek(f.off, 0)
+	buf, _ := io.ReadAll(fh)
+	// Only whole lines: the other game may be writing the last one right now.
+	end := bytes.LastIndexByte(buf, '\n')
+	if end < 0 {
+		return nil
+	}
+	f.off += int64(end + 1)
 	var out []steamMsg
-	sc := bufio.NewScanner(fh)
-	sc.Buffer(make([]byte, 64*1024), 1<<20)
-	for sc.Scan() {
-		line := sc.Text()
-		f.off += int64(len(line)) + 1
-		if f.down() {
+	down := f.down()
+	for _, line := range strings.Split(string(buf[:end]), "\n") {
+		if down {
 			continue // what arrives during an outage is lost
 		}
 		i := strings.IndexByte(line, ' ')
@@ -119,6 +125,18 @@ func (f *fakeSteam) readLobby(l uint64) (map[string]string, bool) {
 	return m, true
 }
 
+// locked runs fn while holding the fake Steam's lock: like Steam's servers, a lobby changes in one
+// piece, never half-written or with one game's change overwriting another's.
+func (f *fakeSteam) locked(fn func()) {
+	fh, err := os.OpenFile(filepath.Join(f.dir, "lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err == nil {
+		defer fh.Close()
+		syscall.Flock(int(fh.Fd()), syscall.LOCK_EX)
+		defer syscall.Flock(int(fh.Fd()), syscall.LOCK_UN)
+	}
+	fn()
+}
+
 func (f *fakeSteam) writeLobby(l uint64, m map[string]string) {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -129,7 +147,10 @@ func (f *fakeSteam) writeLobby(l uint64, m map[string]string) {
 	for _, k := range keys {
 		fmt.Fprintf(&sb, "%s=%s\n", k, m[k])
 	}
-	os.WriteFile(f.lobbyPath(l), []byte(sb.String()), 0o644)
+	tmp := fmt.Sprintf("%s.%d.tmp", f.lobbyPath(l), f.me)
+	if os.WriteFile(tmp, []byte(sb.String()), 0o644) == nil {
+		os.Rename(tmp, f.lobbyPath(l))
+	}
 }
 
 func (f *fakeSteam) friendLobbies(skip map[uint64]bool) []lobbyCand {
@@ -154,21 +175,28 @@ func (f *fakeSteam) friendLobbies(skip map[uint64]bool) []lobbyCand {
 }
 
 func (f *fakeSteam) joinLobby(l uint64) {
-	m, ok := f.readLobby(l)
-	if ok {
-		m["members"] += "," + strconv.FormatUint(f.me, 10)
-		f.writeLobby(l, m)
-	}
+	var ok bool
+	f.locked(func() {
+		var m map[string]string
+		if m, ok = f.readLobby(l); ok {
+			m["members"] += "," + strconv.FormatUint(f.me, 10)
+			f.writeLobby(l, m)
+		}
+	})
 	f.events_ = append(f.events_, steamEvent{kind: evLobbyEntered, lobby: l, ok: ok})
 }
 
 func (f *fakeSteam) createLobby() {
 	l := uint64(rand.Int63n(1<<40)) + 1
-	f.writeLobby(l, map[string]string{"owner": strconv.FormatUint(f.me, 10), "members": strconv.FormatUint(f.me, 10)})
+	f.locked(func() {
+		f.writeLobby(l, map[string]string{"owner": strconv.FormatUint(f.me, 10), "members": strconv.FormatUint(f.me, 10)})
+	})
 	f.events_ = append(f.events_, steamEvent{kind: evLobbyCreated, lobby: l, ok: true})
 }
 
-func (f *fakeSteam) leaveLobby(l uint64) {
+func (f *fakeSteam) leaveLobby(l uint64) { f.locked(func() { f.leaveLobbyLocked(l) }) }
+
+func (f *fakeSteam) leaveLobbyLocked(l uint64) {
 	m, ok := f.readLobby(l)
 	if !ok {
 		return
@@ -201,10 +229,12 @@ func (f *fakeSteam) lobbyData(l uint64, key string) string {
 }
 
 func (f *fakeSteam) setLobbyData(l uint64, key, val string) {
-	if m, ok := f.readLobby(l); ok {
-		m["d."+key] = val
-		f.writeLobby(l, m)
-	}
+	f.locked(func() {
+		if m, ok := f.readLobby(l); ok {
+			m["d."+key] = val
+			f.writeLobby(l, m)
+		}
+	})
 }
 
 func (f *fakeSteam) lobbyMembers(l uint64) []uint64 {

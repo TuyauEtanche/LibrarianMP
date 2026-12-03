@@ -155,9 +155,11 @@ func updateCheck(root, current, url string) int {
 	if url == "" {
 		url = defaultUpdateURL
 	}
+	// The new state is written before this returns: the mod must never read the old one after
+	// it has asked (it would act on "available" twice and miss how the download ended).
+	updState("checking", "", "")
 	go func() {
 		defer func() { upd.mu.Lock(); upd.busy = false; upd.mu.Unlock() }()
-		updState("checking", "", "")
 		b, err := get(url, 4<<20)
 		if err != nil {
 			updState("error", "", err.Error())
@@ -191,9 +193,9 @@ func updateApply() int {
 	upd.busy = true
 	rel, v, root, cur := upd.rel, upd.version, upd.root, upd.current
 	upd.mu.Unlock()
+	updState("downloading", v, "") // before returning: see updateCheck
 	go func() {
 		defer func() { upd.mu.Lock(); upd.busy = false; upd.mu.Unlock() }()
-		updState("downloading", v, "")
 		if err := install(rel, v, root, cur); err != nil {
 			updState("error", v, err.Error())
 			return

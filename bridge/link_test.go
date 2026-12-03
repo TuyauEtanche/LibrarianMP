@@ -234,3 +234,22 @@ func TestLinkPingIsOnlyAKeepAlive(t *testing.T) {
 		t.Fatal("a ping was sequenced")
 	}
 }
+
+// The buffer overflowed while no other route was there to move to: once the route works again
+// the link must say it cannot go on, not ask for the dropped lines forever.
+func TestLinkGapWithoutASwitch(t *testing.T) {
+	p := newPair(t)
+	steamOnly := func(r routeID) bool { return r == routeSteam }
+	p.a.usable, p.b.usable = steamOnly, steamOnly
+	p.run(time.Second)
+	p.cut[routeSteam] = true
+	for i := 0; i < linkMaxFrames+10; i++ {
+		p.a.sendLine([]byte(fmt.Sprintf(`{"n":%d}`, i+1)), p.now)
+	}
+	p.run(3 * time.Second)
+	p.cut[routeSteam] = false
+	p.run(5 * time.Second)
+	if p.b.broken != "gap" && p.a.broken != "gap" {
+		t.Fatalf("no gap reported: a=%q b=%q (b has %d lines)", p.a.broken, p.b.broken, len(p.gotB))
+	}
+}

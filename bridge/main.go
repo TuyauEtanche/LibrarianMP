@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	NetVersion  = "0.8.0" // the DLL (main.lua NET_VERSION)
+	NetVersion  = "0.8.1" // the DLL (main.lua NET_VERSION)
 	rotateBytes = 1 << 20
 )
 
@@ -42,6 +42,7 @@ type endpoint struct {
 }
 
 type config struct {
+	modVer     string     // the mod's version (ipc/mod_version.txt), not from config.json
 	Mode       string     `json:"mode"`        // dev_mode only: "relay" skips Steam; otherwise Steam and the relay at once
 	SteamHost  string     `json:"steam_host"`  // dev_mode only: "auto" (default), "host" or "join"
 	SteamAppID uint32     `json:"steam_appid"` // 0 = detect
@@ -303,6 +304,7 @@ func start(dir, sess, cfgPath string) (*run, error) {
 	})
 
 	// Steam and the relay together, or the relay alone ("mode": "relay", dev_mode only).
+	cfg.modVer = modVersion() // read here: ipcDir changes when the mod starts a new session
 	setNetInit(cfg.Route, cfg.AllowRelay == nil || *cfg.AllowRelay)
 	go runRoom(r, cfg, sendCh)
 	return r, nil

@@ -17,6 +17,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -135,8 +136,9 @@ type relayMsg struct {
 type member struct {
 	key     uint64
 	name    string
-	relayID int  // the player's id on the relay (0: came through the Steam lobby)
-	relayOK bool // the player is in the relay lobby, so the relay can carry its traffic
+	relayID int    // the player's id on the relay (0: came through the Steam lobby)
+	relayOK bool   // the player is in the relay lobby, so the relay can carry its traffic
+	tok     string // the relay's one-time token the player was admitted with ("": a Steam-lobby friend)
 	link    *link
 }
 
@@ -259,7 +261,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 	var rl *relayLink
 	if len(cfg.Servers) > 0 {
 		hello := mustLine(map[string]any{"t": "hello", "proto": 2, "pass": cfg.Password, "name": cfg.Name,
-			"ver": modVersion(), "net": NetVersion, "build": "", "steam": strconv.FormatUint(me, 10)})
+			"ver": cfg.modVer, "net": NetVersion, "build": "", "steam": strconv.FormatUint(me, 10)})
 		rl = startRelayLink(r, cfg, hello)
 	}
 	mode := cfg.SteamHost
@@ -310,7 +312,16 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		stateSince    time.Time
 		lastAccept    time.Time
 	)
-	skipSteam := map[uint64]bool{}
+	skipSteam := map[uint64]time.Time{} // Steam lobbies not to try again before then
+	steamSkips := func() map[uint64]bool {
+		m := map[uint64]bool{}
+		for l, until := range skipSteam {
+			if now.Before(until) {
+				m[l] = true
+			}
+		}
+		return m
+	}
 	skipRelay := map[string]time.Time{}
 	members := map[uint64]*member{}
 	byRelay := map[int]uint64{}
@@ -436,11 +447,21 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		mem := members[key]
 		var pj *pendingJoin
 		switch {
-		case mem != nil && fr.Tok == "": // a player moving to another route
+		case mem != nil && fr.Res: // a player moving to another route, or coming back on one
 			if rt == routeRelay && relayFrom != mem.relayID {
 				refuse("token")
 				return
 			}
+			mem.link.receive(rt, data, now)
+			return
+		case mem != nil && fr.Tok != "" && mem.tok != "" && subtle.ConstantTimeCompare([]byte(fr.Tok), []byte(mem.tok)) == 1 &&
+			(rt == routeSteam || relayFrom == mem.relayID):
+			// the same first open again, on the same or the other route (the answer to the first
+			// one is slow or was lost): it is still the start of this session
+			mem.link.receive(rt, data, now)
+			return
+		case mem != nil && fr.Tok == "" && mem.tok == "" && rt == routeSteam && mem.link.recvSeq == 0:
+			// a Steam-lobby friend's first open again (nothing has come from them yet)
 			mem.link.receive(rt, data, now)
 			return
 		case fr.Tok != "":
@@ -453,15 +474,12 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			}
 		case rt == routeSteam && st != nil && steamLobby != 0 && containsKey(st.lobbyMembers(steamLobby), key):
 			// a friend who joined the Steam lobby brings no token
+		case rt == routeSteam:
+			// Not in our Steam lobby (yet: Steam can bring the player's first message before it
+			// tells us they joined): say nothing, the player asks again. Strangers never get in.
+			return
 		default:
 			refuse("token")
-			return
-		}
-		if mem != nil && fr.Res && pj != nil { // the player came back through the relay
-			delete(byRelay, mem.relayID)
-			mem.relayID, mem.relayOK = pj.relayID, true
-			byRelay[pj.relayID] = key
-			mem.link.receive(rt, data, now)
 			return
 		}
 		if mem != nil { // a restarted player: a fresh session
@@ -482,6 +500,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			name = st.personaName(key)
 		}
 		mem = newMember(key, name, relayID)
+		mem.tok = fr.Tok
 		mem.link.receive(rt, data, now)
 	}
 
@@ -714,7 +733,9 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		case "tun":
 			switch {
 			case state == stHost && h != nil:
-				if key, ok := byRelay[m.From]; ok {
+				if key, ok := byRelay[m.From]; ok && msgType(m.D) == "lo" {
+					hostOpen(key, routeRelay, m.From, m.D) // a route change, or a restarted player
+				} else if ok {
 					mem := members[key]
 					mem.link.receive(routeRelay, m.D, now)
 					h.touch(key, now)
@@ -749,9 +770,11 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 				return
 			}
 			steamLobby = ev.lobby
-			st.setLobbyData(steamLobby, lobbyKey, NetVersion)
+			// The marker last: a friend who sees it sees the rest (they can enter the lobby the
+			// moment it exists, before any of its data is written).
 			st.setLobbyData(steamLobby, "room", cfg.Room)
 			st.setLobbyData(steamLobby, "host", cfg.Name)
+			st.setLobbyData(steamLobby, lobbyKey, NetVersion)
 			log.Printf("steam: hosting lobby %d", steamLobby)
 			startHub()
 		case evLobbyEntered:
@@ -762,7 +785,13 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			v, room := st.lobbyData(ev.lobby, lobbyKey), st.lobbyData(ev.lobby, "room")
 			if !ev.ok || v == "" || room != cfg.Room || owner == 0 || owner == me {
 				log.Printf("steam: lobby %d not usable (ok %v, ver %q, room %q)", ev.lobby, ev.ok, v, room)
-				skipSteam[ev.lobby] = true
+				// A lobby whose host has not written its data yet (it was just created) is tried
+				// again at the next look; a wrong one is left alone for a while.
+				wait := 30 * time.Second
+				if ev.ok && v == "" && owner != 0 && owner != me {
+					wait = time.Second
+				}
+				skipSteam[ev.lobby] = now.Add(wait)
 				if ev.ok {
 					st.leaveLobby(ev.lobby)
 				}
@@ -832,11 +861,11 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			for _, m := range st.receive() {
 				switch {
 				case state == stHost && h != nil:
-					if mem := members[m.from]; mem != nil {
+					if msgType(m.data) == "lo" {
+						hostOpen(m.from, routeSteam, 0, m.data) // a new player, a route change or a restart
+					} else if mem := members[m.from]; mem != nil {
 						mem.link.receive(routeSteam, m.data, now)
 						h.touch(m.from, now)
-					} else if msgType(m.data) == "lo" {
-						hostOpen(m.from, routeSteam, 0, m.data)
 					}
 				case state == stClient && cl != nil && m.from == cl.key:
 					cl.link.receive(routeSteam, m.data, now)
@@ -881,7 +910,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			}
 			lastScan = now
 			if st != nil {
-				if c := st.friendLobbies(skipSteam); len(c) > 0 {
+				if c := st.friendLobbies(steamSkips()); len(c) > 0 {
 					joinSteam(c[0].lobby, st.personaName(c[0].friend)+"'s session")
 					break
 				}
@@ -901,7 +930,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			if now.Sub(stateSince) > 15*time.Second {
 				log.Printf("room: joining or creating timed out")
 				if state == stJoining && joinSteamLobb != 0 {
-					skipSteam[joinSteamLobb] = true
+					skipSteam[joinSteamLobb] = now.Add(30 * time.Second)
 					st.leaveLobby(joinSteamLobb)
 				}
 				if state == stJoining && joinRelayLobb != "" {

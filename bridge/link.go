@@ -48,17 +48,22 @@ func (r routeID) String() string {
 }
 
 const (
-	linkKeepEvery  = 5 * time.Second        // keep-alive on the route in use
-	linkAckEvery   = 500 * time.Millisecond // how soon received data is acknowledged
-	linkFailAfter  = 8 * time.Second        // the route in use is silent this long: try the other
-	linkOpenWait   = 5 * time.Second        // a first route gets this long before the second is tried
-	linkOpenRetry  = 2 * time.Second        // an open that is not answered is sent again
-	linkFirstRetry = 400 * time.Millisecond // ... sooner for the first open of a session
-	linkProbeEvery = 20 * time.Second       // "prefer Steam": how often to try Steam again from the relay
-	linkRefuseWait = 30 * time.Second       // a route the peer refused is left alone this long
-	linkGapEvery   = time.Second
-	linkMaxFrames  = 16384
-	linkMaxBytes   = 8 << 20
+	linkKeepEvery   = 5 * time.Second        // keep-alive on the route in use
+	linkAckEvery    = 500 * time.Millisecond // how soon received data is acknowledged
+	linkFailAfter   = 8 * time.Second        // the route in use is silent this long: try the other
+	linkOpenWait    = 5 * time.Second        // a first route gets this long before the second is tried
+	linkOpenRetry   = 2 * time.Second        // an open that is not answered is sent again
+	linkFirstRetry  = 400 * time.Millisecond // ... sooner for the first open of a session
+	linkProbeEvery  = 20 * time.Second       // "prefer Steam": how often to try Steam again from the relay
+	linkRefuseWait  = 30 * time.Second       // a route the peer refused is left alone this long
+	linkProbeMax    = 5 * time.Minute        // Steam failing again and again: probe at most this rarely
+	linkSteadyFor   = time.Minute            // a route that held this long resets the probe backoff
+	linkGapEvery    = time.Second
+	linkResendWait  = 1500 * time.Millisecond // nothing acknowledged this long: send the oldest lines again
+	linkResendMax   = 512                     // ... at most this many at a time
+	linkResendBurst = 2048                    // a route change or a request sends at most this many
+	linkMaxFrames   = 16384
+	linkMaxBytes    = 8 << 20
 )
 
 // route preferences (config "route", Mod Settings → Connection)
@@ -114,6 +119,9 @@ type link struct {
 	recvSeq uint64
 	ackDue  bool
 
+	lastProgress time.Time // when the peer last acknowledged something new (or the buffer was empty)
+	lastResend   time.Time
+
 	active      routeID
 	hasActive   bool
 	activeSince time.Time
@@ -124,12 +132,18 @@ type link struct {
 	lastOpen    [nRoutes]time.Time
 	pending     [nRoutes]time.Time // when an open we sent was last unanswered since (zero: none)
 	refused     [nRoutes]time.Time
-	created     time.Time
-	broken      string // why the link can no longer continue ("" while it can)
+	// The peer asked to move to this route ("lo"); we answered and move once a line from the peer
+	// arrives on it, which shows it got the answer. Until then the old route keeps the traffic,
+	// so a route that only works one way cannot take the link away from one that works.
+	peerSwitch    routeID
+	hasPeerSwitch bool
+	created       time.Time
+	probeEvery    time.Duration // "prefer Steam": grows each time Steam fails soon after a switch back
+	broken        string        // why the link can no longer continue ("" while it can)
 }
 
 func newLink(key uint64, name string, now time.Time) *link {
-	return &link{key: key, name: name, pref: prefAuto, nextSeq: 1, created: now, lastSend: now}
+	return &link{key: key, name: name, pref: prefAuto, nextSeq: 1, created: now, lastSend: now, probeEvery: linkProbeEvery}
 }
 
 func (l *link) logf(format string, a ...any) {
@@ -140,13 +154,14 @@ func (l *link) logf(format string, a ...any) {
 // next tick ("prefer Steam" looks at Steam again at once).
 func (l *link) setPref(p string) {
 	p = normPref(p)
-	if p == l.pref {
+	if p == l.pref && p != prefSteam { // choosing "prefer Steam" again means "try Steam now"
 		return
 	}
 	l.pref = p
 	if p == prefSteam {
 		l.lastOpen[routeSteam] = time.Time{}
 		l.refused[routeSteam] = time.Time{}
+		l.probeEvery = linkProbeEvery
 	}
 	if p != prefRelay {
 		l.refused[routeSteam] = time.Time{}
@@ -190,6 +205,9 @@ func (l *link) sendLine(line []byte, now time.Time) {
 		}
 		return
 	}
+	if len(l.unacked) == 0 {
+		l.lastProgress = now // the resend timer counts from the first line waiting
+	}
 	f := sentFrame{seq: l.nextSeq, line: append([]byte(nil), line...)}
 	l.nextSeq++
 	l.unacked = append(l.unacked, f)
@@ -206,21 +224,32 @@ func (l *link) sendLine(line []byte, now time.Time) {
 }
 
 // ackUpTo drops what the peer has received.
-func (l *link) ackUpTo(a uint64) {
+func (l *link) ackUpTo(a uint64, now time.Time) {
 	n := 0
 	for n < len(l.unacked) && l.unacked[n].seq <= a {
 		l.unackedBytes -= len(l.unacked[n].line)
 		n++
 	}
+	if n > 0 {
+		l.lastProgress = now
+	}
 	l.unacked = l.unacked[n:]
 }
 
-// resend puts every unacknowledged line on the route in use, in order.
-func (l *link) resend(now time.Time) {
+// resend puts the unacknowledged lines on the route in use, in order: the oldest linkResendBurst
+// of them, so a long backlog does not overflow the relay's queues (what follows comes when the
+// peer asks for it or the resend timer runs).
+func (l *link) resend(now time.Time) { l.resendUpTo(linkResendBurst, now) }
+
+func (l *link) resendUpTo(max int, now time.Time) {
 	if !l.hasActive {
 		return
 	}
-	for _, f := range l.unacked {
+	l.lastResend = now
+	for i, f := range l.unacked {
+		if i >= max {
+			break
+		}
 		l.putOn(l.active, l.frameLine(f), now)
 	}
 }
@@ -234,10 +263,21 @@ func (l *link) receive(r routeID, raw []byte, now time.Time) {
 		return
 	}
 	l.lastRx[r] = now
+	if l.hasPeerSwitch && r == l.peerSwitch && l.hasActive && r != l.active && (m.T == "f" || m.T == "ak" || m.T == "rq") {
+		l.setActive(r, now) // the peer has moved: follow it
+		l.resend(now)
+	}
 	switch m.T {
 	case "f", "ak", "rq", "lo", "lk":
 		if m.A > 0 {
-			l.ackUpTo(m.A)
+			l.ackUpTo(m.A, now)
+		}
+		if l.lostUpTo > 0 && m.A < l.lostUpTo && m.T != "lo" && m.T != "lk" {
+			// lines the peer still needs were dropped from a full buffer: this session cannot
+			// go on (the player joins again)
+			l.send(r, []byte(`{"t":"lx","why":"gap"}`))
+			l.broken = "gap"
+			return
 		}
 	}
 	switch m.T {
@@ -267,6 +307,11 @@ func (l *link) receive(r routeID, raw []byte, now time.Time) {
 			l.broken = "gap"
 			return
 		}
+		if l.hasActive && l.active != r {
+			l.peerSwitch, l.hasPeerSwitch = r, true
+			l.send(r, l.ctl("lk"))
+			return
+		}
 		l.setActive(r, now)
 		l.send(r, l.ctl("lk"))
 		l.resend(now)
@@ -277,6 +322,8 @@ func (l *link) receive(r routeID, raw []byte, now time.Time) {
 				return
 			}
 			l.setActive(r, now)
+			l.putOn(r, l.ctl("ak"), now) // tells the peer we are here now
+			l.lastAck, l.ackDue = now, false
 			l.resend(now)
 		}
 	case "lx":
@@ -296,6 +343,7 @@ func (l *link) setActive(r routeID, now time.Time) {
 	for i := range l.pending {
 		l.pending[i] = time.Time{}
 	}
+	l.hasPeerSwitch = false
 	if l.hasActive && l.active == r {
 		return
 	}
@@ -349,6 +397,11 @@ func (l *link) tick(now time.Time) {
 			l.putOn(l.active, l.ctl("ak"), now)
 			l.lastAck, l.ackDue = now, false
 		}
+		// Lines the peer has not acknowledged for a while were lost (a route that failed in one
+		// direction, or the last lines before a quiet spell): send the oldest again.
+		if len(l.unacked) > 0 && now.Sub(l.lastProgress) >= linkResendWait && now.Sub(l.lastResend) >= linkResendWait {
+			l.resendUpTo(linkResendMax, now)
+		}
 	}
 	if !l.hasActive {
 		if !l.initiator {
@@ -364,14 +417,24 @@ func (l *link) tick(now time.Time) {
 		return
 	}
 	a, o := l.active, l.other(l.active)
+	if a == routeSteam && now.Sub(l.activeSince) >= linkSteadyFor {
+		l.probeEvery = linkProbeEvery
+	}
 	switch {
 	case !l.allowed(a, now) && l.allowed(o, now):
 		l.tryOpen(o, now) // the route in use is no longer allowed or usable
 	case now.Sub(l.lastRx[a]) > linkFailAfter && now.Sub(l.activeSince) > linkFailAfter && l.allowed(o, now):
-		l.tryOpen(o, now) // the route in use has gone silent
+		// the route in use has gone silent
+		if a == routeSteam && l.pending[o].IsZero() && now.Sub(l.activeSince) < linkSteadyFor {
+			if l.probeEvery *= 2; l.probeEvery > linkProbeMax { // Steam keeps failing: try it less often
+				l.probeEvery = linkProbeMax
+			}
+		}
+		l.tryOpen(o, now)
 	case l.pref == prefSteam && a == routeRelay && l.allowed(routeSteam, now) &&
-		(l.lastOpen[routeSteam].IsZero() || now.Sub(l.lastOpen[routeSteam]) >= linkProbeEvery):
-		l.tryOpen(routeSteam, now) // "prefer Steam": see whether Steam works again
+		(l.lastOpen[routeSteam].IsZero() || now.Sub(l.lastOpen[routeSteam]) >= l.probeEvery ||
+			(!l.pending[routeSteam].IsZero() && now.Sub(l.pending[routeSteam]) < linkOpenWait)):
+		l.tryOpen(routeSteam, now) // "prefer Steam": see whether Steam works again (a few tries each time)
 	}
 }
 

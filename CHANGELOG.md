@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.3.48
+Review of step 3 (mod 0.3.48, bridge DLL 0.8.1; the relay is unchanged at 0.3.0). The two flaky
+test runs of 0.3.47 were real races, now fixed and covered.
+- A Steam friend who joined the host's Steam lobby the moment it was created (before the host had
+  written the lobby's data) skipped that lobby for the rest of the game. It is now tried again a
+  second later; a lobby that is really unusable is skipped for 30 s instead of forever.
+- The updater could report "available" twice and then not say that the download failed: the
+  bridge now writes the new state before it answers the mod.
+- Link: a route that works in one direction only can no longer take the link away from one that
+  works (the side asked to switch keeps sending on the old route until a line arrives on the new
+  one). Before, "prefer Steam" could leave the host talking into a dead Steam route for good.
+- Link: lines lost at the end of a burst are sent again after 1.5 s without an acknowledgement
+  (before, they waited for the next line); a peer missing lines that a full buffer dropped now
+  ends the session ("gap") instead of asking for them forever; resends go out at most 2,048 at a
+  time so they cannot overflow the relay connection.
+- "Prefer Steam" backs off (20 s, doubling to 5 min) when Steam keeps failing soon after each
+  switch back; choosing it again tries Steam at once.
+- Host: a Steam friend who restarts the game gets a fresh session (before, the old session's
+  numbering made the host ignore them); a repeated first open (slow answer) is no longer refused;
+  a tokenless open from someone not (yet) in the Steam lobby is ignored rather than refused, so
+  Steam's lobby update arriving late no longer drops a friend. Strangers still never get in.
+- Fixed a data race reading the mod version when a new session starts.
+- Tests: `link_chaos_test.go` (300 random runs with delays, one-way failures, outages and route
+  changes, checking order, no duplicates, no gaps and full recovery; plus one-way failure and
+  flapping cases); the fake Steam now changes lobbies atomically and reads only whole messages;
+  the switch sim's Steam outage runs on B's frames, ordered with B's route changes.
+
 ## 0.3.47
 Plan step 3: connection routes (mod 0.3.47, bridge DLL 0.8.0, relay 0.3.0). Redeploy the relay only
 after every player has updated: relay 0.3.0 refuses bridges older than this version.
