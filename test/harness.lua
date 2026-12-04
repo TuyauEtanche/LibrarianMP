@@ -11,7 +11,7 @@ local function obj(name, fields)
     return o
 end
 
--- world: 5 books, one bookcase with 8 slots
+-- world: 6 books, one bookcase with 8 slots (book 6 only goes on the second bookcase, below)
 -- The bookcase's slots sit on a top shelf, too high above the floor's navigation mesh: as in the
 -- game (BP_GrabbingBook SetSimulate), a book put to rest there that isn't attached to a bookcase is
 -- sent back to where it spawned ("The book went past the boundaries of the map").
@@ -20,7 +20,7 @@ local map_resets = 0
 local same_type_off = {} -- book name -> ToggleSameTypeEffect(false) calls
 local books = {}
 local hooks = {} -- RegisterHook targets, by function path
-for i = 1, 5 do
+for i = 1, 6 do
     books[i] = obj("BP_GrabbingBook_C /Game/Maps/L_Library.L_Library:PersistentLevel.BP_GrabbingBook_C_" .. i, {
         ItemInfo = { AssetIdx = 10, Chapter = i - 1 },
         loc = { X = i * 100, Y = 0, Z = 0 }, hidden = false,
@@ -297,7 +297,7 @@ do
     pausew.VerticalBox_168 = widget("VerticalBox_168", {
         AddChildToVerticalBox = function(_, c) pause_children[#pause_children + 1] = c; return widget("Slot") end })
 end
-joinshelve_done = false
+joinshelve_done, book6_done = false, false
 local loopfn
 function LoopAsync(ms, fn) loopfn = fn end
 function StaticConstructObject(cls, outer, name, a, b, c, d, template)
@@ -320,7 +320,18 @@ function StaticFindObject(path)
     local o = obj(path:match("([^%.]+)$"))
     if path:find("GameplayStatics") then
         -- The level loads again: the game's load-map hooks run (the character keeps its name).
-        o.OpenLevel = function(_, ctx, name) opened[#opened + 1] = name; for _, h in ipairs(loadmap_hooks) do h() end end
+        o.OpenLevel = function(_, ctx, name)
+            opened[#opened + 1] = name
+            -- B loads A's save: in it, book 6 rests in the second bookcase (A shelved it before B
+            -- joined), drawn as its floor copy, as the game sets it up on a load (SetPlacingBookInfo).
+            if role == "B" and not STACK then
+                local b6 = books[6]
+                other_case.PlacingBookInfo[2] = b6; b6.AttachedActor = other_case
+                b6.loc = { X = 950, Y = 10, Z = SLOT_Z + 1 }; b6.aloc = b6.loc
+                b6.copy = true; b6.hidden = true; b6.bHidden = true
+            end
+            for _, h in ipairs(loadmap_hooks) do h() end
+        end
     end
     if path:find("KismetRenderingLibrary") then
         -- Loads a picture from disk, as the engine does: only if the file is there.
@@ -429,6 +440,13 @@ do
                 closed_at = 0; E.net_set(nil, nil, nil, true); print("[harness A] accepting new players again")
             end
         end
+        -- Before B joins, A shelves book 6 in the second bookcase: it is in the save B loads, and the
+        -- replay's "shelved" for it must leave B's copy as the save drew it (floor copy, actor hidden).
+        if role == "A" and not STACK and not book6_done and E.S.role == "host" and E.S.my_id then
+            book6_done = true
+            case.InsertBook(other_case, 1, books[6])
+            print("[harness A] shelved book6 before PlayerB joined")
+        end
         -- While B loads A's save, A shelves book 1 (after its save point): B must get it from the
         -- replay, shelved once.
         if role == "A" and not STACK and not joinshelve_done and E.S.save.out then
@@ -445,6 +463,23 @@ do
     end
     print(("[harness %s] other game seen=%s role=%s joined=%s after %.1f s"):format(role, tostring(other_seen),
         tostring(E.S.role), tostring(E.S.joined), rt() - t0))
+    -- A spell's flight in a replay is skipped like a throw's (its "shelved" follows): fed one as the
+    -- replay would, B's game must not fly the book.
+    -- Both games tick 0.7 s more, so the replay has finished on B and both scripts still start together.
+    if not STACK then for _ = 1, 21 do tickfn(self_w, dt_w); sleep(1 / 30) end end
+    if role == "B" and not STACK then
+        -- How book 6 is drawn once the replay is applied (before the spell below can touch it).
+        if E.S.in_replay then print("[harness B] the replay was still running") end
+        local b6 = books[6]
+        print(("[harness B] book6 shelved before the join slot=%s floorcopy=%s hidden=%s"):format(
+            tostring(other_case.PlacingBookInfo[2] == b6), tostring(b6.copy), tostring(b6.hidden)))
+        local r0, was = case.returns or 0, E.S.in_replay
+        E.S.in_replay = true
+        E.handle(pawn, { t = "book", from = E.S.host_id or 1, key = "book:10|5", st = "spell", obj = "BP_GrabbingBook_C_6",
+                         case = case:GetFullName(), idx = 3, x = 600, y = 0, z = 50, p = 0, yw = 0, r = 0 })
+        E.S.in_replay = was
+        print(("[harness B] spell in a replay flown=%d"):format((case.returns or 0) - r0))
+    end
 end
 -- Stack mode counters, per second: book lines B handled, B's game calls, lines A sent.
 local per_sec = { msgs = {}, work = {}, sent = {}, maxframe = {} }

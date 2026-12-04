@@ -142,6 +142,14 @@ sim() {
   # The join flow: A hosted when its level loaded, B joined with Ctrl+F3, loaded A's save, and
   # only then got the replay (book 1, shelved by A meanwhile, skipped while loading) and was announced.
   grep -q "harness A\] shelved book1 while PlayerB is joining" "$W/A.out" || { echo "A did not shelve book 1 during the join"; fail=1; }
+  # Book 6, shelved by A before B joined, is in the save B loads: the replay's "shelved" for it must
+  # leave it as the save drew it, its floor copy with the actor hidden (0.3.60 showed the actor too).
+  grep -q "harness A\] shelved book6 before PlayerB joined" "$W/A.out" || { echo "A did not shelve book 6 before the join"; fail=1; }
+  line=$(grep "harness B\] book6 shelved before the join" "$W/B.out" || true); echo "$line"
+  case "$line" in *"slot=true floorcopy=true hidden=true") ;; *) echo "B: the replay changed how book 6 is drawn in its slot"; fail=1 ;; esac
+  # A spell's flight in the replay is skipped, like a throw's: its "shelved" follows.
+  line=$(grep "harness B\] spell in a replay" "$W/B.out" || true); echo "$line"
+  case "$line" in *"flown=0") ;; *) echo "B: a replayed spell was flown"; fail=1 ;; esac
   grep -q "hosting as #1" "$W/A.out" && grep -q "hosting as #1" "$W/B.out" || { echo "a game did not host when its level loaded"; fail=1; }
   grep -q "joined PlayerA's session as #2" "$W/B.out" || { echo "B did not join A"; fail=1; }
   grep -q "connect: PlayerB is joining" "$W/A.out" || { echo "A was not told that B is joining"; fail=1; }

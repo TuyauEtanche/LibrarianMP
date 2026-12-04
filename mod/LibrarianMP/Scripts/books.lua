@@ -585,7 +585,10 @@ function apply_book(pawn, m)
         local case = cases_by_name(false)[m.case]
         if not valid(case) then case = cases_by_name(true)[m.case] end
         local here = valid(case) and slot_book(case, m.idx)
-        if here and full_name(here) == full_name(b) then set_book_hidden(b, false); return end
+        -- Already in that slot (the usual case in a join's replay: the host's fresh save had it
+        -- there). The game draws a shelved book at rest as its floor copy with the actor hidden;
+        -- showing the actor here drew the book twice, for every book shelved that session (0.3.61).
+        if here and full_name(here) == full_name(b) then return end
         set_book_hidden(b, false)
         local inserted = false
         if valid(case) and not here then

@@ -100,7 +100,7 @@ Things learned the hard way:
   sends `ready`; the hub replays its keyed state (`replay` ... `replay_end`) and only then
   broadcasts `join`. A peer that never got ready is never announced, nor its leave. The replay is
   the latest state per key, so applying it must stay idempotent (a "shelved" for a book already in
-  that slot does nothing; "fly" lines are skipped during a replay). Every player link is sequenced (`link.go`: numbered frames, acks,
+  that slot does nothing, not even a show: the save drew it; "fly", "throw" and "spell" lines are skipped during a replay). Every player link is sequenced (`link.go`: numbered frames, acks,
   unacked buffer, `lo`/`lk` open and switch with each side's received count), so it moves between
   Steam and the relay with no loss. Auto = Steam first, relay after 5 s, back on failure; `route`
   `steam`/`relay` and host `allow_relay` come from config or Lua's `net_set`.
@@ -168,7 +168,8 @@ Things learned the hard way:
 ## Testing
 - `scripts/test.sh`: Go tests and two fake games (test/harness.lua) through a local relay in eight
   sims. In each, both games host when their level loads and B joins A with Ctrl+F3 (the harness
-  presses it once B hosts); while B loads A's save, A shelves book 1, which B must get from the
+  presses it once B hosts); before B joins, A shelves book 6 (in the save B loads: the replay must leave its floor copy as is);
+  while B loads A's save, A shelves book 1, which B must get from the
   replay, inserted once. Sims: `relay` (no Steam), `steam` (fake Steam, friends visible), `closed`
   (as steam, but A takes no new players for 6 s: B is refused and hosts until it gets in), `token` (friends hidden: relay-
   brokered, Steam route, token enforced) and `switch` (token plus route flips and a Steam outage,

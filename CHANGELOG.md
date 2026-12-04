@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.61
+Mod 0.3.61 (bridge DLL unchanged at 0.9.2, relay at 0.3.0). Two fixes to the join replay (plan
+step 4) left over from relying on the game's own code (0.3.56 to 0.3.58).
+- Fix: after joining, every book shelved earlier in that session was likely drawn twice in your
+  game. The host's save already has those books in their slots, drawn as the game's floor copy
+  with the book itself hidden; the replay's "shelved" for such a book then showed the book itself
+  as well. A book already in its slot is now left exactly as the save drew it.
+- A spell's flight in progress when someone joins isn't replayed, like a throw's: its "shelved"
+  follows when it lands. Before, the joiner's game flew the book again from where the caster's
+  hands were when the replay was taken.
+- Tests: A shelves book 6 into the second bookcase before B joins, and B's loaded save has it there
+  as a floor copy; after the replay it must still be one, actor hidden (0.3.60 fails it). A spell
+  line fed to B as part of a replay must not start a flight (0.3.60 fails it).
+
 ## 0.3.60
 Mod 0.3.60, bridge DLL 0.9.2 (the relay is unchanged at 0.3.0). Everyone in a session must update:
 a game refuses to join a host whose bridge version differs.
