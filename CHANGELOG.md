@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.59
+Mod 0.3.59 (bridge DLL unchanged at 0.9.1, relay at 0.3.0). Third step of relying on the game's own
+code.
+- A book another player throws or drops now flies under your game's own physics. The thrower's game
+  sends one message as the book leaves their hands: where it is, how fast it moves and how fast it
+  spins. Your game launches it from there at that speed.
+  - Before, the thrower sent the book's position many times a second for its whole flight, and your
+    mod moved it along that path every frame. That was the likely cause of the lag when throwing on
+    weaker PCs.
+  - When the book comes to rest for the thrower, their "placed" message moves it to exactly that
+    spot in your game once your physics has landed it ("snap", as before), so both games agree
+    where it lies.
+  - A book that leaves the hands without physics moving it within 0.3 s still has its path
+    streamed, as before.
+  - A throw in progress when someone joins isn't replayed: its "placed" follows.
+- Test: in the harness, A's throw has a launch speed and B's physics flies it. The sims assert that
+  B launches it once and that the mod never moves it while physics does.
+
 ## 0.3.58
 Mod 0.3.58 (bridge DLL unchanged at 0.9.1, relay at 0.3.0). Second step of relying on the game's own
 code.

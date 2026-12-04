@@ -144,7 +144,7 @@ function handle(pawn, m)
         -- Joining: the world here is about to be replaced; the replay brings these books' state.
         if not S.joined then S.dropped_while_joining = (S.dropped_while_joining or 0) + 1; return end
         -- A book that was falling when the replay was taken has landed since: its "placed" follows.
-        if S.in_replay and m.st == "fly" then return end
+        if S.in_replay and (m.st == "fly" or m.st == "throw") then return end
         if pawn then apply_book(pawn, m) else S.pending[#S.pending + 1] = m end
     end
 end

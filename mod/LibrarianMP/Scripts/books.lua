@@ -450,7 +450,7 @@ function apply_book(pawn, m)
     -- While my own dropped book is still falling, my game's physics is the authority. A "fly" or
     -- "placed" for it can only be an echo of my own messages (two bridges attached at once):
     -- applying it would freeze my book in mid-air, and I would then report it resting there.
-    if S.settling[bname] and (m.st == "fly" or m.st == "placed") then return end
+    if S.settling[bname] and (m.st == "fly" or m.st == "throw" or m.st == "placed") then return end
     -- "carry": where the holder's game shows the book in their hands, streamed while it moves.
     -- The first one (e.g. after joining) also does what "held" does.
     if m.st == "carry" then
@@ -502,6 +502,31 @@ function apply_book(pawn, m)
     S.flying[bname] = nil -- any other state ends a flight
     S.landing[bname] = nil
     if S.spelling[bname] and m.st ~= "shelved" and m.st ~= "spell" then cancel_spell(b, bname) end
+
+    if m.st == "throw" and m.x then
+        -- Someone threw or dropped this book: my game's own physics flies it from where it left
+        -- their hands, at their launch speed. Their "placed" (or "shelved") follows when it rests
+        -- for them; land_tick then puts it on exactly that spot ("snap").
+        S.remote_held[m.key] = nil
+        if near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then return end
+        detach_here(b)
+        freeze_and_move(b, pose_of(m))
+        set_book_hidden(b, false)
+        pcall(function() b:SetActorEnableCollision(true) end)
+        local ok = pcall(function() b:SetSimulate(true) end)
+        local mesh = book_mesh(b)
+        if not ok and mesh then
+            pcall(function() mesh:SetCollisionEnabled(3) end) -- QueryAndPhysics
+            pcall(function() mesh:SetSimulatePhysics(true) end)
+        end
+        if mesh then
+            pcall(function() mesh:SetPhysicsLinearVelocity({ X = m.vx or 0, Y = m.vy or 0, Z = m.vz or 0 }, false, FName("None")) end)
+            pcall(function() mesh:SetPhysicsAngularVelocityInDegrees({ X = m.ax or 0, Y = m.ay or 0, Z = m.az or 0 }, false, FName("None")) end)
+        end
+        trace(("throw of %s by #%s through the game's physics: v=%s,%s,%s"):format(short(bname), tostring(m.from),
+            tostring(m.vx), tostring(m.vy), tostring(m.vz)))
+        return
+    end
 
     if m.st == "spell" and m.case and m.idx then
         -- Another player's spell sends this book to a slot: the game flies it there (with its
@@ -584,6 +609,12 @@ function apply_book(pawn, m)
         set_book_hidden(b, false)
         local loc, r = pose_of(m)
         if near_origin(loc) then return end -- a bad report (older version): leave the book where it is
+        -- Still flying here under the game's physics (a "throw"): let it land, then land_tick
+        -- puts it where it rests for the thrower.
+        if book_simulating(b) == true then
+            S.landing[bname] = { b = b, t = S.clock, loc = loc, r = r }
+            return
+        end
         -- Finish the landing with the game's own physics, as for a book you drop yourself: from a
         -- hair above where it came to rest for the thrower, it settles on whatever lies there here
         -- (other books included) instead of sinking into it. The game puts it to rest itself once
@@ -870,6 +901,18 @@ function follow_carry(pawn)
     for n in pairs(S.carry_sent) do if not seen[n] then S.carry_sent[n] = nil end end
 end
 
+--- A book's launch under the game's physics: linear velocity and angular velocity (degrees/s) of
+--- its mesh, or nil when physics doesn't move it.
+function throw_velocity(b)
+    local mesh = book_mesh(b)
+    if not mesh or book_simulating(b) ~= true then return nil end
+    local v, av
+    pcall(function() v = v3(mesh:GetPhysicsLinearVelocity(FName("None"))) end)
+    pcall(function() av = v3(mesh:GetPhysicsAngularVelocityInDegrees(FName("None"))) end)
+    if not v then return nil end
+    return v, av or { X = 0, Y = 0, Z = 0 }
+end
+
 function follow_drops()
     for n, st in pairs(S.settling) do
         local b = st.b
@@ -889,8 +932,22 @@ function follow_drops()
             local obj = n:match("([^%.:]+)$")
             local age = S.clock - st.t0
             local hidden; pcall(function() hidden = b.bHidden end)
+            -- A book my game throws or drops under physics: tell the others once where it leaves
+            -- from and how fast, and their games' own physics fly it (0.3.59). Its path is streamed
+            -- only when it moves some other way (no physics within 0.3 s).
+            if cfg.live_drops and hidden ~= true and not st.skill and not st.sent and st.throw == nil then
+                local v, av = throw_velocity(b)
+                if v then
+                    st.throw = true
+                    send_book({ t = "book", key = st.key, st = "throw", obj = obj, ts = math.floor(S.clock * 1000 + 0.5) / 1000,
+                                x = r1(loc.X), y = r1(loc.Y), z = r1(loc.Z), p = r1(r.Pitch), yw = r1(r.Yaw), r = r1(r.Roll),
+                                vx = r1(v.X), vy = r1(v.Y), vz = r1(v.Z), ax = r1(av.X), ay = r1(av.Y), az = r1(av.Z) })
+                elseif age > 0.3 then
+                    st.throw = false
+                end
+            end
             local sent = st.sent
-            if cfg.live_drops and hidden ~= true and not st.spell_sent and (not sent
+            if cfg.live_drops and hidden ~= true and not st.spell_sent and st.throw == false and (not sent
                 or math.abs(loc.X - sent.X) + math.abs(loc.Y - sent.Y) + math.abs(loc.Z - sent.Z) > 0.5
                 or math.abs(r.Pitch - sent.P) + math.abs(r.Yaw - sent.Yw) + math.abs(r.Roll - sent.R) > 1) then
                 st.sent = { X = loc.X, Y = loc.Y, Z = loc.Z, P = r.Pitch, Yw = r.Yaw, R = r.Roll }

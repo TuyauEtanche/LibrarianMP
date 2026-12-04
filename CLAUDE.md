@@ -35,7 +35,9 @@ Things learned the hard way:
   glow, floor copy) runs only for a book the local character owns (`OwningCharacter`), so
   `game_shelve` lends the book to the local pawn for the `InsertBook` call (0.3.57). Prefer the
   game's own functions to copies of their effects in Lua: they are cheaper and stay correct.
-  Others' spells: one "spell" message, flown by `ReturnBookToCase` (0.3.58). Call
+  Others' spells: one "spell" message, flown by `ReturnBookToCase` (0.3.58). Others' throws: one
+  "throw" message (start pose, mesh linear and angular velocity), flown by the receiver's physics,
+  then "placed" snaps it (0.3.59); "fly" streaming is only the fallback. Call
   `SetSimulate(false)` only on a falling book: on a loose book off the floor (a top shelf) the game
   sends the book back to its spawn point ("went past the boundaries of the map"). How the game's books
   and bookcases behave: docs/game-notes.md (0.3.56; never commit decompiled Blueprints).

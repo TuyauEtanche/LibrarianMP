@@ -107,6 +107,9 @@ sim() {
   done
   line=$(grep "harness B\] book3 fall" "$W/B.out" || true); echo "$line"
   case "$line" in *"loc=360,0,20 physics=false solid=true floorcopy=true"*) n=${line#*frames=}; [ "${n%% *}" -ge 10 ] || fail=1 ;; *) fail=1 ;; esac
+  # A's throw flies under B's own physics from one "throw" message with its launch speed (0.3.59):
+  # launched once, and the mod never moves it while physics does.
+  case "$line" in *"launched=1 mod moves=0"*) ;; *) echo "B: A's throw was not flown by B's physics alone"; fail=1 ;; esac
   line=$(grep "harness B\] t=3.3s" "$W/B.out" || true); echo "$line"
   case "$line" in *"hidden=false carried=true floorcopy=false"*) ;; *) fail=1 ;; esac
   line=$(grep "harness B\] shelved by A" "$W/B.out" || true); echo "$line"

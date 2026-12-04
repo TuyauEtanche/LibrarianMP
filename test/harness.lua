@@ -36,6 +36,7 @@ for i = 1, 5 do
         K2_SetActorLocationAndRotation = function(self, l)
             self.modmoves = (self.modmoves or 0) + 1 -- only the mod calls this here
             if self.spellf then self.modmoves_spell = (self.modmoves_spell or 0) + 1 end -- during the game's spell flight
+            if self.sim then self.modmoves_fall = (self.modmoves_fall or 0) + 1 end -- while physics moves it
             self.aloc = { X = l.X, Y = l.Y, Z = l.Z }
             if not self.sim then self.loc = { X = l.X, Y = l.Y, Z = l.Z } end
         end,
@@ -100,6 +101,11 @@ for i = 1, 5 do
         K2_SetWorldLocationAndRotation = function(_, l) b.loc = { X = l.X, Y = l.Y, Z = l.Z } end,
         SetSimulatePhysics = function(_, on) b.sim = on end,
         IsSimulatingPhysics = function() return b.sim end,
+        -- Launch speed under physics (units/s, degrees/s), read by the thrower, set by the others.
+        GetPhysicsLinearVelocity = function() return b.vel or { X = 0, Y = 0, Z = 0 } end,
+        GetPhysicsAngularVelocityInDegrees = function() return b.avel or { X = 0, Y = 0, Z = 0 } end,
+        SetPhysicsLinearVelocity = function(_, v) b.vel = { X = v.X, Y = v.Y, Z = v.Z }; b.vel_set = (b.vel_set or 0) + 1 end,
+        SetPhysicsAngularVelocityInDegrees = function(_, v) b.avel = { X = v.X, Y = v.Y, Z = v.Z } end,
     })
 end
 local CASE_HOOK = "/Game/Librarian/Gimmick/G01/Blueprint/BP_BookCase.BP_BookCase_C:InsertBook"
@@ -491,6 +497,7 @@ for f = 1, frames do
         if f == 120 then bag.Items = {}; case:InsertBook(2, books[2]) end   -- shelves it in slot 3 (idx 2)
         if f == 240 then bag.Items = { books[3] }; books[3]:SetSimulate(false); books[3]:SetActorVisible(true) end -- picks book 3 up
         if f == 255 then bag.Items = {}; books[3]:SetActorVisible(true); books[3].sim = true -- throws it: physics
+            books[3].vel, books[3].avel = { X = 60, Y = 0, Z = 100 }, { X = 0, Y = 90, Z = 0 } -- the arc below, at its start
             books[3].aloc = { X = 300, Y = 0, Z = 250 } end                -- moves the mesh only
         if f == 290 then books[3]:SetSimulate(false) end                  -- at rest: floor copy
         -- Auto-Shelving: A picks books 4 and 5 up (4 in hand, 5 in the bag, hidden), then casts the
@@ -579,7 +586,15 @@ for f = 1, frames do
         for _, bk in ipairs(books) do
             if bk.sim then
                 -- B's floor there is 8 lower than A's: "snap" must still end at A's rest pose
-                bk.loc = { X = bk.loc.X, Y = bk.loc.Y, Z = math.max(12, bk.loc.Z - 4) }
+                if bk.vel then -- launched: a ballistic flight (gravity 660 units/s/s), stopped by the floor
+                    local dt = 1 / 30
+                    bk.loc = { X = bk.loc.X + bk.vel.X * dt, Y = bk.loc.Y + bk.vel.Y * dt, Z = math.max(12, bk.loc.Z + bk.vel.Z * dt) }
+                    bk.vel.Z = bk.vel.Z - 660 * dt
+                    if bk.loc.Z <= 12 then bk.vel = { X = 0, Y = 0, Z = 0 } end
+                    bk.aloc = bk.loc
+                else
+                    bk.loc = { X = bk.loc.X, Y = bk.loc.Y, Z = math.max(12, bk.loc.Z - 4) }
+                end
                 bk.simf = (bk.simf or 0) + 1
                 if bk.simf > 45 then bk:SetSimulate(false) end
             end
@@ -677,8 +692,9 @@ if role == "B" then
     local mx, sum = 0, 0
     for _, d in ipairs(steps) do mx = math.max(mx, d); sum = sum + d end
     local mean = #steps > 0 and sum / #steps or 0
-    print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d physics=%s solid=%s floorcopy=%s"):format(fall_seen, tostring(books[3].hidden),
-        books[3].loc.X, books[3].loc.Y, books[3].loc.Z, tostring(books[3].sim), tostring(books[3].coll), tostring(books[3].copy)))
+    print(("[harness B] book3 fall frames=%d hidden=%s loc=%d,%d,%d physics=%s solid=%s floorcopy=%s launched=%d mod moves=%d"):format(fall_seen, tostring(books[3].hidden),
+        books[3].loc.X, books[3].loc.Y, books[3].loc.Z, tostring(books[3].sim), tostring(books[3].coll), tostring(books[3].copy),
+        books[3].vel_set or 0, books[3].modmoves_fall or 0))
     print(("[harness B] midair floor copies=%d"):format(midair_copy))
     print(("[harness B] spell: book4 slot=%s at=%.0f,%.0f,%.0f moves=%d | book5 slot=%s at=%.0f,%.0f,%.0f moves=%d | inserts=%d game flights=%d mod moves=%d,%d"):format(
         tostring(case.PlacingBookInfo[5] == books[4]), books[4].loc.X, books[4].loc.Y, books[4].loc.Z, spell_n[1],

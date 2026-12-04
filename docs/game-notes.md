@@ -78,6 +78,10 @@ developer's code and stay out of this repo. `docs/game-classes.txt` lists the cl
     down.
 - Call `SetSimulate(false)` only on a book that is falling. On a loose book at rest it is useless,
   and off the floor it sends the book back to its spawn point.
+- To apply another player's throw: put the book at the thrower's start pose, call `SetSimulate(true)`
+  (the game's own rest checks follow), then set the mesh's `SetPhysicsLinearVelocity` and
+  `SetPhysicsAngularVelocityInDegrees` to the thrower's (read with `GetPhysicsLinearVelocity` and
+  `GetPhysicsAngularVelocityInDegrees` just after release) (0.3.59).
 - To apply another player's spell, call `ReturnBookToCase(idx, book, false)` on the bookcase. The
   slot fills when the book arrives, so the caster's later "shelved" is ignored while that flight
   is under way (0.3.58).
