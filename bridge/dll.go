@@ -25,6 +25,7 @@ import (
 //	update_check mod_dir version [url]  look for a newer release (update/state.json)
 //	update_apply                        download and install the release found
 //	relaunch [app_id]                   start the game again through Steam once it has closed
+//	report zip_path manifest_json       write a bug report zip in the background (report.go)
 //	now                                 milliseconds on a wall clock (wraps every ~12 days); tests
 //	sleep ms                            block the caller for ms milliseconds (at most 1 s); tests
 //
@@ -53,6 +54,8 @@ func lmpCall(op, a, b, c *C.char) C.int {
 		return C.int(updateApply())
 	case "relaunch":
 		return C.int(relaunch(A))
+	case "report":
+		return C.int(startReport(A, B))
 	case "now": // the test harness paces its frames on real time (os.clock counts CPU time)
 		return C.int(time.Now().UnixMilli() % 1_000_000_000)
 	case "sleep":

@@ -176,6 +176,13 @@ function trace_tick(pawn)
         trace_hook_asked = true; ExecuteInGameThread(register_trace_hooks)
     end
     if S.want_mark then S.want_mark = false; trace("=== MARK (Ctrl+F10)") end
+    -- Tracing started by itself (trace-on.txt): say so once per level, so it isn't left on unnoticed
+    -- (one was left on for days and wrote 231 MB in an evening; the trace costs frame time).
+    if S.trace_auto and S.trace_warned ~= S.world_key and S.world_t and S.clock - S.world_t > 8 then
+        S.trace_warned = S.world_key
+        notice(("book trace is on (%s): it slows the game. %s"):format(S.trace_auto,
+            S.trace_auto == "trace-on.txt" and "Delete Mods/LibrarianMP/trace-on.txt to stop it." or "Set \"trace\": false to stop it."), 8.0)
+    end
     S.trace_acc = (S.trace_acc or 0) + 1
     if S.clock - (S.trace_t or -1) < 0.1 then return end
     S.trace_t = S.clock

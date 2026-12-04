@@ -209,6 +209,11 @@ function tick(pawn, dt)
     end
     perf_mark("save sync")
     if S.want_status then S.want_status = false; status_report() end
+    if S.want_report then
+        S.want_report = false
+        local where = perf_save_report("manual")
+        notice(where and ("saving a bug report in " .. where) or "could not save a bug report (see UE4SS.log)", 6.0)
+    end
     if trace_f or S.want_trace then pcall(trace_tick, pawn) end
     perf_mark("trace")
 end
@@ -325,6 +330,8 @@ end
 -- Ctrl+F3 joins a game: a friend's (their Steam lobby), else an open one on the relay. Everyone
 -- keeps it until the Lobby Browser (plan step 6).
 pcall(function() RegisterKeyBind(Key.F3, { ModifierKey.CONTROL }, function() S.want_join = true end) end)
+-- Ctrl+F12 saves a bug report (perf.lua). Everyone keeps it until Mod Settings' button (plan step 9).
+pcall(function() RegisterKeyBind(Key.F12, { ModifierKey.CONTROL }, function() S.want_report = true end) end)
 -- Ctrl+F11 installs an offered update. Everyone keeps it until the update prompt (plan step 9).
 pcall(function() RegisterKeyBind(Key.F11, { ModifierKey.CONTROL }, function() S.want_update = true end) end)
 -- Tracing from the start (dev_mode): "trace": true in config.json, or a file
@@ -334,7 +341,10 @@ function trace_marker()
     if f then f:close(); return true end
     return false
 end
-if cfg.dev_mode and (cfg.trace or trace_marker()) then S.want_trace = true end
+if cfg.dev_mode and (cfg.trace or trace_marker()) then
+    S.want_trace = true
+    S.trace_auto = cfg.trace and 'config.json\'s "trace"' or "trace-on.txt" -- said on screen at each level load
+end
 
 update_start()
 log(("v%s: %s"):format(VERSION, cfg.hosting ~= false and "connects when a level loads (hosting); Ctrl+F3 joins a game"

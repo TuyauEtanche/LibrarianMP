@@ -25,6 +25,7 @@ import (
 	"math/rand"
 	"os"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -164,6 +165,19 @@ type clientConn struct {
 
 // How long a player and a host wait for the other to come back after the relay went away.
 const relayGrace = 90 * time.Second
+
+// healthEvery: how often bridge.log gets the health lines (tests shorten it).
+var healthEvery = 60 * time.Second
+
+// sortedKeys lists the members' keys in order, so the health lines keep one order.
+func sortedKeys(m map[uint64]*member) []uint64 {
+	ks := make([]uint64, 0, len(m))
+	for k := range m {
+		ks = append(ks, k)
+	}
+	sort.Slice(ks, func(i, j int) bool { return ks[i] < ks[j] })
+	return ks
+}
 
 // What the game can change while it runs (the mod sends {"t":"net_set",...}).
 var netSet struct {
@@ -1041,6 +1055,12 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 	}
 	tick := time.NewTicker(15 * time.Millisecond)
 	defer tick.Stop()
+	lastHealth := time.Now()
+	if v, err := strconv.Atoi(os.Getenv("LMP_TEST_HEALTH_SECS")); err == nil && v > 0 { // tests: sooner
+		healthEvery = time.Duration(v) * time.Second
+	}
+	statToLua.Store(0)
+	statFromLua.Store(0)
 	for {
 		select {
 		case <-r.stop:
@@ -1053,6 +1073,40 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		case <-tick.C:
 		}
 		now = time.Now()
+
+		if now.Sub(lastHealth) >= healthEvery {
+			secs := now.Sub(lastHealth).Seconds()
+			lastHealth = now
+			what := "no session"
+			switch state {
+			case stHost:
+				what = fmt.Sprintf("hosting, %d player(s) linked", len(members))
+			case stClient:
+				if cl != nil {
+					what = "in " + cl.hostName + "'s game"
+				}
+			case stJoining, stCreating:
+				what = "joining or opening a session"
+			}
+			relay := "no relay"
+			if rl != nil {
+				relay = "relay down"
+				if relayUp {
+					relay = "relay up"
+				}
+			}
+			var ms runtime.MemStats
+			runtime.ReadMemStats(&ms)
+			log.Printf("health: %s, %s | mod lines in %.1f/s, out %.1f/s, waiting to be sent %d | bridge heap %.1f MB, goroutines %d",
+				what, relay, float64(statFromLua.Swap(0))/secs, float64(statToLua.Swap(0))/secs, len(sendCh),
+				float64(ms.HeapAlloc)/(1<<20), runtime.NumGoroutine())
+			for _, k := range sortedKeys(members) {
+				log.Printf("health:   %s", members[k].link.health(now, secs))
+			}
+			if state == stClient && cl != nil {
+				log.Printf("health:   %s", cl.link.health(now, secs))
+			}
+		}
 
 		if ns := getNet(); ns.ver != netVer {
 			netVer, route, allowRelay, maxPlayers, accepting = ns.ver, ns.route, ns.allowRelay, ns.maxPlayers, ns.accepting

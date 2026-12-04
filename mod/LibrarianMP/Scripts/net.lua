@@ -84,6 +84,8 @@ function handle(pawn, m)
         end
     elseif t == "notice" then
         notice_message(m)
+    elseif t == "lag" and m.from and m.from ~= S.my_id then
+        perf_peer_lag(m)
     elseif t == "welcome" then
         S.my_id, S.net = m.id, "connected"
         S.last_sent = nil

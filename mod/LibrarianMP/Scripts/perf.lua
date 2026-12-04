@@ -13,6 +13,11 @@
 --   * dev_mode: the mod's own work over cfg.perf_budget_ms (8 ms) in a frame is logged too, at
 --     most once every 5 s, with the part of the tick that took it.
 --   * Ctrl+F8 (status) adds the session's frame summary.
+--   * The other players hear of it: a "lag" message when a slow run starts and when it ends, so
+--     their UE4SS.log and slow-frames.txt say "<name>'s game is lagging" at that moment (0.3.64).
+--   * After 10 s of slow frames, a bug report zip is saved by itself (at most every 10 minutes),
+--     and Ctrl+F12 saves one at any time: Mods/LibrarianMP/reports/, the newest 5 kept. The bridge
+--     DLL writes it on its own thread (bridge/report.go); passwords are removed from config.json.
 -- Cheap enough to stay on for everyone: two clock reads per part of the tick, no table built per
 -- frame (the history is a ring of plain numbers).
 
@@ -126,9 +131,11 @@ end
 
 function perf_context()
     local watched = (trace_f and S.watch) and count(S.watch) or 0
-    return ("in %d, out %d | holding %d, others carrying %d, dropping %d, landing %d, flying %d, spells %d | peers %d%s | Lua %.1f MB")
+    local lagging = perf_others_lagging()
+    return ("in %d, out %d | holding %d, others carrying %d, dropping %d, landing %d, flying %d, spells %d | peers %d%s%s | Lua %.1f MB")
         :format(PERF.in_n, PERF.out_n, count(S.bag), count(S.carried), count(S.settling), count(S.landing),
             count(S.flying), count(S.spelling), count(S.peers),
+            #lagging > 0 and (" (lagging: %s)"):format(table.concat(lagging, ", ")) or "",
             trace_f and (" | trace on (%d watched)"):format(watched) or "",
             collectgarbage("count") / 1024)
 end
@@ -186,6 +193,7 @@ function perf_finish(frame_ms)
                 :format(os.date("%Y-%m-%d %H:%M:%S"), VERSION, tostring(S.map), S.clock) }
             perf_history_lines(lines)
             perf_file_write(lines)
+            perf_tell_others({ t = "lag", st = "start", ms = frame_ms })
         end
         run.n, run.total, run.mod = run.n + 1, run.total + frame_ms, run.mod + mod_ms + hook_ms
         if frame_ms > run.worst then run.worst = frame_ms end
@@ -196,6 +204,13 @@ function perf_finish(frame_ms)
             PERF.last_line = wall
             log(detail)
         end
+        -- A long lag: a bug report, once per run and at most every 10 minutes.
+        if not run.reported and perf_since(run.t0, wall) >= (cfg.perf_report_after_ms or 10000) then
+            run.reported = true
+            if not PERF.last_report_t or os.time() - PERF.last_report_t >= 600 then
+                run.report = perf_save_report("lag")
+            end
+        end
     elseif PERF.run and perf_since(PERF.run.last, wall) >= 3000 then
         local run = PERF.run
         PERF.run = nil
@@ -204,6 +219,9 @@ function perf_finish(frame_ms)
                 math.floor(run.mod * 100 / math.max(1, run.total)))
         log(line)
         perf_file_write({ "=== " .. line })
+        perf_tell_others({ t = "lag", st = "end", n = run.n, secs = math.floor(perf_since(run.t0, wall) / 100) / 10,
+            worst = run.worst, share = math.floor(run.mod * 100 / math.max(1, run.total)) })
+        if run.report then notice("the game lagged: a bug report was saved in " .. run.report, 8.0) end
     elseif cfg.dev_mode and not loading and mod_ms + hook_ms >= (cfg.perf_budget_ms or 8)
         and (not PERF.last_budget or perf_since(PERF.last_budget, wall) >= 5000) then
         PERF.last_budget = wall
@@ -224,4 +242,89 @@ end
 function perf_status()
     return ("frames %d, slow (%d ms or more) %d in %d run(s), worst %d ms%s"):format(PERF.frames, cfg.perf_hitch_ms or 250,
         PERF.slow, PERF.slow_runs, PERF.worst, PERF.run and ", slow right now" or "")
+end
+
+-- ------------------------------------------------------------------ the other players
+
+--- Tell the session (only once this game is in it).
+function perf_tell_others(m)
+    if S.started and S.my_id and S.joined then pcall(send, m) end
+end
+
+--- Another player's game is lagging ("lag" start) or fast again ("lag" end).
+function perf_peer_lag(m)
+    local p = S.peers[m.from]
+    local name = p and p.name or ("#" .. tostring(m.from))
+    local line
+    if m.st == "start" then
+        if p then p.lagging = os.time() end
+        line = ("%s's game is lagging (slow frames since %s here)"):format(name, os.date("%H:%M:%S"))
+        log(line)
+        -- On screen too, at most once a minute per player: they may wonder why that player froze.
+        if p and (not p.lag_noticed or os.time() - p.lag_noticed >= 60) then
+            p.lag_noticed = os.time()
+            notice(name .. "'s game is lagging", 4.0, true)
+        end
+    else
+        if p then p.lagging = nil end
+        line = ("%s's game is fast again: %s slow frames in %s s (worst %s ms), its mod's share %s%%")
+            :format(name, tostring(m.n), tostring(m.secs), tostring(m.worst), tostring(m.share))
+        log(line)
+    end
+    perf_file_write({ ("=== %s %s"):format(os.date("%Y-%m-%d %H:%M:%S"), line) })
+    if trace_f then trace("=== " .. line) end
+end
+
+--- Players whose game is lagging now, for the slow-frame lines.
+function perf_others_lagging()
+    local names = {}
+    for _, p in pairs(S.peers) do if p.lagging then names[#names + 1] = p.name or "?" end end
+    table.sort(names)
+    return names
+end
+
+-- ------------------------------------------------------------------ bug reports
+
+REPORT_DIR = ROOT .. "/reports"
+
+--- Save a bug report zip (written by the bridge DLL on its own thread). Returns the folder it goes
+--- to, or nil when it can't be saved (the DLL isn't loaded, or a report is being written).
+function perf_save_report(why)
+    if not net_lib_fn then
+        log("bug report: not saved, it needs the network DLL (" .. tostring(net_lib_err or "not loaded") .. ")")
+        return nil
+    end
+    local names = {}
+    for id, p in pairs(S.peers) do
+        names[#names + 1] = ("#%s %s%s"):format(tostring(id), tostring(p.name), p.lagging and " (lagging)" or "")
+    end
+    table.sort(names)
+    local info = {
+        ("LibrarianMP %s, bridge %s, dev_mode %s"):format(VERSION, NET_VERSION, tostring(cfg.dev_mode == true)),
+        ("why: %s, at %s"):format(why == "lag" and "the game lagged for 10 s or more (saved by itself)"
+            or "Ctrl+F12 (saved by the player)", os.date("%Y-%m-%d %H:%M:%S")),
+        ("map %s | network %s %s | me #%s (%s) | players: %s"):format(tostring(S.map), tostring(S.net), tostring(S.net_msg or ""),
+            tostring(S.my_id), tostring(S.role or "no session"), #names > 0 and table.concat(names, ", ") or "none"),
+        "frames: " .. perf_status(),
+        "now: " .. perf_context(),
+        ("trace %s, game clock %.2f"):format(trace_f and "on" or "off", S.clock),
+    }
+    local MB = 1024 * 1024
+    local files = {
+        { path = "UE4SS.log", as = "UE4SS.log", tail = 4 * MB },
+        { path = ROOT .. "/ipc/bridge.log", as = "bridge.log", tail = 4 * MB },
+        { path = PERF_FILE, as = "slow-frames.txt", tail = MB },
+        { path = ROOT .. "/update/state.json", as = "update-state.json" },
+    }
+    if trace_f then files[#files + 1] = { path = TRACE_FILE, as = "LibrarianMP-trace.log", tail = 4 * MB } end
+    local zip = ("%s/report-%s-%s.zip"):format(REPORT_DIR, os.date("%Y%m%d-%H%M%S"), why)
+    local ok, r = pcall(net_lib_fn, "report", native(zip), json.encode({
+        info = table.concat(info, "\n"), files = files, config = ROOT .. "/config.json" }))
+    if not ok or r ~= 0 then
+        log(("bug report: not saved (%s)"):format(ok and (r == 3 and "another one is being written" or "code " .. tostring(r)) or tostring(r)))
+        return nil
+    end
+    PERF.last_report_t = os.time()
+    log("bug report: saving " .. zip)
+    return REPORT_DIR
 end

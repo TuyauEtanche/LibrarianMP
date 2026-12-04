@@ -28,11 +28,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
-	NetVersion  = "0.9.2" // the DLL (main.lua NET_VERSION)
+	NetVersion  = "0.9.3" // the DLL (main.lua NET_VERSION)
 	rotateBytes = 1 << 20
 )
 
@@ -121,6 +122,9 @@ func curDir() string {
 	return ipcDir
 }
 
+// Lines between the mod and the bridge, for the health line (room.go).
+var statToLua, statFromLua atomic.Int64
+
 func pathIn(g int) string  { return filepath.Join(curDir(), fmt.Sprintf("in.%d.jsonl", g)) }
 func pathOut(g int) string { return filepath.Join(curDir(), fmt.Sprintf("out.%d.jsonl", g)) }
 
@@ -145,6 +149,7 @@ func toLua(line []byte) {
 	}
 	n, _ := inF.Write(append(line, '\n'))
 	inLen += int64(n)
+	statToLua.Add(1)
 	if inLen > rotateBytes {
 		inGen++
 		inF.Write([]byte(fmt.Sprintf("{\"t\":\"rotate\",\"gen\":%d}\n", inGen)))
@@ -194,6 +199,7 @@ func tailOut(r *run, send func([]byte)) {
 						break
 					}
 					if !consumed {
+						statFromLua.Add(1)
 						send(append([]byte(nil), line...))
 					}
 				}

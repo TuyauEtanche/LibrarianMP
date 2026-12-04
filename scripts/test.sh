@@ -48,6 +48,7 @@ sim() {
     EXTRA="LMP_TEST_OUTAGE=450:800"; BSECS=36; ASECS=38
   fi
   [ $MODE = closed ] && EXTRA="LMP_TEST_CLOSED_SECS=6"
+  [ $MODE = relay ] && EXTRA="LMP_TEST_HEALTH_SECS=4"
   if [ $MODE = restart ] || [ $MODE = restart-steam ]; then
     EXTRA="LMP_TEST_TRACK=1"; BSECS=44; ASECS=46
     # The relay is stopped for three seconds while both games play: nobody may be dropped.
@@ -83,6 +84,29 @@ sim() {
   # Wait for both games to finish (each prints its save sync result last).
   for i in $(seq 900); do grep -q "harness A\] save sync" "$W/A.out" 2>/dev/null && grep -q "harness B\] save sync" "$W/B.out" 2>/dev/null && break; sleep 0.1; done
   fail=0
+  # relay: the bridge's health lines (every 4 s here, every minute in the game) name the other player.
+  if [ $MODE = relay ]; then
+    for r in A B; do
+      o=PlayerB; [ $r = B ] && o="host PlayerA"
+      line=$(grep "health:   $o via relay" "$W/$r/Mods/LibrarianMP/ipc/bridge.log" | tail -1 || true); echo "$r $line"
+      case "$line" in *"in "*"/s, out "*"ack time "*) ;; *) echo "$r: no health line for $o"; fail=1 ;; esac
+    done
+  fi
+  # B pressed Ctrl+F12 at its frame 210: the bridge wrote a bug report zip (bridge/report.go).
+  zip=$(ls "$W/B/Mods/LibrarianMP/reports/"report-*-manual.zip 2>/dev/null | head -1 || true)
+  python3 - "$zip" <<'PY' || { echo "B: no usable bug report"; fail=1; }
+import sys, zipfile
+try:
+    z = zipfile.ZipFile(sys.argv[1])
+except Exception as e:
+    print("[report] missing:", e); sys.exit(1)
+names = set(z.namelist())
+info, cfg = z.read("info.txt").decode(), z.read("config.json").decode()
+ok = {"info.txt", "config.json", "bridge.log"} <= names and "Ctrl+F12" in info and '"pw"' not in cfg and "(removed)" in cfg
+print("[report] %s: %s" % ("OK" if ok else "BAD", " ".join(sorted(names))))
+if not ok: print(info); print(cfg)
+sys.exit(0 if ok else 1)
+PY
   for r in A B; do
     line=$(grep "harness $r\] book2" "$W/$r.out" || true)
     echo "$line"
@@ -96,6 +120,7 @@ sim() {
     line=$(grep "harness $r\] book1 shelved during the join" "$W/$r.out" || true); echo "$line"
     case "$line" in *"slot8=true") ;; *) fail=1 ;; esac
     grep -q "undefined global" "$W/$r.out" && { grep "undefined global" "$W/$r.out"; fail=1; }
+    grep "LibrarianMP\] slow frame\|over budget" "$W/$r.out" | head -3 || true
     # The green placement preview is switched off after another player's placement.
     grep -q "harness $r\] preview cleared=true" "$W/$r.out" || { echo "$r: placement preview not cleared"; fail=1; }
     # Only the bookcases and books other players shelved are cleared, never the whole library

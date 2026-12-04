@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.3.64
+Mod 0.3.64, bridge DLL 0.9.3 (relay unchanged at 0.3.0). More help finding out why a game lagged,
+building on 0.3.63's slow-frame logger.
+- The other players hear of a lag: when a game's slow frames start and end it sends a "lag" line,
+  so the others' `UE4SS.log` and `slow-frames.txt` say "<name>'s game is lagging" (and when it is
+  fast again, with its worst frame and its mod's share) at that moment, and their own slow-frame
+  lines name who is lagging. They see "<name>'s game is lagging" on screen, at most once a minute.
+  Older versions ignore the line.
+- Bug reports: after 10 s of slow frames the mod saves a zip by itself (at most every 10 minutes)
+  and says so once the game is fast again; Ctrl+F12 saves one at any time, for everyone (until
+  Mod Settings' button, plan step 9). `Mods/LibrarianMP/reports/report-<date>-<time>-<why>.zip`,
+  newest 5 kept: `info.txt` (versions, map, session, players, frame summary, why), the last 4 MB
+  of `UE4SS.log` and `bridge.log`, `slow-frames.txt`, the update state, the trace when it is on,
+  and `config.json` with every password removed. The bridge writes it on its own thread
+  (`bridge/report.go`, `lmp("report", zip, manifest)`), so the game doesn't wait; nothing is uploaded.
+- `bridge.log` gets health lines every minute: the session, the relay, lines between the mod and
+  the bridge per second and what waits to be sent, the bridge's memory and goroutines, and for
+  each linked player: route, lines in and out per second, lines resent, gap requests, lines waiting
+  for an acknowledgement, how long acknowledgements take (average and worst) and when the player
+  was last heard.
+- The book trace says so on screen at each level load when `trace-on.txt` (or `"trace": true`)
+  turned it on by itself: it costs frame time, and one was left on for days.
+- Tests: `perf_test.lua` covers the lag lines both ways, the automatic report (once per run, at most
+  every 10 minutes, said afterwards), Ctrl+F12, a busy or missing DLL; Go tests for the zip
+  (log tails, passwords removed, missing files noted, newest 5 kept, one at a time) and the link's
+  health line; the relay sim presses Ctrl+F12 and opens the zip, and checks both games' health
+  lines (every 4 s there, `LMP_TEST_HEALTH_SECS`).
+
 ## 0.3.63
 Mod 0.3.63 (bridge DLL unchanged at 0.9.2, relay at 0.3.0). A lag spike can now be explained after
 the fact: a long one on 2026-12-04 couldn't be, because the game's clock (and so the book trace)

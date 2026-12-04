@@ -313,7 +313,7 @@ function RegisterKeyBind(key, mods, fn) keybinds[key] = fn end
 local loadmap_hooks = {}
 function RegisterLoadMapPostHook(fn) loadmap_hooks[#loadmap_hooks + 1] = fn end
 function ExecuteInGameThread(fn) fn() end
-Key = { F3 = 13, F4 = 14, F5 = 15, F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4, F11 = 16 }; ModifierKey = { CONTROL = 1 }
+Key = { F3 = 13, F4 = 14, F5 = 15, F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4, F11 = 16, F12 = 17 }; ModifierKey = { CONTROL = 1 }
 function FText(s) return s end
 function FName(s) return s end
 function StaticFindObject(path)
@@ -418,6 +418,7 @@ local SKILL_HOOK = "/Game/Librarian/Prop/GrabbingItem/BP_GrabbingBook.BP_Grabbin
 local spell_seen = { {}, {} }          -- B: distinct spots books 4 and 5 are shown at while A's spell shelves them
 local spell_n = { 0, 0 }
 local spell_from = {}                  -- A: where each spell book leaves the hand
+local max_step, max_step_f
 local steps = {}                     -- B: per-frame movement of A's avatar while A walks
 local prev_av
 -- Both games host their own library when the level loads (the first tick). B then joins A's game
@@ -522,6 +523,9 @@ for f = 1, frames do
     if STACK then stack_frame(f); sleep(1 / 30); goto next_frame end
     -- Both games connect by themselves when the level loads (the first tick).
     if role == "B" and f == 5 then keybinds[Key.F4]() end -- menu discovery must not fail with no widgets
+    -- A bug report (checked by scripts/test.sh), after the avatar-smoothness window (frames 45-200):
+    -- on a 2-core test machine the zip written beside the game can cost a frame.
+    if role == "B" and f == 210 then keybinds[Key.F12]() end
     if role == "A" then
         pawn.loc.X = pawn.loc.X + 3          -- A walks
         -- Like the game: a picked-up book is shown in front of the player and moves with them.
@@ -673,7 +677,10 @@ for f = 1, frames do
             track_x1 = av.loc.X
         end
         if av and av.loc and f >= 45 and f <= 200 then
-            if prev_av then steps[#steps + 1] = math.abs(av.loc.X - prev_av) end
+            if prev_av then
+                steps[#steps + 1] = math.abs(av.loc.X - prev_av)
+                if steps[#steps] > (max_step or 0) then max_step, max_step_f = steps[#steps], f end
+            end
             prev_av = av.loc.X
         end
     end
@@ -735,7 +742,7 @@ if role == "B" then
         tostring(case.PlacingBookInfo[5] == books[4]), books[4].loc.X, books[4].loc.Y, books[4].loc.Z, spell_n[1],
         tostring(case.PlacingBookInfo[6] == books[5]), books[5].loc.X, books[5].loc.Y, books[5].loc.Z, spell_n[2], case.inserts,
         case.returns or 0, books[4].modmoves_spell or 0, books[5].modmoves_spell or 0))
-    print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3)))
+    print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s (largest at frame %s)"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3), tostring(max_step_f)))
     if track_x0 and (outage_from or os.getenv("LMP_TEST_TRACK")) then
         print(("[harness B] A kept moving: dx=%.0f expected=%d"):format(track_x1 - track_x0, (frames - 440) * 3))
     end

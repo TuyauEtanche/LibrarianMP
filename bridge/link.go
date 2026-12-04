@@ -99,6 +99,7 @@ type frame struct {
 type sentFrame struct {
 	seq  uint64
 	line []byte
+	at   time.Time // first sent (for the health line's delivery time)
 }
 
 type link struct {
@@ -158,6 +159,10 @@ type link struct {
 	steamGood  time.Time // ... since when Steam has been answering (zero: not now)
 	forceSteam time.Time // ... the player just chose Prefer Steam: switch at once if it works, until this time
 	broken     string    // why the link can no longer continue ("" while it can)
+
+	// For the health line (bridge.log, once a minute; reset by health()).
+	stIn, stOut, stResent, stRq, stAckN int
+	ackSum, ackMax                      time.Duration // time from a line's first send to its acknowledgement
 }
 
 func newLink(key uint64, name string, now time.Time) *link {
@@ -223,8 +228,9 @@ func (l *link) sendLine(line []byte, now time.Time) {
 	if len(l.unacked) == 0 {
 		l.lastProgress = now // the resend timer counts from the first line waiting
 	}
-	f := sentFrame{seq: l.nextSeq, line: append([]byte(nil), line...)}
+	f := sentFrame{seq: l.nextSeq, line: append([]byte(nil), line...), at: now}
 	l.nextSeq++
+	l.stOut++
 	l.unacked = append(l.unacked, f)
 	l.unackedBytes += len(f.line)
 	for len(l.unacked) > linkMaxFrames || l.unackedBytes > linkMaxBytes {
@@ -248,6 +254,14 @@ func (l *link) ackUpTo(a uint64, now time.Time) {
 	if n > 0 {
 		l.lastProgress = now
 		l.resendWait = linkResendWait
+		if at := l.unacked[n-1].at; !at.IsZero() {
+			d := now.Sub(at)
+			l.ackSum += d
+			l.stAckN++
+			if d > l.ackMax {
+				l.ackMax = d
+			}
+		}
 	}
 	l.unacked = l.unacked[n:]
 }
@@ -274,6 +288,7 @@ func (l *link) resendRange(before uint64, max int, now time.Time) {
 		l.putOn(l.active, l.frameLine(f), now)
 		n++
 	}
+	l.stResent += n
 }
 
 // resendSeqs sends again the listed lines the peer is missing (at most linkResendMax).
@@ -289,6 +304,7 @@ func (l *link) resendSeqs(seqs []uint64, now time.Time) {
 		}
 		if q >= first && q-first < uint64(len(l.unacked)) {
 			l.putOn(l.active, l.frameLine(l.unacked[q-first]), now)
+			l.stResent++
 		}
 	}
 }
@@ -308,6 +324,7 @@ func (l *link) gapRequest(r routeID, now time.Time) {
 		}
 	}
 	l.lastGapRq = now
+	l.stRq++
 	b, _ := json.Marshal(frame{T: "rq", A: l.recvSeq, M: miss})
 	l.putOn(r, b, now)
 }
@@ -352,6 +369,7 @@ func (l *link) receive(r routeID, raw []byte, now time.Time) {
 		case m.Q == l.recvSeq+1:
 			l.recvSeq = m.Q
 			l.ackDue = true
+			l.stIn++
 			l.deliver(m.D)
 			for { // lines held after the gap that is now filled
 				d, ok := l.ooo[l.recvSeq+1]
@@ -361,6 +379,7 @@ func (l *link) receive(r routeID, raw []byte, now time.Time) {
 				delete(l.ooo, l.recvSeq+1)
 				l.oooBytes -= len(d)
 				l.recvSeq++
+				l.stIn++
 				l.deliver(d)
 			}
 		case m.Q <= l.recvSeq:
@@ -588,4 +607,30 @@ func (l *link) lastAnyRx() time.Time {
 		}
 	}
 	return t
+}
+
+// health is the link's line in bridge.log's minute report: route, lines in and out per second,
+// lines sent again, gap requests, what waits for an acknowledgement and how long lines take to be
+// acknowledged (average and worst over the period), and when the peer was last heard. Counters start again after it.
+func (l *link) health(now time.Time, secs float64) string {
+	route := "no route"
+	if l.hasActive {
+		route = l.active.String()
+	}
+	heard := "never"
+	if t := l.lastAnyRx(); !t.IsZero() {
+		heard = fmt.Sprintf("%.1f s ago", now.Sub(t).Seconds())
+	}
+	if secs <= 0 {
+		secs = 1
+	}
+	var avg time.Duration
+	if l.stAckN > 0 {
+		avg = l.ackSum / time.Duration(l.stAckN)
+	}
+	s := fmt.Sprintf("%s via %s: in %.1f/s, out %.1f/s, resent %d, gap requests %d, waiting for ack %d (%.1f KB), ack time %d ms (worst %d), held after a gap %d, heard %s",
+		l.name, route, float64(l.stIn)/secs, float64(l.stOut)/secs, l.stResent, l.stRq, len(l.unacked),
+		float64(l.unackedBytes)/1024, avg.Milliseconds(), l.ackMax.Milliseconds(), len(l.ooo), heard)
+	l.stIn, l.stOut, l.stResent, l.stRq, l.stAckN, l.ackSum, l.ackMax = 0, 0, 0, 0, 0, 0, 0
+	return s
 }

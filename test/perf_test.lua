@@ -12,12 +12,12 @@ local fails = 0
 local function check(cond, what) if not cond then fails = fails + 1; print("FAIL: " .. what) end end
 
 local logs = {}
-local function load_mod(dev)
+local function load_mod(dev, mods)
     os.execute("rm -rf Mods && mkdir -p Mods/LibrarianMP")
     local f = assert(io.open("Mods/LibrarianMP/config.json", "w"))
     f:write(dev and '{"dev_mode":true}' or '{}'); f:close()
     local env = setmetatable({ VERSION = "9.9.9", NET_VERSION = "0", MOD = "LibrarianMP" }, { __index = _G })
-    for _, name in ipairs({ "core", "config", "perf" }) do
+    for _, name in ipairs(mods or { "core", "config", "perf" }) do
         assert(loadfile(scripts .. "/" .. name .. ".lua", "t", env))()
     end
     env.log = function(m) logs[#logs + 1] = m end
@@ -113,6 +113,67 @@ for _ = 1, 20 do frame(env, 30, 12) end
 check(count("mod work over budget: 12 ms in a 30 ms frame") == 1, "dev_mode: over-budget work logged once per 5 s")
 for _ = 1, 200 do frame(env, 30, 12) end
 check(count("over budget") == 2, "...and again after 5 s (got " .. count("over budget") .. ")")
+
+-- 7. The other players hear of it: "lag" when a slow run starts and when it ends (in a session only).
+logs = {}
+env = load_mod(false, { "core", "config", "ui", "net", "perf" })
+env.log = function(m) logs[#logs + 1] = m end
+local sent = {}
+env.send = function(m) sent[#sent + 1] = m end
+local notices = {}
+env.notice = function(t, secs, quiet) notices[#notices + 1] = t; if not quiet then env.log(t) end end
+for _ = 1, 50 do frame(env, 16, 0) end
+for _ = 1, 3 do frame(env, 500, 0) end
+for _ = 1, 250 do frame(env, 16, 0) end
+check(#sent == 0, "no lag message outside a session")
+env.S.started, env.S.my_id, env.S.joined = true, 1, true
+for _ = 1, 3 do frame(env, 500, 0) end
+for _ = 1, 250 do frame(env, 16, 0) end
+check(#sent == 2 and sent[1].t == "lag" and sent[1].st == "start" and sent[1].ms == 500, "lag start sent")
+check(sent[2] and sent[2].st == "end" and sent[2].n == 3 and sent[2].worst == 500 and sent[2].share == 0, "lag end sent with the run's summary")
+
+-- 8. Another player's lag: logged, in slow-frames.txt, on screen at most once a minute, named in
+--    this game's own slow-frame lines while it lasts.
+logs, notices = {}, {}
+env.S.peers[2] = { name = "Lindiis" }
+env.handle(nil, { t = "lag", st = "start", ms = 700, from = 2 })
+check(count("Lindiis's game is lagging (slow frames since") == 1, "another player's lag is logged")
+check(#notices == 1 and notices[1] == "Lindiis's game is lagging", "...and shown on screen")
+check(env.perf_context():find("(lagging: Lindiis)", 1, true) ~= nil, "...and named in this game's lines")
+env.handle(nil, { t = "lag", st = "end", n = 40, secs = 12.5, worst = 1300, share = 3, from = 2 })
+check(count("Lindiis's game is fast again: 40 slow frames in 12.5 s (worst 1300 ms), its mod's share 3%") == 1, "...and when it is over")
+check(env.perf_context():find("lagging", 1, true) == nil, "...then no longer named")
+env.handle(nil, { t = "lag", st = "start", from = 2 })
+check(#notices == 1, "on screen at most once a minute per player")
+check(file():find("Lindiis's game is lagging", 1, true) ~= nil, "another player's lag is in slow-frames.txt")
+env.handle(nil, { t = "lag", st = "start", from = 1 })
+check(count("lagging") == 2, "my own lag message coming back is ignored")
+
+-- 9. A bug report by itself after 10 s of slow frames (once per run, at most every 10 minutes),
+--    written by the DLL; Ctrl+F12's path; none without the DLL.
+logs, notices = {}, {}
+local calls = {}
+env.net_lib_fn = function(op, a, b) calls[#calls + 1] = { op = op, a = a, b = b }; return 0 end
+for _ = 1, 30 do frame(env, 500, 0) end -- 15 s
+for _ = 1, 250 do frame(env, 16, 0) end
+check(#calls == 1 and calls[1].op == "report", "one report for a long lag (got " .. #calls .. ")")
+local c = calls[1] or {}
+check((c.a or ""):match("^Mods/LibrarianMP/reports/report%-%d+%-%d+%-lag%.zip$") ~= nil, "report path " .. tostring(c.a))
+local man = c.b and env.json.decode(c.b) or {}
+local want = { ["UE4SS.log"] = true, ["bridge.log"] = true, ["slow-frames.txt"] = true }
+for _, f in ipairs(man.files or {}) do want[f.as] = nil end
+check(next(want) == nil, "the report takes UE4SS.log, bridge.log and slow-frames.txt")
+check(man.config == "Mods/LibrarianMP/config.json", "...and config.json (the DLL removes its passwords)")
+check((man.info or ""):find("lagged for 10 s or more", 1, true) and (man.info or ""):find("Lindiis", 1, true), "info says why and who was there")
+check(#notices == 1 and notices[1]:find("bug report was saved", 1, true), "the player is told once the lag is over")
+for _ = 1, 30 do frame(env, 500, 0) end
+for _ = 1, 250 do frame(env, 16, 0) end
+check(#calls == 1, "no second automatic report within 10 minutes")
+check(env.perf_save_report("manual") == "Mods/LibrarianMP/reports" and #calls == 2, "Ctrl+F12 saves one at any time")
+env.net_lib_fn = function() return 3 end
+check(env.perf_save_report("manual") == nil and count("another one is being written") == 1, "busy: not saved, said why")
+env.net_lib_fn = nil
+check(env.perf_save_report("manual") == nil and count("needs the network DLL") == 1, "no DLL: not saved, said why")
 
 if fails > 0 then print(("perf: %d check(s) failed"):format(fails)); os.exit(1) end
 print("perf: all checks passed")
