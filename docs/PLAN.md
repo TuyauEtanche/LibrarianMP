@@ -43,7 +43,7 @@ The repo already has a working co-op core, around mod 0.3.38 with bridge DLL 0.3
 Starting the game and loading a map with the mod enabled automatically opens a session that others can join. That player is the host.
 
 - **Opens on map load.** Networking starts by itself, no key press. This replaces `autoconnect` and Ctrl+F5.
-- **One session, two ways in.** Steam friends find the game through Steam (the host's friends-only Steam lobby). Anyone with the relay password finds the game in the Lobby Browser. Both end up in the same game (today's `mode: both`).
+- **One session, two ways in, one place to find it.** There are no invites: every join starts from the joiner's Lobby Browser. It lists the host's game twice over: through the relay (anyone with the relay password) and through Steam (the host's friends-only Steam lobby, seen by their Steam friends). Both end up in the same game (today's `mode: both`). To play with someone, the host shares the relay details once (the friend package can pre-fill them) or is their Steam friend.
 - **Host options**, in the status panel and Mod Settings, remembered between games:
   - Hosting: On / Off. Off = solo play with the mod installed. Default On.
   - Lobby name. Default "\<Steam name>'s Library".
@@ -116,8 +116,9 @@ The main menu gets a **Join Game** button. It opens the Lobby Browser: the open 
 
 **Lobby Browser**
 
-- Top bar: relay name and status, Change relay, Refresh. While open, the list also refreshes itself every 5 s.
-- Columns: lobby name, host, players n/max, lock icon (lobby password), ping, mod version.
+- Top bar: relay name and status, Steam status, Change relay, Refresh. While open, the list also refreshes itself every 5 s.
+- Columns: lobby name, host, players n/max, lock icon (lobby password), ping, mod version, and where it was found (Steam friend or relay icon).
+- A friend's game listed on the relay too shows once. The host writes the same details into its Steam lobby data as into the relay listing (name, players n/max, accepting, locked, mod version), so both kinds of row look and behave alike.
 - Full lobbies show "Full". Lobbies not accepting players are not listed.
 - Incompatible lobbies (different mod or game version) are greyed out with the reason, and an Update button when updating fixes it.
 - Sort by name, players or ping. Search box. "Show full and incompatible" toggle, off by default.
@@ -374,7 +375,7 @@ Each step ends with tests passing, a version bump and a CHANGELOG entry, so ever
 3. ~~Connection routes: transport interface, sequence numbers and resume, Steam route through the relay, automatic switching.~~ Done in 0.3.47 (bridge 0.8.0, relay 0.3.0): `link.go` sequenced links, host-enforced token, `route`/`allow_relay`, relay rooms and `legacy.go` removed, Ghost rewritten as a relay client; reviewed and hardened in 0.3.48 (bridge 0.8.1). Not yet tried on real Steam. The host is still found by the bridge's scan (lowest Steam ID wins) until step 4.
 4. ~~Host model: open on map load, explicit host and client roles, forced save and event replay on join.~~ Done in 0.3.52 (bridge 0.9.0). The replay is state-based: once the joiner has loaded the host's fresh save, the host's hub sends the latest state of every book and then announces the player, so whatever happened during the transfer arrives once. Host options `who_can_join`, live `max_players` and `accepting` are in the bridge (UI in steps 5 to 7). Until the Lobby Browser (step 6), Ctrl+F3 joins a game, for everyone. Not yet tried on real Steam.
 5. UI foundation: walk TuyauEtanche through building the UI pak (see The UI pak), then a tick source for menus and the status panel.
-6. Main menu: Join Game, Lobby Browser, join screen.
+6. Main menu: Join Game, Lobby Browser (relay lobbies and friends' Steam games, one list), join screen. Replaces Ctrl+F3.
 7. Pause menu session panel, kick and ban, and the drift check (see Session lifecycle).
 8. ~~Steam invites~~ Dropped in 0.3.60 (see Decisions).
 9. Updater prompt and Mod Settings, including a **Save a bug report** button: one click writes a zip with `UE4SS.log`, `bridge.log`, the mod, bridge and relay versions, the game build and `config.json` (passwords removed), for the player to send. Nothing is uploaded.
