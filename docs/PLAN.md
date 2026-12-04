@@ -49,6 +49,7 @@ Starting the game and loading a map with the mod enabled automatically opens a s
   - Lobby name. Default "\<Steam name>'s Library".
   - Who can join: anyone on the relay / anyone with a lobby password / Steam friends only (not listed on the relay). Default: anyone on the relay.
   - Lobby password, only for that option. Masked, with a show toggle.
+  - Steam friends skip the password: On / Off, only with a lobby password. Default On: the host's Steam friends join without typing it. Off: friends are asked for it like everyone else.
   - Max players. Default 4, range 2 to 8. The host can change it at any time from the status panel or the pause menu with a − / + control. Lowering it below the current count removes no one; it only stops new joins.
   - Accepting new players: On / Off. Closes the door without ending the session.
   - Host migration: Off / On. Off by default (see Host migration).
@@ -117,7 +118,7 @@ The main menu gets a **Join Game** button. It opens the Lobby Browser: the open 
 **Lobby Browser**
 
 - Top bar: relay name and status, Steam status, Change relay, Refresh. While open, the list also refreshes itself every 5 s.
-- Columns: lobby name, host, players n/max, lock icon (lobby password), ping, mod version, and where it was found (Steam friend or relay icon).
+- Columns: lobby name, host, players n/max, lock icon (lobby password; not shown on a friend's game when the host lets friends skip it), ping, mod version, and where it was found (Steam friend or relay icon).
 - A friend's game listed on the relay too shows once. The host writes the same details into its Steam lobby data as into the relay listing (name, players n/max, accepting, locked, mod version), so both kinds of row look and behave alike.
 - Full lobbies show "Full". Lobbies not accepting players are not listed.
 - Incompatible lobbies (different mod or game version) are greyed out with the reason, and an Update button when updating fixes it.
@@ -205,7 +206,7 @@ The core sync is done. Keep it, and finish the counters.
 **Mod Settings**, reachable from the main menu and the pause menu:
 
 - Player: name (default: Steam name), your model, how others look (`others_model`, per-player models).
-- Hosting: on/off, lobby name, who can join, lobby password, max players, host migration, allow relay route.
+- Hosting: on/off, lobby name, who can join, lobby password, Steam friends skip the password, max players, host migration, allow relay route.
 - Connection: route (Automatic / Prefer Steam / Relay only), relay address, password, TLS, recent relays, Test connection.
 - Interface: show status panel, join/leave notices, language (English/French), UI scale.
 - Advanced: interpolation delay, check for updates, open mod folder.
@@ -375,7 +376,7 @@ Each step ends with tests passing, a version bump and a CHANGELOG entry, so ever
 3. ~~Connection routes: transport interface, sequence numbers and resume, Steam route through the relay, automatic switching.~~ Done in 0.3.47 (bridge 0.8.0, relay 0.3.0): `link.go` sequenced links, host-enforced token, `route`/`allow_relay`, relay rooms and `legacy.go` removed, Ghost rewritten as a relay client; reviewed and hardened in 0.3.48 (bridge 0.8.1). Not yet tried on real Steam. The host is still found by the bridge's scan (lowest Steam ID wins) until step 4.
 4. ~~Host model: open on map load, explicit host and client roles, forced save and event replay on join.~~ Done in 0.3.52 (bridge 0.9.0). The replay is state-based: once the joiner has loaded the host's fresh save, the host's hub sends the latest state of every book and then announces the player, so whatever happened during the transfer arrives once. Host options `who_can_join`, live `max_players` and `accepting` are in the bridge (UI in steps 5 to 7). Until the Lobby Browser (step 6), Ctrl+F3 joins a game, for everyone. Not yet tried on real Steam.
 5. UI foundation: walk TuyauEtanche through building the UI pak (see The UI pak), then a tick source for menus and the status panel.
-6. Main menu: Join Game, Lobby Browser (relay lobbies and friends' Steam games, one list), join screen. Replaces Ctrl+F3.
+6. Main menu: Join Game, Lobby Browser (relay lobbies and friends' Steam games, one list), join screen. Replaces Ctrl+F3. Includes the `friends_skip_password` host setting (config key, default true): when it is off, a friend joining through the Steam lobby sends the password with its first message and the host refuses a wrong one as `password`, like a relay join. Today friends always skip it.
 7. Pause menu session panel, kick and ban, and the drift check (see Session lifecycle).
 8. ~~Steam invites~~ Dropped in 0.3.60 (see Decisions).
 9. Updater prompt and Mod Settings, including a **Save a bug report** button: one click writes a zip with `UE4SS.log`, `bridge.log`, the mod, bridge and relay versions, the game build and `config.json` (passwords removed), for the player to send. Nothing is uploaded.
@@ -407,4 +408,5 @@ Everything decided so far. Change any of them here before the step that depends 
 - **Host migration:** optional and off by default; the host turns it on. Includes continuing the shared library while the host is away.
 - **Max players:** default 4, range 2 to 8, changeable by the host at any time from the status panel and pause menu.
 - **Steam invites:** dropped (0.3.60): more trouble than they were worth. No invite prompt, Invite friends button or `+connect_lobby` handling, and the bridge ignores Steam's join requests. Steam friends join from inside the game (Ctrl+F3 today, the Lobby Browser later), which finds their Steam lobby.
+- **Lobby password and Steam friends:** the host's Steam friends skip the lobby password by default; the host can turn that off so friends must type it too (Hosting: Steam friends skip the password).
 - **Steam Deck and Linux (Proton):** supported.
