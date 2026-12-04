@@ -5,7 +5,7 @@
 -- ------------------------------------------------------------------ config
 DEFAULTS = {
     server = "", tls = false, password = "", room = "library", name = "",
-    config_version = 3,      -- the config.json format (old files are migrated, see CONFIG_VERSION)
+    config_version = 4,      -- the config.json format (old files are migrated, see CONFIG_VERSION)
     dev_mode = false,        -- developer keys (Ctrl+F4 to Ctrl+F10), traces and dev-only keys below
     hosting = true,          -- open your library to other players when a level loads; false: play alone
                              -- (you can still join a game with Ctrl+F3)
@@ -19,11 +19,7 @@ DEFAULTS = {
     player_models = nil,     -- { ["name"] = "model" }: how I see one player (wins over others_model)
     models = nil,            -- { ["name"] = { type = ..., ... } }: my own models, beside the built-in ones
     pose_hz = 15,
-    live_drops = true,
-    show_carried = true,     -- show the book another player picked up in front of them (else hide it)       -- stream a dropped book's position while it falls (and show others' falling)
-    landing = "snap",        -- another player's thrown book: "snap" settles under physics, then moves to
-                             -- exactly where it rests for the thrower (same for both players);
-                             -- "physics" leaves it where your physics settled it (may differ by a bit)
+    show_carried = true,     -- show the book another player picked up in front of them (else hide it)
     interp_delay = 0.15,     -- seconds remote players and falling books are shown behind, to smooth them
     log_messages = false,    -- log every network message (debugging)
     trace = false,           -- dev_mode: write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it)
@@ -45,13 +41,13 @@ DEFAULTS = {
 -- hosts when its level loads and joins only when asked, so the join-or-host search keys go;
 -- a lobby_password becomes who_can_join "password". Old files lose the keys that no longer do
 -- anything (dev-only ones stay while "dev_mode" is on); the file is backed up first.
-CONFIG_VERSION = 3
+CONFIG_VERSION = 4
 REMOVED_KEYS = { "autoconnect", "net", "join_button", "menu_delay", "menu_start", "real_shelving",
-    "steam_host", "host_after" }
+    "steam_host", "host_after", "live_drops", "landing" }
 DEV_KEYS = { "mode" }
 -- Key order when the mod writes config.json (others follow, sorted).
 CONFIG_ORDER = { "config_version", "name", "servers", "password", "room", "hosting", "model", "others_model",
-    "player_models", "models", "landing", "live_drops", "sync_books", "auto_update", "dev_mode" }
+    "player_models", "models", "sync_books", "auto_update", "dev_mode" }
 
 function write_config(t, path)
     local keys, seen = {}, {}

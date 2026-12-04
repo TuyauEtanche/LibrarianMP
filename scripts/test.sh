@@ -65,7 +65,7 @@ sim() {
     # A's network ends with its process (the bridge is inside it), and the Go threads make its
     # os.clock run ahead: keep it running a little longer so B still sees A at its end.
     [ $r = A ] && { net="$net"',"update_url":"http://127.0.0.1:17998/latest","auto_update":"test"'; secs=$ASECS; }
-    echo '{"mode":"'$CFGMODE'","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-'$MODE'","name":"Player'$r'","trace":true,"dev_mode":true,"config_version":3'$model$net$hostafter'}' \
+    echo '{"mode":"'$CFGMODE'","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-'$MODE'","name":"Player'$r'","trace":true,"dev_mode":true,"config_version":4'$model$net$hostafter'}' \
       > "$W/$r/Mods/LibrarianMP/config.json"
     n=1; [ $r = B ] && n=2
     routes=""; [ $MODE = switch ] && [ $r = B ] && routes="30:relay,150:steam,300:relay,420:steam,810:relay,830:steam"
@@ -222,7 +222,7 @@ sim_stack() {
     mkdir -p "$W/$r/Mods/LibrarianMP/ipc"; cp -r mod/LibrarianMP/models "$W/$r/Mods/LibrarianMP/"
     hostafter=
     s=$secs; [ $r = A ] && s=$((secs + 2))
-    echo '{"mode":"both","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-stack","name":"Player'$r'","dev_mode":true,"config_version":3,"auto_update":"off","net_lib":"'$DLL'"'$hostafter'}' \
+    echo '{"mode":"both","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-stack","name":"Player'$r'","dev_mode":true,"config_version":4,"auto_update":"off","net_lib":"'$DLL'"'$hostafter'}' \
       > "$W/$r/Mods/LibrarianMP/config.json"
     n=1; [ $r = B ] && n=2
     (cd "$W/$r" && env LMP_FAKE_NOFRIENDS=1 LMP_TEST_STACK=1 LMP_FAKE_STEAM="$W/steam" LMP_FAKE_STEAM_ID=7656119000000000$n LMP_TEST_LIB="$DLL" timeout $((s + 20)) lua5.4 "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $s > "$W/$r.out" 2>&1 &)

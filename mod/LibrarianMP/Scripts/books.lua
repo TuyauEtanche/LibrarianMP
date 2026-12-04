@@ -476,7 +476,7 @@ function apply_book(pawn, m)
     if m.st == "fly" then
         -- Someone dropped or threw this book: show it falling. The first frame takes it off any
         -- shelf here and shows it; the tick moves it along the interpolated path (move_flying).
-        if not (cfg.live_drops and m.x) or near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then return end
+        if not m.x or near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then return end
         S.remote_held[m.key] = nil
         local f = S.flying[bname]
         if not f or f.b ~= b then
@@ -622,23 +622,24 @@ function apply_book(pawn, m)
         -- hair above where it came to rest for the thrower, it settles on whatever lies there here
         -- (other books included) instead of sinking into it. The game puts it to rest itself once
         -- it stops (SetSimulate(false)); land_tick does it after 6 s if the game has not.
-        -- If the replayed flight already ended there (the usual case), it doesn't need lifting:
-        -- "snap" just leaves it at rest on that spot, "physics" lets it settle from a hair above.
+        -- If its flight here already ended on that spot (the usual case), it is just left at rest
+        -- there. Every game ends with the book where it rests for the thrower (0.3.62: no
+        -- "physics" landing that left each game's copy where its own physics put it).
         local now = book_pose(b)
         local close = now and math.abs(now.X - loc.X) + math.abs(now.Y - loc.Y) + math.abs(now.Z - loc.Z) < 3
-        if close and cfg.landing == "snap" then
+        if close then
             freeze_and_move(b, loc, r)
             settle_here(b)
             return
         end
-        freeze_and_move(b, { X = loc.X, Y = loc.Y, Z = loc.Z + (close and 1 or 8) }, r)
+        freeze_and_move(b, { X = loc.X, Y = loc.Y, Z = loc.Z + 8 }, r)
         local ok = pcall(function() b:SetSimulate(true) end)
         if ok then S.landing[bname] = { b = b, t = S.clock, loc = loc, r = r } else settle_here(b) end
     end
 end
 
 --- Books landing under physics: once at rest (the game's SetSimulate(false), or ours after 6 s),
---- with landing = "snap" move them to exactly where they rest for the thrower.
+--- move them to exactly where they rest for the thrower.
 function land_tick()
     for n, l in pairs(S.landing) do
         local sim; pcall(function() sim = l.b:IsSimulatePhysics() end)
@@ -646,15 +647,11 @@ function land_tick()
             S.landing[n] = nil
         elseif sim == false or S.clock - l.t > 6 then
             S.landing[n] = nil
-            if cfg.landing == "snap" then
-                local now = book_pose(l.b)
-                if not now or math.abs(now.X - l.loc.X) + math.abs(now.Y - l.loc.Y) + math.abs(now.Z - l.loc.Z) > 1 then
-                    freeze_and_move(l.b, l.loc, l.r)
-                end
-                settle_here(l.b)
-            elseif sim ~= false then
-                settle_here(l.b)
+            local now = book_pose(l.b)
+            if not now or math.abs(now.X - l.loc.X) + math.abs(now.Y - l.loc.Y) + math.abs(now.Z - l.loc.Z) > 1 then
+                freeze_and_move(l.b, l.loc, l.r)
             end
+            settle_here(l.b)
         end
     end
 end
@@ -938,7 +935,7 @@ function follow_drops()
             -- A book my game throws or drops under physics: tell the others once where it leaves
             -- from and how fast, and their games' own physics fly it (0.3.59). Its path is streamed
             -- only when it moves some other way (no physics within 0.3 s).
-            if cfg.live_drops and hidden ~= true and not st.skill and not st.sent and st.throw == nil then
+            if hidden ~= true and not st.skill and not st.sent and st.throw == nil then
                 local v, av = throw_velocity(b)
                 if v then
                     st.throw = true
@@ -950,7 +947,7 @@ function follow_drops()
                 end
             end
             local sent = st.sent
-            if cfg.live_drops and hidden ~= true and not st.spell_sent and st.throw == false and (not sent
+            if hidden ~= true and not st.spell_sent and st.throw == false and (not sent
                 or math.abs(loc.X - sent.X) + math.abs(loc.Y - sent.Y) + math.abs(loc.Z - sent.Z) > 0.5
                 or math.abs(r.Pitch - sent.P) + math.abs(r.Yaw - sent.Yw) + math.abs(r.Roll - sent.R) > 1) then
                 st.sent = { X = loc.X, Y = loc.Y, Z = loc.Z, P = r.Pitch, Yw = r.Yaw, R = r.Roll }

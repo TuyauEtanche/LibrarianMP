@@ -68,8 +68,6 @@ You never have to edit this file; the friend package comes set up. Settings that
 | `auto_update` | `true` (default): look for a newer release and offer it; `false`: off; `"test"`: development builds (see below) |
 | `save_sync` | a joiner loads the host's save (own saves backed up first); default `true` |
 | `coop_slot` | the save slot the host's save goes into on a joiner's PC (default 30) |
-| `live_drops` | show a dropped or thrown book falling on the other players' screens (default `true`) |
-| `landing` | another player's thrown book: `snap` (default) ends exactly where it rests for the thrower; `physics` leaves it where your own physics settled it |
 | `model`, `others_model`, `player_models`, `models` | how players look (see below) |
 | `interp_delay` | seconds other players and falling books are shown behind, so they move smoothly (default `0.15`) |
 | `config_version` | the file's format; the mod updates old files by itself and keeps a copy (`config.before-<version>.json`) |

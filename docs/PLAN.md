@@ -33,7 +33,7 @@ The repo already has a working co-op core, around mod 0.3.38 with bridge DLL 0.3
 | Save sync | `savesync.lua`: the joiner gets the host's newest autosave, backs up their own saves to `save-backups/`, installs the host save in slot 30 (`coop_slot`). | The host forces a fresh save for each joiner. Started by the join flow. |
 | Updater | Checks GitHub releases at start, verifies `SHA256SUMS.txt`, backs up replaced files, keeps `config.json`, restarts through Steam. Open PR #9 adds a test channel. | Gets a real prompt (see Updater). |
 | Avatars | Avatars with name tags. Models: `3d`, `placeholder`, custom billboard PNGs and meshes. | Exposed in Mod Settings. |
-| Books | Pickup, carry with exact hand pose, bag books hidden, drop, throw with live fall, `snap`/`physics` landing, real shelving through `InsertBook`, placement glow, spell auto-shelving, 0.15 s interpolation. | Keep as is. Verify the counters (see In-game sync). |
+| Books | Pickup, carry with exact hand pose, bag books hidden, drop, throw (each game flies it, then it snaps to where it rests for the thrower), real shelving through `InsertBook`, placement glow, spell auto-shelving, 0.15 s interpolation. | Keep as is. Verify the counters (see In-game sync). |
 | Packaging | Install zip extracted over the game, `Uninstall LibrarianMP.bat`, a release bundled with UE4SS (experimental build, `package/ue4ss`: UE 5.5 needs it), release CI when the version is bumped. | Add the UI pak. Don't break other mods. |
 | Tests | `scripts/test.sh`: hub tests and two fake games through `test/harness.lua`; `tools/ghost` simulated player that joins a real relay; fake Steam on Linux. | Extend for every new feature. |
 | Debug | Ctrl+F4 to Ctrl+F11 keys, book trace log, menu/class/save discovery dumps. | Developer mode only (see Developer mode). |
@@ -207,7 +207,7 @@ The core sync is done. Keep it, and finish the counters.
 - Hosting: on/off, lobby name, who can join, lobby password, max players, host migration, allow relay route.
 - Connection: route (Automatic / Prefer Steam / Relay only), relay address, password, TLS, recent relays, Test connection.
 - Interface: show status panel, join/leave notices, language (English/French), UI scale.
-- Advanced: interpolation delay, landing mode, live drops, check for updates, open mod folder.
+- Advanced: interpolation delay, check for updates, open mod folder.
 - Everything saves to `config.json`. Add a `config_version`; the mod migrates old files and fills new keys with defaults, because the updater never overwrites `config.json`.
 
 **Developer mode.** Keep the Ctrl+F keys for development and testing, behind `"dev_mode": true`. Final builds don't need them.

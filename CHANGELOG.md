@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.62
+Mod 0.3.62 (bridge DLL unchanged at 0.9.2, relay at 0.3.0). Removed two config.json settings that
+0.3.59 (each game flies another player's throw with its own physics) had changed the meaning of.
+- Removed `landing`. Another player's thrown book now always ends exactly where it rests for the
+  thrower (the old default, "snap"). "physics" left each game's copy where its own physics put it,
+  so the players' libraries slowly stopped matching, which the drift check (plan step 7) and host
+  migration (step 10) can't allow.
+- Removed `live_drops`. Others' dropped and thrown books always show falling. It was meant to save
+  the stream of positions a falling book sent; a throw is one message since 0.3.59, and turning it
+  off also stopped that message, so books jumped to where they landed.
+- config.json format 4: the mod removes both keys from existing files by itself (keeping a copy as
+  `config.before-<version>.json`). The plan's Mod Settings lose "landing mode" and "live drops".
+
 ## 0.3.61
 Mod 0.3.61 (bridge DLL unchanged at 0.9.2, relay at 0.3.0). Two fixes to the join replay (plan
 step 4) left over from relying on the game's own code (0.3.56 to 0.3.58).
