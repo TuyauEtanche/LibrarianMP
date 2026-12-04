@@ -60,10 +60,13 @@ Things learned the hard way:
 
 ## Mod layout
 - `main.lua` holds `VERSION` and `NET_VERSION` (the build scripts read them there) and loads the
-  modules (core, config, ui, net, avatars, books, debug, savegame, updater, game) into ONE shared
+  modules (core, config, ui, net, avatars, books, debug, perf, savegame, updater, game) into ONE shared
   environment: a module's top-level names are seen by every module, so write top-level functions
   and tables without `local`; locals inside functions stay local. Top-level statements may only use
   what earlier modules defined. The harness flags reads of names nobody defined.
+- `perf.lua` times every frame on the wall clock (the DLL's `now`; S.clock caps frames at 0.4 s):
+  give new tick work its own `perf_mark("name")` and wrap new hooks in `perf_wrap("label", fn)`, so a
+  slow frame in `UE4SS.log` / `slow-frames.txt` names the part that took the time.
 - `config_version` (config.lua): when the meaning of config keys changes, bump `CONFIG_VERSION` and
   extend `migrate_config`. The updater never writes config.json, so the mod migrates it (with a copy).
 - `dev_mode` gates the Ctrl+F4 to F10 keys, traces, discovery dumps and the dev-only key `mode`.

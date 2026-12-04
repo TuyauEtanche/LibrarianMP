@@ -9,8 +9,21 @@
 TRACE_FILE = "LibrarianMP-trace.log"
 trace_f = nil
 function short(n) return n and (n:match("([^%.:]+)$") or n) or "?" end
+TRACE_MAX = 20 * 1024 * 1024
+trace_bytes = 0
 function trace(line)
-    if trace_f then pcall(function() trace_f:write(("%8.2f "):format(S.clock), line, "\n"); trace_f:flush() end) end
+    if not trace_f then return end
+    pcall(function()
+        local s = ("%8.2f "):format(S.clock) .. line .. "\n"
+        trace_f:write(s); trace_f:flush()
+        trace_bytes = trace_bytes + #s
+    end)
+    -- Tracing all game long (trace-on.txt) wrote 231 MB in one evening: start a new file past 20 MB.
+    if trace_bytes > TRACE_MAX then
+        pcall(function() trace_f:close() end)
+        pcall(function() os.remove(TRACE_FILE .. ".old"); os.rename(TRACE_FILE, TRACE_FILE .. ".old") end)
+        trace_f, trace_bytes = io.open(TRACE_FILE, "a"), 0
+    end
 end
 function trace_watch(b)
     if not trace_f or not valid(b) then return end
@@ -52,6 +65,7 @@ function trace_start(pawn)
     end)
     trace_f = io.open(TRACE_FILE, "a")
     if not trace_f then log("could not open " .. TRACE_FILE); return end
+    trace_bytes = trace_f:seek("end") or 0
     S.watch = {}
     trace(("=== trace start, LibrarianMP %s, map %s, me #%s"):format(VERSION, S.map, tostring(S.my_id)))
     local b = FindFirstOf("BP_GrabbingBook_C")
@@ -123,7 +137,7 @@ function register_trace_hooks()
     trace(("floor-copy manager %s, Info fields: %s"):format(tostring(hp), info_fields and table.concat(info_fields, ",") or "?"))
     local function hook(path, label, is_book)
         local ok, err = pcall(function()
-            RegisterHook(path, function(self, ...)
+            RegisterHook(path, perf_wrap("trace " .. label, function(self, ...)
                 if not trace_f then return end
                 local args = {}
                 for i, a in ipairs({ ... }) do args[i] = arg_str(a) end
@@ -137,7 +151,7 @@ function register_trace_hooks()
                     extra = " | " .. book_state(o)
                 end
                 trace(("game %s(%s) %s%s"):format(label, table.concat(args, ", "), short(full_name(o)), extra))
-            end)
+            end))
         end)
         if not ok then trace("could not hook " .. label .. ": " .. tostring(err)) end
     end

@@ -97,7 +97,9 @@ needs the picture in their own `models` folder to see it.
 ### Something wrong?
 
 Logs: `Librarian/Binaries/Win64/UE4SS.log` (`[LibrarianMP]` lines) and
-`Mods/LibrarianMP/ipc/bridge.log`. If Windows Defender or Smart App Control asks about
+`Mods/LibrarianMP/ipc/bridge.log`. When the game lags, the mod notes each slow frame in
+`UE4SS.log` and keeps the moments before it in `Mods/LibrarianMP/slow-frames.txt`: send both with
+your report. If Windows Defender or Smart App Control asks about
 `LibrarianMP-Net-<version>.dll` or `dwmapi.dll`, allow it: the DLL is the mod's network connection
 and `dwmapi.dll` is UE4SS, the mod loader.
 

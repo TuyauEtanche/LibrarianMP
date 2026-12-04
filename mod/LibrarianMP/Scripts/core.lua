@@ -71,7 +71,7 @@ function lerp_yaw(a, b, t)
     return a + d * t
 end
 
-function send(m) ipc.send(m) end
+function send(m) ipc.send(m); if PERF then perf_count_out() end end
 
 -- A tumbling book's rotation can't be interpolated angle by angle: when its pitch passes 90 degrees
 -- the game flips yaw and roll by 180, and blending those separately spins the book wildly between

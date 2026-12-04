@@ -214,4 +214,5 @@ function status_report()
     end
     log(("status v%s (bridge %s): %s %s | me #%s (%s) | map %s | peers: %s"):format(VERSION, tostring(S.bridge), S.net, S.net_msg,
         tostring(S.my_id), tostring(S.role or "no session"), S.map, #names > 0 and table.concat(names, ", ") or "none"))
+    if perf_status then log("frames: " .. perf_status()) end
 end

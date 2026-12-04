@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.63
+Mod 0.3.63 (bridge DLL unchanged at 0.9.2, relay at 0.3.0). A lag spike can now be explained after
+the fact: a long one on 2026-12-04 couldn't be, because the game's clock (and so the book trace)
+counts a frame as 0.4 s at most and doesn't say which part of a frame was slow.
+- New `perf.lua`: every frame is timed on the wall clock (the DLL's `now`), with the mod's work in
+  each part of the tick (messages, my pose, avatars, my bag, my drops, my carry, others' books,
+  shelf table, save sync, trace...) and the mod's hook callbacks between ticks.
+- A frame of 250 ms or more (`perf_hitch_ms`) writes a line to `UE4SS.log`, at most one a second:
+  how long it was, the mod's share and the parts that took it, hooks, messages in and out, books
+  held, carried, dropping, landing and flying, peers, the trace, Lua memory. When the mod's share
+  is small it says the game itself took the time. A summary follows once frames are fast again.
+- `Mods/LibrarianMP/slow-frames.txt` keeps the 300 frames before each slow run (the lead-up), each
+  slow frame and the summary; capped at 1 MB (previous kept as `.old`).
+- Not counted as slow: the first 10 s of a level, and a gap the character didn't tick through
+  (the engine's own delta is small: the game paused).
+- dev_mode: the mod's own work over 8 ms in a frame (`perf_budget_ms`) is logged, at most every 5 s.
+- Ctrl+F8 adds the session's frame summary.
+- The book trace starts a new file past 20 MB during a game too (it only checked at the start, and
+  `trace-on.txt` let one evening reach 231 MB).
+- Tests: `test/perf_test.lua` (fake clock: slow runs, rate limit, lead-up file, summary, pauses,
+  level loads, clock wrap, hooks inside and outside the tick, budget lines).
+
 ## 0.3.62
 Mod 0.3.62 (bridge DLL unchanged at 0.9.2, relay at 0.3.0). Removed two config.json settings that
 0.3.59 (each game flies another player's throw with its own physics) had changed the meaning of.
