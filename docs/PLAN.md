@@ -168,7 +168,7 @@ Players should never wonder what happened: every exit, drop and return has a mes
 - **Host crashes or vanishes:** clients detect the timeout and see "The host disconnected", same as above, unless host migration takes over.
 - **Host pauses or alt-tabs:** the session continues.
 - **Notices:** small toasts for join, leave, kick and reconnect. Mod Settings can turn them off.
-- **Drift check (later):** every 60 s, clients compare a cheap checksum of shelf state with the host and resync any shelf that differs.
+- **Drift check (step 7):** every 60 s, clients compare a cheap checksum of shelf state with the host and resync any shelf that differs. Each game now runs the game's own shelving and physics for remote actions, so small differences are more likely; host migration (step 10) relies on every game holding the same library.
 
 ## Host migration and the shared library
 
@@ -318,9 +318,12 @@ Keep every rule in `CLAUDE.md` (game thread, `ExecuteInGameThread`, `pcall` plus
 - **Identity:** SteamID64 for every player.
 - **Authority:** the host's game is the source of truth. It settles conflicts, serves saves and replays missed events.
 - **Versions:** mod `VERSION`, `NetVersion`, relay protocol version and game build ID are exchanged at connect. A mismatch is refused with a clear message, never left to desync.
-- **Game patches:** read the game's Steam build ID and warn in the status panel when it is newer than the last tested build.
+- **Game patches:** read the game's Steam build ID and warn in the status panel when it is newer than the last tested build. Record the build each version was tested on.
+- **Use the game's own code.** Apply a remote action by calling the game's own function where one exists (as 0.3.57 to 0.3.59 do for shelving, spells and throws); copy the game's behaviour only when there is nothing to call. Record every game function the mod relies on in `docs/game-notes.md`. For anything the game simulates, send the starting point once, let each game simulate it, then settle on the final result (the 0.3.59 throw: one launch message, then "placed" snaps to the thrower's spot). Every game function the mod calls can fire the mod's own hooks: run it inside the echo guard, with a test that nothing is sent back.
+- **Startup check.** At load, confirm every game class and function in `docs/game-notes.md` exists. If one is missing (a game patch renamed or removed it), turn off only the feature that needs it and say so in the status panel, instead of crashing.
+- **Performance budget.** The mod's own work stays under 1 ms per frame. Under `dev_mode`, log any frame over budget with its cause (the traces that found 0.3.53 and 0.3.54). Never scan every shelf slot or every actor per event: keep lookup tables, built once per level and updated on change.
 - **Config:** `config_version` and migration. Editing the file by hand is never required.
-- **Tests:** every feature extends `test/harness.lua`, Ghost and `scripts/test.sh` (lobby list, join brokering, forced save and replay, kick and ban, reconnect, route switching, host migration, version refusal). UI flows get a manual test checklist in `docs/`.
+- **Tests:** every feature extends `test/harness.lua`, Ghost and `scripts/test.sh` (lobby list, join brokering, forced save and replay, kick and ban, reconnect, route switching, host migration, version refusal). UI flows get a manual test checklist in `docs/`. Performance tests: the harness counts expensive operations per event (full shelf scans, actor searches) and messages per second per player, with ceilings, so a change that brings back a full scan or a message flood (0.3.50) fails the tests.
 - **Packaging:** the zip includes the UI pak in Content/Paks/LogicMods, and mods.txt turns on BPModLoaderMod. Installing and uninstalling must not break other UE4SS mods: merge `mods.txt` instead of overwriting it, and remove only LibrarianMP's files. The Archipelago mod ships its own UE4SS build, so check both install cleanly. Running co-op with Archipelago at the same time is not a goal for now.
 - **Secrets:** relay addresses, passwords, IPs and player names stay out of git (`local/friend-config.json`, `relay/.env`). The repo stays public because the updater reads releases without signing in.
 
@@ -389,9 +392,9 @@ Each step ends with tests passing, a version bump and a CHANGELOG entry, so ever
 4. ~~Host model: open on map load, explicit host and client roles, forced save and event replay on join.~~ Done in 0.3.52 (bridge 0.9.0). The replay is state-based: once the joiner has loaded the host's fresh save, the host's hub sends the latest state of every book and then announces the player, so whatever happened during the transfer arrives once. Host options `who_can_join`, live `max_players` and `accepting` are in the bridge (UI in steps 5 to 7). Until the Lobby Browser (step 6), Ctrl+F3 joins a game, for everyone; a Steam invite joins at once when nobody would be disconnected, else Ctrl+F3 confirms. Not yet tried on real Steam.
 5. UI foundation: walk TuyauEtanche through building the UI pak (see The UI pak), then a tick source for menus and the status panel.
 6. Main menu: Join Game, Lobby Browser, join screen.
-7. Pause menu session panel, kick and ban.
+7. Pause menu session panel, kick and ban, and the drift check (see Session lifecycle).
 8. Steam invites: callback prototype first, then the prompt.
-9. Updater prompt and Mod Settings.
+9. Updater prompt and Mod Settings, including a **Save a bug report** button: one click writes a zip with `UE4SS.log`, `bridge.log`, the mod, bridge and relay versions, the game build and `config.json` (passwords removed), for the player to send. Nothing is uploaded.
 10. Host migration and the shared library.
 11. Steam Deck and Linux pass: Proton install, controller-only play, on-screen keyboard, 1280×800.
 12. Counters check, French text, polish.
@@ -402,6 +405,12 @@ Each step ends with tests passing, a version bump and a CHANGELOG entry, so ever
     - Afterwards: test with Smart App Control on, and add a clear in-game message when the DLL is refused ("Windows blocked the network part of the mod").
 
 Build every UI step for controller and Proton from the start; step 11 is the final check, not the first time it runs there.
+
+## Working practices
+
+- **Release rhythm.** `test` should not run far ahead of `main`: friends only get fixes from `main`. After every real-game test with a friend that passes, TuyauEtanche merges `test` into `main`. `docs/release-checklist.md` lists that test: joining by Steam lobby, by the relay and by invite; shelving while someone loads; carrying several books for a few minutes; switching routes; the host quitting; shelves and counters matching at the end.
+- **Lean instructions.** Every session loads CLAUDE.md and this plan first, so their size is paid on every session. Keep a finished step to one line here (the CHANGELOG holds the details). Keep CLAUDE.md to rules that apply to most work, and move game-specific findings to `docs/game-notes.md`, which sessions open when they need it. Trim both when finishing a step.
+- **One coding session at a time** on `test`, or parallel sessions on clearly separate areas; version numbers and the CHANGELOG are where they collide.
 
 ## Decisions
 
