@@ -149,19 +149,13 @@ function handle(pawn, m)
     end
 end
 
--- A short message from the bridge (a join that could not happen, a Steam invite...).
+-- A short message from the bridge (a join that could not happen...).
 function notice_message(m)
-    local text = tostring(m.msg or "")
-    if m.code == "invite_busy" then
-        S.join_confirm_until = S.clock + 30
-        text = text .. ": press Ctrl+F3 to " .. ((m.n or 0) > 0 and ("end your session (" .. m.n .. " player(s)) and ") or "leave and ")
-            .. "join your friend"
-    end
-    notify_net(text)
+    notify_net(tostring(m.msg or ""))
 end
 
 -- Join a game (Ctrl+F3 until the Lobby Browser): lobby is a relay lobby id, or nil for a friend's
--- game that invited me, else a friend's Steam lobby, else an open game on the relay. Joining
+-- Steam lobby, else an open game on the relay. Joining
 -- disconnects the players of my own session, or leaves the game I am in: the first press says
 -- so, a second press within 10 s goes ahead.
 function join_game(lobby)

@@ -304,7 +304,7 @@ if cfg.dev_mode then
     RegisterKeyBind(Key.F10, { ModifierKey.CONTROL }, function() S.want_mark = true end)
     log("dev_mode is on: Ctrl+F4 to Ctrl+F10 work and traces can run")
 end
--- Ctrl+F3 joins a game: a friend's (Steam invite or lobby), else an open one on the relay. Everyone
+-- Ctrl+F3 joins a game: a friend's (their Steam lobby), else an open one on the relay. Everyone
 -- keeps it until the Lobby Browser (plan step 6).
 pcall(function() RegisterKeyBind(Key.F3, { ModifierKey.CONTROL }, function() S.want_join = true end) end)
 -- Ctrl+F11 installs an offered update. Everyone keeps it until the update prompt (plan step 9).

@@ -13,8 +13,8 @@ package main
 //
 // Roles are explicit (plan step 4): a game hosts its own session as soon as its level loads
 // ("hosting": false skips that), and becomes a client only when the player asks to join a game
-// (net_join: Ctrl+F3 until the Lobby Browser, or a Steam invite). Leaving or losing that game makes
-// it host its own again.
+// (net_join: Ctrl+F3 until the Lobby Browser). Leaving or losing that game makes it host its own
+// again. Steam invites are not handled (dropped in 0.3.60): friends find each other's Steam lobby.
 
 import (
 	"bytes"
@@ -41,7 +41,6 @@ type lobbyCand struct{ friend, lobby uint64 }
 const (
 	evLobbyCreated = iota + 1 // lobby, ok
 	evLobbyEntered            // lobby, ok
-	evLobbyInvite             // lobby: the player accepted a friend's Steam invitation
 )
 
 type steamEvent struct {
@@ -229,7 +228,7 @@ func getNet() netSettings {
 // leave the one they joined.
 type command struct {
 	join  bool
-	lobby string // a relay lobby id; "": the game a Steam invite is waiting for, else any open game
+	lobby string // a relay lobby id; "": a friend's Steam lobby, else any open game
 	leave bool
 }
 
@@ -261,7 +260,7 @@ func notice(code, msg string, n int) {
 }
 
 // whoCanJoin: "anyone" on the relay, "password" (a lobby password), or "friends" (Steam friends
-// and invites only, not listed on the relay). Older configs only had lobby_password.
+// only, not listed on the relay). Older configs only had lobby_password.
 func whoCanJoin(who, pass string) string {
 	switch who {
 	case "anyone", "friends":
@@ -396,8 +395,6 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		lastHello     time.Time
 		stateSince    time.Time
 		lastAccept    time.Time
-		invited       uint64 // a Steam lobby a friend invited us to, waiting for the player's yes
-		invitedAt     time.Time
 	)
 	skipSteam := map[uint64]time.Time{} // Steam lobbies not to try again before then
 	steamSkips := func() map[uint64]bool {
@@ -764,8 +761,8 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		}
 		return best, found
 	}
-	// join handles the player's "join a game": the lobby asked for, else the friend's game a Steam
-	// invite is waiting for, else a friend's Steam lobby, else an open game on the relay.
+	// join handles the player's "join a game": the lobby asked for, else a friend's Steam lobby,
+	// else an open game on the relay.
 	join := func(target string) {
 		if state == stJoining {
 			notice("busy", "already joining a game", 0)
@@ -780,17 +777,6 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 				}
 			}
 			notice("none", "that game is no longer open", 0)
-			return
-		}
-		if st != nil && invited != 0 && now.Sub(invitedAt) < 5*time.Minute {
-			l := invited
-			invited = 0
-			if state == stClient && cl != nil && cl.lobby == l {
-				return
-			}
-			leaveForJoin("joining a friend's game (Steam invite)")
-			delete(skipSteam, l)
-			joinSteam(l, "a friend's session (Steam invite)")
 			return
 		}
 		if st != nil {
@@ -1043,21 +1029,6 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			}
 			log.Printf("steam: joined lobby %d hosted by %s (%d)", ev.lobby, st.personaName(owner), owner)
 			startClient(owner, st.personaName(owner), 0, ev.lobby, "", false)
-		case evLobbyInvite:
-			// The player accepted a friend's invite (or "Join game") in the Steam overlay. Join at once
-			// unless that disconnects someone: then the mod asks the player first (a net_join confirms).
-			if ev.lobby == steamLobby || (cl != nil && cl.lobby == ev.lobby) {
-				return
-			}
-			invited, invitedAt = ev.lobby, now
-			switch {
-			case state == stClient && cl != nil:
-				notice("invite_busy", "a friend invited you, but you are in "+cl.hostName+"'s game", 0)
-			case state == stHost && h != nil && h.count() > 0:
-				notice("invite_busy", "a friend invited you, but you are hosting other players", h.count())
-			default:
-				join("")
-			}
 		}
 	}
 

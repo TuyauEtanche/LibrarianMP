@@ -1,6 +1,6 @@
 # LibrarianMP — Project Brief
 
-Last updated: 2026-12-03
+Last updated: 2026-12-04
 
 ## How to use this brief
 
@@ -27,7 +27,7 @@ The repo already has a working co-op core, around mod 0.3.38 with bridge DLL 0.3
 | Area | Built today | What changes |
 | --- | --- | --- |
 | Networking | Go bridge built as a Lua C module (`lmpnet`) loaded in-process, with its own Lua 5.4.7. An .exe fallback also exists. | The DLL becomes the only path (see Cleanup). |
-| Steam | `ISteamNetworkingMessages` through the game's `steam_api64.dll`; friends-only lobby. | Host role becomes explicit; invites handled (see Steam invites). |
+| Steam | `ISteamNetworkingMessages` through the game's `steam_api64.dll`; friends-only lobby. | Host role becomes explicit. No Steam invites (see Decisions). |
 | Steam + relay together | `mode: both`: Steam friends and relay players share one session. The host's bridge runs the hub (`room.go`). | Keep. The host is whoever loaded the map; drop the lower-Steam-ID tie-break. |
 | Relay | Go server in `relay/`: lobby coordinator (0.3.0) with Docker image; rooms removed. | Bridge joins by lobby list and brokering (step 3); hosting on map load in step 4. |
 | Save sync | `savesync.lua`: the joiner gets the host's newest autosave, backs up their own saves to `save-backups/`, installs the host save in slot 30 (`coop_slot`). | The host forces a fresh save for each joiner. Started by the join flow. |
@@ -43,16 +43,15 @@ The repo already has a working co-op core, around mod 0.3.38 with bridge DLL 0.3
 Starting the game and loading a map with the mod enabled automatically opens a session that others can join. That player is the host.
 
 - **Opens on map load.** Networking starts by itself, no key press. This replaces `autoconnect` and Ctrl+F5.
-- **One session, two ways in.** Steam friends join through the Steam overlay or an invite. Anyone with the relay password finds the game in the Lobby Browser. Both end up in the same game (today's `mode: both`).
+- **One session, two ways in.** Steam friends find the game through Steam (the host's friends-only Steam lobby). Anyone with the relay password finds the game in the Lobby Browser. Both end up in the same game (today's `mode: both`).
 - **Host options**, in the status panel and Mod Settings, remembered between games:
   - Hosting: On / Off. Off = solo play with the mod installed. Default On.
   - Lobby name. Default "\<Steam name>'s Library".
-  - Who can join: anyone on the relay / anyone with a lobby password / Steam friends and invites only (not listed on the relay). Default: anyone on the relay.
+  - Who can join: anyone on the relay / anyone with a lobby password / Steam friends only (not listed on the relay). Default: anyone on the relay.
   - Lobby password, only for that option. Masked, with a show toggle.
   - Max players. Default 4, range 2 to 8. The host can change it at any time from the status panel or the pause menu with a − / + control. Lowering it below the current count removes no one; it only stops new joins.
   - Accepting new players: On / Off. Closes the door without ending the session.
   - Host migration: Off / On. Off by default (see Host migration).
-- **Invite friends** button opens the Steam overlay's invite dialog for this lobby.
 - **Leaving your own session to join another** asks first: "End your session? N players will be disconnected."
 - **The host's save is the shared world.** Clients play in a copy of it (see Joining).
 
@@ -63,14 +62,14 @@ A small window at the bottom-left of the screen shows whether this game can be r
 - **Collapsed by default:** two status lights with labels (Steam, Relay) and the player count. Expands on click, hover or a controller button, and collapses again after 5 s.
 - **Opens by itself** only when a status gets worse, then collapses again.
 - Can be hidden in Mod Settings; remembers its last state.
-- **Expanded (host):** lobby name, who can join, max players (− / +), host migration, Invite friends, relay address, Change relay.
+- **Expanded (host):** lobby name, who can join, max players (− / +), host migration, relay address, Change relay.
 - **Expanded (client):** host name, connection route (Steam or relay) with a Switch route button, ping.
 
 **States.** Each one shows an icon, a colour, words and one next step.
 
 | Link | State | Shown as | Next step offered |
 | --- | --- | --- | --- |
-| Steam | Lobby open | Green, "Steam: friends can join" | Invite friends |
+| Steam | Lobby open | Green, "Steam: friends can join" | None |
 | Steam | Unavailable | Grey, "Steam networking unavailable" | Retry |
 | Relay | Listed | Green, "Relay: listed as \<lobby name>" and ping | None |
 | Relay | Connecting | Amber, spinner | Cancel |
@@ -90,7 +89,7 @@ Pausing shows a session panel next to the game's pause menu, with the current re
 - **Session info:** relay name and status, Steam status, lobby name, who can join, players n/max, session length.
 - **Player list:** name, connection icon (Steam or relay), ping, state (playing, joining, reconnecting).
 - **Host, per player:** Kick and Ban; with host migration on, also Make backup host and Hand over host. Kick, Ban and Hand over host ask for confirmation; Ban takes an optional reason.
-- **Host buttons:** Invite friends, Max players (− / +), Accepting new players toggle, Host migration toggle, Banned players (list with Unban), End session.
+- **Host buttons:** Max players (− / +), Accepting new players toggle, Host migration toggle, Banned players (list with Unban), End session.
 - **Client buttons:** Leave session. Clients see the player list read-only.
 - **Kicked player:** back to the main menu with "You were removed from the session by the host." They can join again.
 - **Banned player:** the same message; later join attempts are refused with "You can't join this game."
@@ -113,7 +112,7 @@ Pausing shows a session panel next to the game's pause menu, with the current re
 
 ## Joining: Lobby Browser and join flow
 
-The main menu gets a **Join Game** button. It opens the Lobby Browser: the open games on the connected relay that accept players. Join Game is the relay way in; the Steam overlay is the Steam way in.
+The main menu gets a **Join Game** button. It opens the Lobby Browser: the open games on the connected relay that accept players, and Steam friends' games found through Steam (as Ctrl+F3 does today), so friends-only games can be joined too.
 
 **Lobby Browser**
 
@@ -122,11 +121,11 @@ The main menu gets a **Join Game** button. It opens the Lobby Browser: the open 
 - Full lobbies show "Full". Lobbies not accepting players are not listed.
 - Incompatible lobbies (different mod or game version) are greyed out with the reason, and an Update button when updating fixes it.
 - Sort by name, players or ping. Search box. "Show full and incompatible" toggle, off by default.
-- Empty list: "No open games on \<relay>. Ask a friend to host, or join through a Steam invite."
-- No relay set up yet: the browser opens on the relay form instead.
+- Empty list: "No open games on \<relay>. Ask a friend to host."
+- No relay set up yet: friends' Steam games still show, with the relay form below them.
 - The relay's message of the day, if its operator set one, shows under the top bar.
 
-**Join flow** (the same for the Lobby Browser and Steam invites)
+**Join flow** (the same for relay lobbies and friends' Steam games)
 
 1. The player picks a lobby (double-click, Enter or the controller's confirm button). A password prompt appears if the lobby has one.
 2. First time only, a short note: "You'll play in \<host>'s library. Your own saves are backed up and won't change." With a "Don't show again" box.
@@ -137,22 +136,6 @@ The main menu gets a **Join Game** button. It opens the Lobby Browser: the open 
 7. The new player appears for everyone, with a "\<name> joined" notice.
 
 **Errors** turn into a plain message with one action: Full (Back), Wrong password (Try again), Banned ("You can't join this game"), Version mismatch (Update), Host left (Back), Timed out (Retry). Every step has a timeout; the download timeout scales with save size.
-
-## Steam invites
-
-The Steam overlay fully controls Steam joining (a friend's "Join game", or an invite). The mod only adds an in-game prompt so accepting an invite is one button press.
-
-- **Prompt:** "\<friend> invited you to play" with their Steam avatar, Accept and Decline, showing both the key and the controller button (Enter / A, Esc / B).
-- **10-second window:** a small bar shows the time left. When it runs out the prompt disappears; this counts as ignored, not declined.
-- **Missed invites** stay under "Invites (1)" in the status panel and pause menu for 5 minutes.
-- **Accepting while playing solo:** the mod saves your game first, then joins.
-- **Accepting while hosting with players connected, or while in someone else's session:** asks first ("Leave \<host>'s game and join \<friend>?").
-- **After accepting:** the same join flow as the Lobby Browser, from step 2.
-- **Steam's own paths** (the overlay's Join game, Steam's invite notification) go through the same flow.
-- **Game not running:** Steam starts it with `+connect_lobby <lobby id>`. The mod joins as soon as the main menu loads, showing the join screen.
-- **Do Not Disturb:** a Mod Settings toggle hides invite prompts. Steam's own notifications still work.
-
-**Technical risk.** The prompt needs Steam's `LobbyInvite_t` (invite received) and `GameLobbyJoinRequested_t` (accepted from the overlay) callbacks. Today the DLL build doesn't see the friends-list join, and CLAUDE.md forbids running Steam's callback dispatch in-process. Prototype receiving these through the game's own callback loop (for example `SteamAPI_RegisterCallback`) before building the prompt.
 
 ## Session lifecycle
 
@@ -215,7 +198,7 @@ The core sync is done. Keep it, and finish the counters.
 - Prompts on the main menu only, never during a session: "LibrarianMP \<version> is available", a short what's-new excerpt, and Update now / Later / Skip this version.
 - Update now: progress bar, then Restart now / Later. Restart goes through Steam (existing).
 - A failed update rolls back from the backup and says so.
-- A lobby or invite that needs a newer version offers Update right there.
+- A lobby that needs a newer version offers Update right there.
 - Keep `auto_update` values: on (prompt), off, and the `test` channel from PR #9 for development.
 
 **Mod Settings**, reachable from the main menu and the pause menu:
@@ -223,7 +206,7 @@ The core sync is done. Keep it, and finish the counters.
 - Player: name (default: Steam name), your model, how others look (`others_model`, per-player models).
 - Hosting: on/off, lobby name, who can join, lobby password, max players, host migration, allow relay route.
 - Connection: route (Automatic / Prefer Steam / Relay only), relay address, password, TLS, recent relays, Test connection.
-- Interface: show status panel, join/leave notices, invite prompts (Do Not Disturb), language (English/French), UI scale.
+- Interface: show status panel, join/leave notices, language (English/French), UI scale.
 - Advanced: interpolation delay, landing mode, live drops, check for updates, open mod folder.
 - Everything saves to `config.json`. Add a `config_version`; the mod migrates old files and fills new keys with defaults, because the updater never overwrites `config.json`.
 
@@ -288,7 +271,7 @@ The relay becomes a traffic organizer. Hosts register lobbies, players browse th
 
 Every player can connect through Steam or through the relay, chosen per player and switchable at any time from the game, with no file editing.
 
-- **Steam route:** the relay (or a Steam invite) introduces the players, then game traffic goes through Steam's networking (`ISteamNetworkingMessages`). Steam handles routers and firewalls, and the relay server carries none of the game traffic.
+- **Steam route:** the relay (or a friend's Steam lobby) introduces the players, then game traffic goes through Steam's networking (`ISteamNetworkingMessages`). Steam handles routers and firewalls, and the relay server carries none of the game traffic.
 - **Relay route:** game traffic goes through the relay server, as today.
 
 **Settings**, in Mod Settings → Connection and in the status panel:
@@ -313,7 +296,7 @@ Every player can connect through Steam or through the relay, chosen per player a
 Keep every rule in `CLAUDE.md` (game thread, `ExecuteInGameThread`, `pcall` plus `IsValid`, hooks a few seconds after load, the echo guard, versioning, secrets). Add these:
 
 - **UI approach.** Same as the Archipelago mod: a UE4SS Blueprint LogicMod (`.pak` in `Content/Paks/LogicMods`, loaded by BPModLoaderMod) holding a small set of generic widgets, driven from Lua through a ModActor. TuyauEtanche builds it in the Unreal editor (see The UI pak).
-- **A tick outside levels.** The main menu has no `BP_LibrarianCharacter_C`, so the Lobby Browser, join screen and invite prompt need another game-thread tick (the ModActor's or a menu widget's). The same applies to the pause panel if pausing stops the character tick.
+- **A tick outside levels.** The main menu has no `BP_LibrarianCharacter_C`, so the Lobby Browser and join screen need another game-thread tick (the ModActor's or a menu widget's). The same applies to the pause panel if pausing stops the character tick.
 - **Networking:** the in-process DLL is the only bridge. It starts on map load (host) or from the join flow (client). Both routes sit behind one transport interface (see Connection routes).
 - **Identity:** SteamID64 for every player.
 - **Authority:** the host's game is the source of truth. It settles conflicts, serves saves and replays missed events.
@@ -389,11 +372,11 @@ Each step ends with tests passing, a version bump and a CHANGELOG entry, so ever
 1. ~~Cleanup and restructure: modules, DLL only, config migration, developer mode.~~ Done in 0.3.45. Until later steps replace them: the network starts by itself when a level loads (hosting arrives in step 4), `mode`/`steam_host`/`host_after` work under `dev_mode` only (the Relay only setting comes back in step 3), and Ctrl+F11 installs updates for everyone (the prompt arrives in step 9).
 2. ~~Relay coordinator: lobby registry, list, join brokering, version check, health endpoint, Docker image.~~ Done in 0.3.46 (relay 0.2.0). The relay also still answers the old room protocol the bridge speaks; steps 3 and 4 move the bridge onto lobbies and remove it (Cleanup: relay rooms).
 3. ~~Connection routes: transport interface, sequence numbers and resume, Steam route through the relay, automatic switching.~~ Done in 0.3.47 (bridge 0.8.0, relay 0.3.0): `link.go` sequenced links, host-enforced token, `route`/`allow_relay`, relay rooms and `legacy.go` removed, Ghost rewritten as a relay client; reviewed and hardened in 0.3.48 (bridge 0.8.1). Not yet tried on real Steam. The host is still found by the bridge's scan (lowest Steam ID wins) until step 4.
-4. ~~Host model: open on map load, explicit host and client roles, forced save and event replay on join.~~ Done in 0.3.52 (bridge 0.9.0). The replay is state-based: once the joiner has loaded the host's fresh save, the host's hub sends the latest state of every book and then announces the player, so whatever happened during the transfer arrives once. Host options `who_can_join`, live `max_players` and `accepting` are in the bridge (UI in steps 5 to 7). Until the Lobby Browser (step 6), Ctrl+F3 joins a game, for everyone; a Steam invite joins at once when nobody would be disconnected, else Ctrl+F3 confirms. Not yet tried on real Steam.
+4. ~~Host model: open on map load, explicit host and client roles, forced save and event replay on join.~~ Done in 0.3.52 (bridge 0.9.0). The replay is state-based: once the joiner has loaded the host's fresh save, the host's hub sends the latest state of every book and then announces the player, so whatever happened during the transfer arrives once. Host options `who_can_join`, live `max_players` and `accepting` are in the bridge (UI in steps 5 to 7). Until the Lobby Browser (step 6), Ctrl+F3 joins a game, for everyone. Not yet tried on real Steam.
 5. UI foundation: walk TuyauEtanche through building the UI pak (see The UI pak), then a tick source for menus and the status panel.
 6. Main menu: Join Game, Lobby Browser, join screen.
 7. Pause menu session panel, kick and ban, and the drift check (see Session lifecycle).
-8. Steam invites: callback prototype first, then the prompt.
+8. ~~Steam invites~~ Dropped in 0.3.60 (see Decisions).
 9. Updater prompt and Mod Settings, including a **Save a bug report** button: one click writes a zip with `UE4SS.log`, `bridge.log`, the mod, bridge and relay versions, the game build and `config.json` (passwords removed), for the player to send. Nothing is uploaded.
 10. Host migration and the shared library.
 11. Steam Deck and Linux pass: Proton install, controller-only play, on-screen keyboard, 1280×800.
@@ -408,7 +391,7 @@ Build every UI step for controller and Proton from the start; step 11 is the fin
 
 ## Working practices
 
-- **Release rhythm.** `test` should not run far ahead of `main`: friends only get fixes from `main`. After every real-game test with a friend that passes, TuyauEtanche merges `test` into `main`. `docs/release-checklist.md` lists that test: joining by Steam lobby, by the relay and by invite; shelving while someone loads; carrying several books for a few minutes; switching routes; the host quitting; shelves and counters matching at the end.
+- **Release rhythm.** `test` should not run far ahead of `main`: friends only get fixes from `main`. After every real-game test with a friend that passes, TuyauEtanche merges `test` into `main`. `docs/release-checklist.md` lists that test: joining by Steam lobby and by the relay; shelving while someone loads; carrying several books for a few minutes; switching routes; the host quitting; shelves and counters matching at the end.
 - **Lean instructions.** Every session loads CLAUDE.md and this plan first, so their size is paid on every session. Keep a finished step to one line here (the CHANGELOG holds the details). Keep CLAUDE.md to rules that apply to most work, and move game-specific findings to `docs/game-notes.md`, which sessions open when they need it. Trim both when finishing a step.
 - **One coding session at a time** on `test`, or parallel sessions on clearly separate areas; version numbers and the CHANGELOG are where they collide.
 
@@ -422,5 +405,5 @@ Everything decided so far. Change any of them here before the step that depends 
 - **Connection routes:** both available for every player, switchable in-game, Automatic by default.
 - **Host migration:** optional and off by default; the host turns it on. Includes continuing the shared library while the host is away.
 - **Max players:** default 4, range 2 to 8, changeable by the host at any time from the status panel and pause menu.
-- **Missed invites:** kept for 5 minutes after the 10 s prompt ends.
+- **Steam invites:** dropped (0.3.60): more trouble than they were worth. No invite prompt, Invite friends button or `+connect_lobby` handling, and the bridge ignores Steam's join requests. Steam friends join from inside the game (Ctrl+F3 today, the Lobby Browser later), which finds their Steam lobby.
 - **Steam Deck and Linux (Proton):** supported.

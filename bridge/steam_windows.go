@@ -8,12 +8,12 @@ package main
 //     none is found, creates a friends-only lobby and hosts (the hub in hub.go);
 //   - carries every message over ISteamNetworkingMessages (Valve's relays, NAT traversal, no ports
 //     to open, no IP addresses shared).
-// Steam's "Join game" on a friend in the friends list also works (GameLobbyJoinRequested).
 //
 // Inside the game (the DLL) Steam is already the game's: switching it to manual callback dispatch
 // would take the game's own callbacks away. There the bridge polls instead: lobby results through
 // ISteamUtils call results, and sessions are accepted for the lobby's members (pollInProcess).
-// Steam's "Join game" invitation is not seen in that mode; friends' lobbies are still found.
+// Steam invites and the friends list's "Join game" are not handled (dropped in 0.3.60): friends'
+// lobbies are found by looking (friendLobbies).
 
 import (
 	"errors"
@@ -33,11 +33,10 @@ import (
 const (
 	defaultAppID = 4197610 // Librarian: Tidy Up the Arcane Library!
 
-	cbGameLobbyJoinRequested = 333
-	cbLobbyEnter             = 504
-	cbLobbyCreated           = 513
-	cbSessionRequest         = 1251
-	cbSessionFailed          = 1252
+	cbLobbyEnter     = 504
+	cbLobbyCreated   = 513
+	cbSessionRequest = 1251
+	cbSessionFailed  = 1252
 
 	lobbyFriendsOnly = 1
 	sendReliable     = 8 | 32 // k_nSteamNetworkingSend_Reliable | AutoRestartBrokenSession
@@ -357,8 +356,6 @@ func (s *steamAPI) events(peers []uint64, hosting bool) []steamEvent {
 			l := *(*uint64)(unsafe.Pointer(p))
 			resp := *(*uint32)(unsafe.Pointer(p + 16))
 			out = append(out, steamEvent{kind: evLobbyEntered, lobby: l, ok: resp == 1})
-		case cbGameLobbyJoinRequested:
-			out = append(out, steamEvent{kind: evLobbyInvite, lobby: *(*uint64)(unsafe.Pointer(p))})
 		case cbSessionRequest:
 			from := uint64(s.call("SteamAPI_SteamNetworkingIdentity_GetSteamID64", p))
 			ok := hosting

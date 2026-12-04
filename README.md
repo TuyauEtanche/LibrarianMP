@@ -25,12 +25,11 @@ If an experimental UE4SS build (one that supports Unreal Engine 5.5) is already 
 Load a level and your library is open to others: no key to press. Steam friends and players on the
 same relay can join it.
 
-To join a friend instead, load a level and press **Ctrl+F3**: it joins the friend whose Steam invite
-you accepted, else a friend's game on Steam, else an open game on the relay (one without a lobby
-password). If players are already in your library, or you are in someone else's game, the first
-press says so and a second press within 10 s goes ahead. Accepting a friend's invite in the Steam
-overlay joins at once when nobody would be disconnected. (The Lobby Browser and in-game menus
-replace the key in a later version.)
+To join a friend instead, load a level and press **Ctrl+F3**: it joins a friend's game on Steam,
+else an open game on the relay (one without a lobby password). If players are already in your
+library, or you are in someone else's game, the first press says so and a second press within 10 s
+goes ahead. Steam invites and Steam's "Join game" don't work: join from inside the game. (The Lobby
+Browser and in-game menus replace the key in a later version.)
 
 Joining loads the host's library: the host's game saves first, your own saves are backed up to
 `Mods/LibrarianMP/save-backups/` and are never changed, and whatever happened while you loaded is
@@ -63,7 +62,7 @@ You never have to edit this file; the friend package comes set up. Settings that
 | `route` | how you connect: `auto` (default: Steam first, relay if Steam is not up within 5 s, and back if it fails), `steam` (prefer Steam: goes back to it after it has worked for 30 s without a break), `relay` (relay only) |
 | `allow_relay` | host: let players connect through the relay (default `true`) |
 | `max_players`, `lobby_name` | the lobby you host: size (2 to 8, default 4), name (default "\<name>'s Library") |
-| `who_can_join` | who can join your library: `anyone` on the relay (default), `password` (players give `lobby_password`), `friends` (Steam friends and invites only, not listed on the relay) |
+| `who_can_join` | who can join your library: `anyone` on the relay (default), `password` (players give `lobby_password`), `friends` (Steam friends only, not listed on the relay) |
 | `lobby_password` | the password asked when `who_can_join` is `password` |
 | `hosting` | `true` (default): your library is open to others when a level loads; `false`: play alone (Ctrl+F3 still joins) |
 | `auto_update` | `true` (default): look for a newer release and offer it; `false`: off; `"test"`: development builds (see below) |

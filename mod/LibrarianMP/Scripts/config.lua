@@ -35,7 +35,7 @@ DEFAULTS = {
     max_players = 4,         -- host: players in the session, 2 to 8
     lobby_name = "",         -- host: the name in the relay's lobby list ("" = "<name>'s Library")
     who_can_join = "anyone", -- host: "anyone" on the relay, "password" (lobby_password), or "friends"
-                             -- (Steam friends and invites only, not listed on the relay)
+                             -- (Steam friends only, not listed on the relay)
     lobby_password = "",     -- host: the password asked when who_can_join is "password"
     save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
     coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into

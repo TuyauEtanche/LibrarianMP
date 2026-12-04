@@ -89,7 +89,8 @@ Things learned the hard way:
   `SteamUser_v021`, `SteamFriends_v017`, `SteamMatchmaking_v009`, `SteamNetworkingMessages_SteamAPI_v002`).
 - The bridge runs `runRoom` (room.go): every game hosts its own session (the hub) when its level
   loads (`hosting` on) and becomes a client only on the player's `net_join` (Ctrl+F3, later the
-  Lobby Browser) or a Steam invite; leaving or losing that game (`endSession`) hosts again. There is
+  Lobby Browser); leaving or losing that game (`endSession`) hosts again. Steam invites and the
+  friends list's "Join game" are not handled (dropped in 0.3.60): don't add them back. There is
   no automatic join-or-host search any more: never add one back. Players join through the relay's
   lobby list (`join_req`, brokered by the host: `join_ask`/`join_ans`/`join_peer`) or, as Steam
   friends, through the Steam lobby. Host options: `who_can_join` (`friends` = no relay lobby,

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.60
+Mod 0.3.60, bridge DLL 0.9.2 (the relay is unchanged at 0.3.0). Everyone in a session must update:
+a game refuses to join a host whose bridge version differs.
+- Removed Steam invites: they caused more trouble than they were worth.
+  - The bridge no longer listens for Steam's "join this lobby" request (an accepted invite or the
+    friends list's "Join game"). Inside the game it never arrived anyway: the DLL can't receive
+    Steam callbacks without taking the game's own.
+  - Ctrl+F3 no longer looks for a pending invite first. It joins a friend's game on Steam, else an
+    open game on the relay, as before. The "a friend invited you" notice and its Ctrl+F3
+    confirmation are gone.
+  - Plan: the Steam invites step (8), the invite prompt, the Invite friends button and the Do Not
+    Disturb setting are dropped. The Lobby Browser will list friends' Steam games too, so
+    friends-only games can still be joined.
+- Steam friends still find each other's game through its friends-only Steam lobby, and the Steam
+  route is unchanged.
+
 ## 0.3.59
 Mod 0.3.59 (bridge DLL unchanged at 0.9.1, relay at 0.3.0). Third step of relying on the game's own
 code.
