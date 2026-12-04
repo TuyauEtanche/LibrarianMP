@@ -16,3 +16,7 @@ mod/LibrarianMP/models/*
 !mod/LibrarianMP/models/placeholder.png
 *.dll
 !package/ue4ss/*.dll
+
+# go build output in bridge/
+bridge/bridge
+bridge/bridge.exe
