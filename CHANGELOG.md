@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.65
+Mod 0.3.65, bridge DLL 0.9.4 (relay unchanged at 0.3.0). Plan step 5: the UI pak, the foundation
+of every menu to come, and a first status panel.
+- The UI pak (`ui/`, built in the Unreal editor: `ui/BUILDING.md`) ships with the mod: a ModActor and
+  nine generic widgets (panel, row, text, button, field, checkbox, progress bar, image, blurred
+  backdrop) that the Lua builds screens from (`docs/ui-kit.md`). BPModLoaderMod spawns the
+  ModActor in every world, the title screen included; without BPModLoaderMod the mod spawns it.
+  Its tick (`LMP_Tick`, also while paused) drives the menus where there is no character tick.
+- The mod checks the pak's version and leaves the menus off, with a message, if it doesn't match.
+- Status panel at the bottom-left during a session: a coloured dot and words ("Hosting - 2 players",
+  "In Ada's library - 3 players", "Connecting...", "Not connected"). When the state gets worse it
+  shows why for 5 s. It never takes the mouse or the keyboard. Config `status_panel` (default on).
+  Separate Steam and relay lights come once the bridge reports each route.
+- English and French text for the mod's own words (`language`: `en` or `fr`), in one table.
+- Installing: the install zip puts the pak in `Librarian/Content/Paks/LogicMods`. The updater's zip
+  carries it in `Mods/LibrarianMP/ui`: the mod copies it into LogicMods at start when there is none
+  (menus from the next start), and the restart after an update replaces it once the game has
+  closed (the game keeps a loaded pak locked). The uninstaller removes it.
+- Tests: the simulated games now have a fake ModActor: both build the status panel once (five
+  widgets) and show the session in words; a Go test checks the restart helper copies the pak
+  between the game closing and starting again.
+
 ## 0.3.64
 Mod 0.3.64, bridge DLL 0.9.3 (relay unchanged at 0.3.0). More help finding out why a game lagged,
 building on 0.3.63's slow-frame logger.

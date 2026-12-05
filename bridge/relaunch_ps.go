@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"unicode/utf16"
 )
@@ -51,12 +52,34 @@ func relaunchTarget(appID, exe string, hasAppIDFile bool, getenv func(string) st
 	return "steam://rungameid/" + appID
 }
 
+// uiPakNames are the UI pak's files (ui/pak, docs/ui-kit.md).
+var uiPakNames = []string{"LibrarianMP.pak", "LibrarianMP.utoc", "LibrarianMP.ucas"}
+
+// uiCopy is the helper's step that installs the UI pak once the game has closed: the game mounts
+// paks only at start and keeps them locked, so an update's new pak (Mods/LibrarianMP/ui) can only
+// replace the one in Content/Paks/LogicMods between two runs. "" when there is nothing to copy.
+func uiCopy(src, dst string) string {
+	if src == "" || dst == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("if (Test-Path -LiteralPath " + psQuote(filepath.Join(src, uiPakNames[0])) + ") { ")
+	b.WriteString("New-Item -ItemType Directory -Force -Path " + psQuote(dst) + " | Out-Null; ")
+	for _, n := range uiPakNames {
+		b.WriteString("Copy-Item -LiteralPath " + psQuote(filepath.Join(src, n)) + " -Destination " +
+			psQuote(filepath.Join(dst, n)) + " -Force -ErrorAction SilentlyContinue; ")
+	}
+	b.WriteString("}; ")
+	return b.String()
+}
+
 // relaunchScripts returns the helper's script and the launcher's script that creates it via WMI.
-func relaunchScripts(pid int, target string) (helper, launcher string) {
+// ui is uiCopy's step ("" for none), run after the game has closed and before it starts again.
+func relaunchScripts(pid int, target, ui string) (helper, launcher string) {
 	helper = fmt.Sprintf(
 		"Wait-Process -Id %d -Timeout 60 -ErrorAction SilentlyContinue; "+
 			"if (Get-Process -Id %d -ErrorAction SilentlyContinue) { exit 1 }; "+
-			"Start-Sleep -Seconds 4; Start-Process %s%s", pid, pid, workDir(target), psQuote(target))
+			"%sStart-Sleep -Seconds 4; Start-Process %s%s", pid, pid, ui, workDir(target), psQuote(target))
 	cmdline := "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + encodePS(helper)
 	launcher = "$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0}; " +
 		"$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=" +

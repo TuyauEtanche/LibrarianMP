@@ -17,6 +17,10 @@ if errorlevel 2 exit /b 0
 
 taskkill /f /im "LibrarianMP-Bridge-*" >nul 2>&1
 rmdir /s /q "%WIN64%\Mods\LibrarianMP" 2>nul
+rem The UI pak; LogicMods itself only if nothing else is in it (other Blueprint mods).
+set "LOGIC=%~dp0Librarian\Content\Paks\LogicMods"
+del /q "%LOGIC%\LibrarianMP.pak" "%LOGIC%\LibrarianMP.utoc" "%LOGIC%\LibrarianMP.ucas" 2>nul
+rmdir "%LOGIC%" 2>nul
 
 rem UE4SS (the mod loader) is removed only if nothing else uses it. A UE4SS that came from
 rem somewhere else has a Mods\mods.txt or other mods; this package ships neither.

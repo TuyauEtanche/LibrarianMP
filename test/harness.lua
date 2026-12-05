@@ -376,6 +376,34 @@ do
         return real_print(...)
     end
 end
+-- The UI pak (docs/ui-kit.md): a fake ModActor whose LMP_Create makes fake widgets, and the custom
+-- events the mod listens to, fired as the real ModActor does (LMP_Ready once, LMP_Tick every frame).
+local custom = {}
+function RegisterCustomEvent(name, fn) custom[name] = fn end
+function LoadAsset(path) return nil end
+local ui_made = 0
+local function fake_widget(kind)
+    local w = obj("WBP_" .. kind, { vis = 0 })
+    w.Label = { SetText = function(self, t) self.text = t end, SetAutoWrapText = function() end }
+    w.Box = { kids = {}, AddChild = function(self, c) self.kids[#self.kids + 1] = c end }
+    w.Img = { SetColorAndOpacity = function(self, c) self.color = c end }
+    w.SetVisibility = function(self, v) self.vis = v end
+    w.AddToViewport = function(self) self.in_viewport = true end
+    w.SetAnchorsInViewport = function() end
+    w.SetAlignmentInViewport = function() end
+    w.SetPositionInViewport = function() end
+    return w
+end
+local mod_actor = obj("ModActor_C /Game/Maps/L_Library.L_Library:PersistentLevel.ModActor_C_1", {
+    PakVersion = 1,
+    GetAddress = function() return 4096 end,
+    LMP_Create = function(self, kind, uid, out)
+        ui_made = ui_made + 1
+        local w = fake_widget(kind); w.Uid = uid
+        return w
+    end,
+})
+local function ctx(v) return { get = function() return v end } end
 local warned = {}
 setmetatable(_G, { __index = function(_, k)
     if not warned[k] then warned[k] = true; print("[harness] WARNING: undefined global read: " .. tostring(k)) end
@@ -384,6 +412,15 @@ dofile(scripts .. "/main.lua")
 hooks["/Script/Engine.PlayerController:ClientRestart"]()
 local tickfn = hooks["/Game/Librarian/Blueprints/Character/BP_LibrarianCharacter.BP_LibrarianCharacter_C:ReceiveTick"]
 assert(tickfn, "tick not hooked")
+assert(custom.LMP_Ready and custom.LMP_Tick and custom.LMP_Event, "UI events not registered")
+custom.LMP_Ready(ctx(mod_actor))
+do
+    local char_tick = tickfn
+    tickfn = function(self_, dt_)
+        char_tick(self_, dt_)
+        custom.LMP_Tick(ctx(mod_actor), ctx(1 / 30))
+    end
+end
 
 local function lerp(a, b, t) return a + (b - a) * t end
 -- Real-time pacing through the bridge DLL (LMP_TEST_LIB): os.clock counts this process's CPU
@@ -764,4 +801,8 @@ do
     print(("[harness %s] save sync: coop=%s size=%d slot=%s backup=%s opened=%s next=%s"):format(role, coop:sub(1, 7), #coop,
         rd(SAVES .. "/Map01/Save30/SlotData.sav"), own, table.concat(opened, ","), tostring(gi.NextLoadSlotInfo.SlotNum)))
 end
-
+do
+    local P = LMP_ENV and LMP_ENV.UI and LMP_ENV.UI.panel
+    print(("[harness %s] status panel: %s | widgets=%d shown=%s"):format(role,
+        tostring(P and P.line.Label.text), ui_made, tostring(P and P.shown)))
+end

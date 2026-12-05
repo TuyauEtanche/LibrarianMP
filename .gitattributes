@@ -1,0 +1,5 @@
+# The UI pak's Unreal project (ui/): binary, never merged or diffed as text. Plain git, not LFS:
+# the assets are small (about 0.5 MB) and Claude's sessions can't upload to GitHub's LFS storage.
+ui/**/*.uasset binary
+ui/**/*.umap binary
+ui/pak/* binary
