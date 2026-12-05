@@ -144,7 +144,7 @@ function ui_add(parent, child)
     pcall(function() parent.Box:AddChild(child) end)
 end
 
--- ------------------------------------------------------------------ status panel (bottom-left)
+-- ------------------------------------------------------------------ status panel (bottom-right)
 -- One line, collapsed: a coloured dot, then the state and the player count in words (never colour
 -- alone). It opens (detail line) for 5 s when the state gets worse, then collapses again. It never
 -- takes the mouse or focus (hit-test invisible).
@@ -188,11 +188,12 @@ function status_build()
     pcall(function()
         p:AddToViewport(50)
         -- SetPositionInViewport resets the anchors to the top-left corner, so it goes first; the
-        -- anchors and alignment then make the position relative to the bottom-left (0.3.66: set
-        -- last, it put the panel above the top of the screen).
-        p:SetPositionInViewport({ X = 24, Y = -24 }, false)
-        p:SetAnchorsInViewport({ Minimum = { X = 0, Y = 1 }, Maximum = { X = 0, Y = 1 } })
-        p:SetAlignmentInViewport({ X = 0, Y = 1 })
+        -- anchors and alignment then make the position relative to the bottom-right (0.3.66: set
+        -- last, it put the panel above the top of the screen). Bottom-right, raised above the
+        -- game's books-held counter (0.3.68: bottom-left covered the spell icons).
+        p:SetPositionInViewport({ X = -24, Y = -180 }, false)
+        p:SetAnchorsInViewport({ Minimum = { X = 1, Y = 1 }, Maximum = { X = 1, Y = 1 } })
+        p:SetAlignmentInViewport({ X = 1, Y = 1 })
     end)
     ui_vis(p, VIS.hit_test_invisible)
     ui_vis(detail, VIS.collapsed)

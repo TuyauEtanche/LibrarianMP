@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.68
+Mod 0.3.68 (bridge DLL unchanged at 0.10.0, relay unchanged at 0.4.0, UI pak unchanged).
+- The status panel moves to the bottom-right, above the books-held counter. At the bottom-left it
+  covered the spell icons.
+
 ## 0.3.67
 Mod 0.3.67, bridge DLL 0.10.0, relay 0.4.0 (protocol 3). Steam networking is gone: every session goes
 through the relay.

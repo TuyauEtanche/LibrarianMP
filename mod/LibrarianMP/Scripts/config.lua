@@ -30,7 +30,7 @@ DEFAULTS = {
     lobby_password = "",     -- host: the password asked when who_can_join is "password"
     save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
     coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into
-    status_panel = true,     -- the status panel at the bottom-left in a session (needs the UI pak)
+    status_panel = true,     -- the status panel at the bottom-right in a session (needs the UI pak)
     language = "en",         -- the mod's own text: "en" or "fr"
 }
 -- config.json format. Version 2 (mod 0.3.45): the network starts when a level loads, the bridge is

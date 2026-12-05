@@ -59,9 +59,9 @@ A session is hosted on purpose, from **Multiplayer → Create** (see Multiplayer
 - **Leaving your own session to join another** asks first: "End your session? N players will be disconnected."
 - **The host's save is the shared world.** Clients play in a copy of it (see Joining).
 
-## Status panel (bottom-left)
+## Status panel (bottom-right)
 
-A small window at the bottom-left of the screen shows whether this game can be reached through the relay, and warns early when something will go wrong. Everyone sees it in a loaded level; the host gets extra controls.
+A small window at the bottom-right of the screen, above the books-held counter, shows whether this game can be reached through the relay, and warns early when something will go wrong. Everyone sees it in a loaded level; the host gets extra controls.
 
 - **Collapsed by default:** the relay's status light with its label and the player count. Expands on click, hover or a controller button, and collapses again after 5 s.
 - **Opens by itself** only when a status gets worse, then collapses again.

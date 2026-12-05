@@ -67,7 +67,7 @@ You never have to edit this file; the friend package comes set up. Settings that
 | `save_sync` | a joiner loads the host's save (own saves backed up first); default `true` |
 | `coop_slot` | the save slot the host's save goes into on a joiner's PC (default 30) |
 | `model`, `others_model`, `player_models`, `models` | how players look (see below) |
-| `status_panel` | the status panel at the bottom-left during a session (default `true`) |
+| `status_panel` | the status panel at the bottom-right during a session (default `true`) |
 | `language` | the mod's own text: `en` (default) or `fr` |
 | `interp_delay` | seconds other players and falling books are shown behind, so they move smoothly (default `0.15`) |
 | `config_version` | the file's format; the mod updates old files by itself and keeps a copy (`config.before-<version>.json`) |
