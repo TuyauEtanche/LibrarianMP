@@ -107,8 +107,9 @@ and `dwmapi.dll` is UE4SS, the mod loader.
 
 ## For developers
 
-The plan for the project is [docs/PLAN.md](docs/PLAN.md); [CLAUDE.md](CLAUDE.md) has the rules learned
-the hard way.
+The plan for the project is [docs/PLAN.md](docs/PLAN.md); [CLAUDE.md](CLAUDE.md) has the rules that apply to all
+work, and the skills in [.claude/skills](.claude/skills) hold the rules learned the hard way for each area
+(Lua mod, UI, bridge, relay, tests, shipping).
 
 ### How it fits together
 

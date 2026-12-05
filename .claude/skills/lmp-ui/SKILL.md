@@ -1,0 +1,22 @@
+---
+name: lmp-ui
+description: Rules for LibrarianMP's UI pak and the Lua screens built on it (ui/, ui.lua, docs/ui-kit.md): LMP_Tick and LMP_Event, the nine generic widgets, PakVersion, how a new pak reaches LogicMods. Use for any menu, panel or other UI work.
+---
+
+# LibrarianMP UI pak
+
+Widget details are in docs/ui-kit.md (read only the widgets you use); building the pak is ui/BUILDING.md (TuyauEtanche only). Lua mod rules are in the lmp-lua-mod skill.
+
+## Rules
+- The pak's ModActor calls empty custom events that ui.lua catches with `RegisterCustomEvent`:
+  `LMP_Ready`, `LMP_Tick` (every frame, title screen and pause included: the tick for menus) and
+  `LMP_Event(Uid, Event, Value)`. They run on the game thread. Use one ModActor per world
+  (BPModLoaderMod spawns two on the title screen); `ui_watch` spawns it when BPModLoaderMod is absent.
+- Build screens in Lua from the nine generic widgets (`ui_create(kind, on)`), never with new
+  Blueprint logic. A pak change that Lua depends on bumps `PakVersion` and `PAK_VERSION` together
+  (ui/BUILDING.md); the pak is rebuilt by TuyauEtanche only.
+- A mounted pak is locked: the updater's new pak (Mods/LibrarianMP/ui) reaches Content/Paks/LogicMods
+  through the restart helpers (relaunch_ps.go `uiCopy`, `FB_RESTART`), or at start when none is there.
+- Anything the UI does per frame must be cheap and change widgets only when its text changes
+  (`status_tick` compares a signature); a failed build retries after 5 s, never every frame.
+
