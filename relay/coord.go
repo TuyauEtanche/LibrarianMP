@@ -1,19 +1,22 @@
 package main
 
-// The coordinator protocol (hello with "proto":2). The relay keeps a registry of lobbies that
-// hosts open, lists the ones accepting players, brokers joins and, for players on the relay
-// route, forwards traffic between a lobby's host and its clients (a star around the host). It
-// keeps no game state: the host is the source of truth.
+// The coordinator protocol (hello with "proto":3). The relay keeps a registry of lobbies that
+// hosts open, lists the ones accepting players, brokers joins and forwards game traffic between a
+// lobby's host and its clients (a star around the host). It keeps no game state: the host is the
+// source of truth.
+//
+// "pid" is the player's id, chosen by its bridge for the run (a random number): it names a player
+// across relay connections, so a player can find its host's lobby again after the relay restarted.
 //
 // Every line is JSON. Client -> relay:
 //
-//	{"t":"hello","proto":2,"pass":..,"name":..,"ver":<mod>,"net":<bridge>,"build":<game build>,"steam":<id>}
+//	{"t":"hello","proto":3,"pass":..,"name":..,"ver":<mod>,"net":<bridge>,"build":<game build>,"pid":<id>}
 //	{"t":"list","sub":true}                      lobbies now (and on every change while sub is set)
 //	{"t":"lobby_open","name":..,"host":..,"players":1,"max":4,"locked":false,"accepting":true}
 //	{"t":"lobby_update", any of name/players/max/locked/accepting}   (also counts as a heartbeat)
 //	{"t":"lobby_beat"}                           heartbeat, every 10 s; 3 missed drops the lobby
 //	{"t":"lobby_close"}
-//	{"t":"join_req","lobby":id,"pass":<lobby password>,"steam":..,"name":..}
+//	{"t":"join_req","lobby":id,"pass":<lobby password>,"pid":..,"name":..}
 //	{"t":"join_ans","req":N,"ok":true|false,"reason":"full|banned|password|closed"}   (host only)
 //	{"t":"tun","to":<peer id>,"d":<any JSON>}    through the relay (host -> a member, member -> host)
 //	{"t":"kick","id":<peer id>}                  host only
@@ -22,7 +25,7 @@ package main
 // Relay -> client:
 //
 //	welcome, lobbies, lobby_opened, lobby_closed, join_ask (to the host), join_result,
-//	join_peer (to the host: who joined, with the Steam token), member_left, kicked, tun, error.
+//	join_peer (to the host: who joined, with the one-time token), member_left, kicked, tun, error.
 
 import (
 	"bufio"
@@ -36,7 +39,7 @@ import (
 
 type peer struct {
 	id              int
-	name, steam     string
+	name, pid       string
 	ver, net, build string
 	out             chan []byte
 	sub             bool
@@ -62,7 +65,7 @@ type pendingJoin struct {
 	req    int
 	client *peer
 	lobby  *lobby
-	steam  string
+	pid    string
 	name   string
 	timer  *time.Timer
 }
@@ -78,7 +81,7 @@ type inMsg struct {
 	Locked    *bool
 	Accepting *bool
 	Pass      string
-	Steam     string
+	PID       string
 	Req       int
 	OK        bool
 	Reason    string
@@ -111,14 +114,14 @@ func (p *peer) fail(code, msg string) {
 func (s *server) handlePeer(conn net.Conn, sc *bufio.Scanner, h helloMsg, remote string) {
 	s.mu.Lock()
 	s.nextID++
-	p := &peer{id: s.nextID, name: h.Name, steam: clip(h.Steam, 24), ver: clip(h.Ver, 24), net: clip(h.Net, 24),
+	p := &peer{id: s.nextID, name: h.Name, pid: clip(h.PID, 24), ver: clip(h.Ver, 24), net: clip(h.Net, 24),
 		build: clip(h.Build, 24), out: make(chan []byte, s.cfg.SendBuffer), ip: hostOf(conn.RemoteAddr())}
 	s.peers[p.id] = p
 	s.mu.Unlock()
 	done := startWriter(conn, p.out)
 
 	p.send(map[string]any{"t": "welcome", "id": p.id, "relay": Version, "proto": RelayProto,
-		"name": s.cfg.Name, "motd": s.cfg.MOTD, "forward": s.cfg.Forward,
+		"name": s.cfg.Name, "motd": s.cfg.MOTD,
 		"max_players": s.cfg.MaxPlayers, "heartbeat": s.cfg.BeatEvery.Seconds()})
 	s.logf("%s: #%d %q connected (mod %s, net %s, build %s)", p.ip, p.id, p.name, p.ver, p.net, p.build)
 
@@ -298,7 +301,7 @@ func (s *server) listFor(p *peer) []map[string]any {
 	for _, l := range ls {
 		reason := compat(p, l)
 		out = append(out, map[string]any{
-			"id": l.id, "name": l.name, "host": l.host, "host_steam": l.hostPeer.steam, "players": l.players, "max": l.max,
+			"id": l.id, "name": l.name, "host": l.host, "host_pid": l.hostPeer.pid, "players": l.players, "max": l.max,
 			"locked": l.locked, "full": l.players >= l.max, "ver": l.hostPeer.ver,
 			"net": l.hostPeer.net, "build": l.hostPeer.build,
 			"compatible": reason == "", "reason": reason,
@@ -337,12 +340,12 @@ func (s *server) joinRequest(p *peer, m *inMsg) {
 		fail("full")
 	default:
 		s.nextReq++
-		pj := &pendingJoin{req: s.nextReq, client: p, lobby: l, steam: clip(m.Steam, 24)}
+		pj := &pendingJoin{req: s.nextReq, client: p, lobby: l, pid: clip(m.PID, 24)}
 		if m.Name != nil {
 			pj.name = clip(*m.Name, 32)
 		}
-		if pj.steam == "" {
-			pj.steam = p.steam
+		if pj.pid == "" {
+			pj.pid = p.pid
 		}
 		if pj.name == "" {
 			pj.name = p.name
@@ -357,7 +360,7 @@ func (s *server) joinRequest(p *peer, m *inMsg) {
 		})
 		s.pending[pj.req] = pj
 		l.hostPeer.send(map[string]any{"t": "join_ask", "req": pj.req, "id": p.id, "name": pj.name,
-			"steam": pj.steam, "pass": m.Pass, "ver": p.ver, "net": p.net, "build": p.build})
+			"pid": pj.pid, "pass": m.Pass, "ver": p.ver, "net": p.net, "build": p.build})
 	}
 }
 
@@ -383,16 +386,12 @@ func (s *server) joinAnswer(p *peer, m *inMsg) {
 	l.members[c.id] = c
 	c.member = l
 	c.send(map[string]any{"t": "join_result", "ok": true, "lobby": l.id, "name": l.name, "host_id": p.id,
-		"host_name": l.host, "host_steam": p.steam, "token": tok, "forward": s.cfg.Forward})
-	p.send(map[string]any{"t": "join_peer", "req": pj.req, "id": c.id, "name": pj.name, "steam": pj.steam, "token": tok})
+		"host_name": l.host, "host_pid": p.pid, "token": tok})
+	p.send(map[string]any{"t": "join_peer", "req": pj.req, "id": c.id, "name": pj.name, "pid": pj.pid, "token": tok})
 	s.logf("#%d joined lobby %s through the relay", c.id, l.id)
 }
 
 func (s *server) tunnel(p *peer, m *inMsg) {
-	if !s.cfg.Forward {
-		p.fail("forward_off", "this relay does not carry game traffic; use the Steam route")
-		return
-	}
 	var to *peer
 	if l := p.hosting; l != nil {
 		to = l.members[m.To]

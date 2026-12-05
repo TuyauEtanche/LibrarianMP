@@ -17,16 +17,27 @@ in everyone's game, so it counts toward everyone's progress.
    everything into that folder. Say yes if Windows asks to merge folders.
 3. Start the game from Steam as usual.
 
-If UE4SS 3.0.1 is already installed, `LibrarianMP-<version>-Mod.zip` goes into
+If an experimental UE4SS build (one that supports Unreal Engine 5.5) is already installed, `LibrarianMP-<version>-Mod.zip` goes into
 `Librarian/Binaries/Win64` instead.
 
 ### Playing together
 
-Load a level and the mod connects by itself: no key to press. Steam friends and players on the
-same relay end up in one session. The player who joins later gets the host's library: their own
-saves are backed up to `Mods/LibrarianMP/save-backups/` first and are never changed.
+Load a level and your library is open to others: no key to press. Players on the same relay can
+join it. Every session goes through a relay server (`relay/`): without one, nobody can join.
 
-To play alone with the mod installed, set `"hosting": false` in `config.json`.
+To join a friend instead, load a level and press **Ctrl+F3**: it joins an open game on the relay
+(one without a lobby password). If players are already in your library, or you are in someone
+else's game, the first press says so and a second press within 10 s goes ahead. Join from inside
+the game: Steam invites and Steam's "Join game" don't work. (The Lobby Browser and in-game menus
+replace the key in a later version.)
+
+Joining loads the host's library: the host's game saves first, your own saves are backed up to
+`Mods/LibrarianMP/save-backups/` and are never changed, and whatever happened while you loaded is
+brought in afterwards. The others see you once you are in. If the game you joined ends, your
+library is open to others again.
+
+To play alone with the mod installed, set `"hosting": false` in `config.json` (Ctrl+F3 still joins a
+game).
 
 ### Updates
 
@@ -37,7 +48,7 @@ the key in a later version.)
 ### Uninstall
 
 Close the game and double-click `Uninstall LibrarianMP.bat` in the game folder. It removes only
-LibrarianMP's files (and the UE4SS loader if no other UE4SS mod uses it). Your saves are never touched.
+LibrarianMP's files, its menus in `Librarian/Content/Paks/LogicMods` included (and the UE4SS loader if no other UE4SS mod uses it). Your saves are never touched.
 
 ### Settings (`Librarian/Binaries/Win64/Mods/LibrarianMP/config.json`)
 
@@ -45,19 +56,19 @@ You never have to edit this file; the friend package comes set up. Settings that
 
 | key | meaning |
 |---|---|
-| `name` | your name tag; empty = Steam name |
+| `name` | your name tag; empty = your Windows user name |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
 | `password` | relay password |
-| `route` | how you connect: `auto` (default: Steam first, relay if Steam is not up within 5 s, and back if it fails), `steam` (prefer Steam: goes back to it after it has worked for 30 s without a break), `relay` (relay only) |
-| `allow_relay` | host: let players connect through the relay (default `true`) |
-| `max_players`, `lobby_name`, `lobby_password` | the lobby you host: size (default 4), name, optional password |
-| `hosting` | `true` (default): connect when a level loads; `false`: play alone |
+| `max_players`, `lobby_name` | the lobby you host: size (2 to 8, default 4), name (default "\<name>'s Library") |
+| `who_can_join` | who can join your library: `anyone` on the relay (default) or `password` (players give `lobby_password`) |
+| `lobby_password` | the password asked when `who_can_join` is `password` |
+| `hosting` | `true` (default): your library is open to others when a level loads; `false`: play alone (Ctrl+F3 still joins) |
 | `auto_update` | `true` (default): look for a newer release and offer it; `false`: off; `"test"`: development builds (see below) |
 | `save_sync` | a joiner loads the host's save (own saves backed up first); default `true` |
 | `coop_slot` | the save slot the host's save goes into on a joiner's PC (default 30) |
-| `live_drops` | show a dropped or thrown book falling on the other players' screens (default `true`) |
-| `landing` | another player's thrown book: `snap` (default) ends exactly where it rests for the thrower; `physics` leaves it where your own physics settled it |
 | `model`, `others_model`, `player_models`, `models` | how players look (see below) |
+| `status_panel` | the status panel at the bottom-right during a session (default `true`) |
+| `language` | the mod's own text: `en` (default) or `fr` |
 | `interp_delay` | seconds other players and falling books are shown behind, so they move smoothly (default `0.15`) |
 | `config_version` | the file's format; the mod updates old files by itself and keeps a copy (`config.before-<version>.json`) |
 
@@ -86,24 +97,27 @@ needs the picture in their own `models` folder to see it.
 ### Something wrong?
 
 Logs: `Librarian/Binaries/Win64/UE4SS.log` (`[LibrarianMP]` lines) and
-`Mods/LibrarianMP/ipc/bridge.log`. If Windows Defender or Smart App Control asks about
+`Mods/LibrarianMP/ipc/bridge.log`. Easiest: press **Ctrl+F12** in game to save a bug report, then
+send the newest zip in `Mods/LibrarianMP/reports/` (logs, versions and settings, passwords
+removed; nothing is uploaded). The mod also saves one by itself when the game lags for 10 s or more. If Windows Defender or Smart App Control asks about
 `LibrarianMP-Net-<version>.dll` or `dwmapi.dll`, allow it: the DLL is the mod's network connection
 and `dwmapi.dll` is UE4SS, the mod loader.
 
 ## For developers
 
-The plan for the project is [docs/PLAN.md](docs/PLAN.md); [CLAUDE.md](CLAUDE.md) has the rules learned
-the hard way.
+The plan for the project is [docs/PLAN.md](docs/PLAN.md); [CLAUDE.md](CLAUDE.md) has the rules that apply to all
+work, and the skills in [.claude/skills](.claude/skills) hold the rules learned the hard way for each area
+(Lua mod, UI, bridge, relay, tests, shipping).
 
 ### How it fits together
 
 ```
-game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge DLL (in the game)  <-- Steam / relay -->  other players
+game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge DLL (in the game)  <-- relay -->  other players
 ```
 
 - **mod/LibrarianMP/Scripts**: the Lua mod. `main.lua` holds the versions and loads the modules into
   one shared environment: `core` (state, helpers), `config` (defaults, migration), `ui` (on-screen
-  messages), `net` (bridge, messages), `avatars`, `books`, `debug` (traces and dumps, `dev_mode`
+  messages, the UI pak bridge, the status panel), `net` (bridge, messages), `avatars`, `books`, `debug` (traces and dumps, `dev_mode`
   only), `savegame` (save sync in the game; file handling in `savesync.lua`), `updater` and `game`
   (the character tick, hooks, keys, start-up). All game-object work happens in the character tick,
   on the game thread.
@@ -111,12 +125,14 @@ game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge DLL (in the 
   loads with `package.loadlib`; it runs as goroutines inside the game (`dll.go`, `lmpnet.c`). UE4SS
   exports no Lua API, so it links its own Lua 5.4.7 (`third_party/`). The mod and the bridge talk
   through append-only JSON-lines files. Every player link is sequenced (`link.go`): messages are numbered and
-  acknowledged, so the link can move between Steam and the relay without losing any. Steam goes through the game's own `steam_api64.dll`
-  (`ISteamNetworkingMessages`, friends-only lobby); Steam friends and relay players share one
-  session whose host runs the hub (`room.go`, `hub.go`). `update.go` is the updater,
+  acknowledged, so nothing is lost when the relay drops lines or restarts. Players meet in the
+  relay's lobby list and play in one session whose host runs the hub (`room.go`, `hub.go`). `update.go` is the updater,
   `relaunch_windows.go` restarts the game after an update.
 - **relay/**: the relay: a lobby coordinator (registry, list, join brokering, forwarding, health
   endpoint), with Docker files; its image is published to GitHub Container Registry.
+- **ui/**: the UI pak: its Unreal project (`ui/Librarian`, Blueprint only) and the built pak
+  (`ui/pak`, copied into every release). The pak holds a ModActor and nine generic widgets that
+  the Lua builds screens from (`docs/ui-kit.md`); rebuilding it: `ui/BUILDING.md`.
 - **package/**: templates for the install zip (readme, uninstaller, UE4SS settings).
 - **test/**: `harness.lua`, a fake UE4SS and game for running the mod outside the game.
 - **tools/ghost/**: Ghost, a simulated second player that joins a real relay (run `start-relay.bat` for a local one, then `start-ghost.bat`).
@@ -151,9 +167,7 @@ builds refuse a shipped config with it on.
 | Ctrl+F9 | start or stop the book trace `LibrarianMP-trace.log`; `"trace": true` or an empty `Mods/LibrarianMP/trace-on.txt` traces from the start |
 | Ctrl+F10 | mark the moment in the trace |
 
-Dev-only settings (ignored, and dropped from old files, without `dev_mode`): `mode` (`"relay"`
-skips Steam), `steam_host` (`auto`, `host`, `join`), `host_after` (seconds to look for a session
-before hosting), `trace`. Other debugging settings: `log_messages` (log every network message) and
+Dev-only settings (ignored without `dev_mode`): `trace`. Other debugging settings: `log_messages` (log every network message) and
 `net_lib` (load the bridge from another path, used by the tests).
 
 ### Releases

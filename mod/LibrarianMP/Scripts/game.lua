@@ -23,17 +23,20 @@ function tick(pawn, dt)
         log("world: " .. S.map)
     end
 
+    perf_mark("start")
     update_poll(S.clock, pawn)
     if S.want_update then S.want_update = false; update_key(pawn) end
 
     -- Network in.
-    -- The network starts by itself in the first level (hosting on); Ctrl+F5 (dev_mode) restarts it.
+    -- The network starts by itself in the first level and hosts this library (hosting on);
+    -- Ctrl+F3 joins someone else's game; Ctrl+F5 (dev_mode) restarts the network.
     if not S.started and not S.auto_tried and cfg.hosting ~= false then
         S.auto_tried = true
-        log("level loaded: connecting")
+        log("level loaded: connecting, hosting this library")
         connect_now()
         if not S.started then notify_net("could not start the network (see UE4SS.log)") end
     end
+    if S.want_join then S.want_join = false; join_game(nil) end
     if S.want_connect then
         S.want_connect = false
         notify_net(S.started and "reconnecting..." or "connecting to the other players...")
@@ -44,7 +47,11 @@ function tick(pawn, dt)
         connect_now()
         if not S.started then notify_net("could not start the network (see UE4SS.log)") end
     end
-    for _, m in ipairs(S.started and ipc.poll() or {}) do
+    perf_mark("update")
+    local inbox = S.started and ipc.poll() or {}
+    perf_count_in(#inbox)
+    perf_mark("net read")
+    for _, m in ipairs(inbox) do
         local ok, err = pcall(handle, pawn, m)
         if not ok then log("message error: " .. tostring(err)) end
     end
@@ -53,8 +60,9 @@ function tick(pawn, dt)
         for _, m in ipairs(p) do pcall(apply_book, pawn, m) end
     end
 
-    -- My pose out.
-    if S.my_id and S.clock - S.last_pose_t >= 1 / (cfg.pose_hz or 15) then
+    perf_mark("messages")
+    -- My pose out (a joining player is shown once the host's world has loaded here).
+    if S.my_id and S.joined and S.clock - S.last_pose_t >= 1 / (cfg.pose_hz or 15) then
         S.last_pose_t = S.clock
         local mesh_loc, mesh_rot, act_loc
         pcall(function()
@@ -78,6 +86,7 @@ function tick(pawn, dt)
         end
     end
 
+    perf_mark("my pose")
     -- Avatars.
     local cam_yaw, cam_loc
     pcall(function()
@@ -143,36 +152,39 @@ function tick(pawn, dt)
         end
     end
 
+    perf_mark("avatars")
     -- My books out: the bag 5x per second is plenty; dropped books at pose rate so the fall is smooth.
     S.book_acc = (S.book_acc or 0) + dt
-    if S.my_id and S.book_acc >= 0.2 then
+    if S.my_id and S.joined and S.book_acc >= 0.2 then
         S.book_acc = 0
         local ok, err = pcall(track_my_books, pawn)
         if not ok then log("book tracking error: " .. tostring(err)) end
     end
+    perf_mark("my bag")
     S.drop_acc = (S.drop_acc or 0) + dt
-    if S.my_id and cfg.sync_books and next(S.settling) and S.drop_acc >= 1 / (cfg.pose_hz or 15) then
+    if S.my_id and S.joined and cfg.sync_books and next(S.settling) and S.drop_acc >= 1 / (cfg.pose_hz or 15) then
         S.drop_acc = 0
         local ok, err = pcall(follow_drops)
         if not ok then log("drop tracking error: " .. tostring(err)) end
     end
+    perf_mark("my drops")
     S.carry_acc = (S.carry_acc or 0) + dt
-    if S.my_id and cfg.sync_books and next(S.bag) and S.carry_acc >= 1 / (cfg.pose_hz or 15) then
+    if S.my_id and S.joined and cfg.sync_books and next(S.bag) and S.carry_acc >= 1 / (cfg.pose_hz or 15) then
         S.carry_acc = 0
         local ok, err = pcall(follow_carry, pawn)
         if not ok then log("carry tracking error: " .. tostring(err)) end
     end
+    perf_mark("my carry")
     if next(S.shelve_queue) then pcall(flush_shelves) end
     if next(S.flying) then pcall(move_flying) end
     if next(S.carried) then pcall(move_carried) end
     if next(S.landing) then pcall(land_tick) end
-    if next(S.shelving) then pcall(shelve_tick) end
-    if next(S.glowcheck) then pcall(glow_tick) end
-    if S.clear_at and S.clock >= S.clear_at[1] then
-        table.remove(S.clear_at, 1)
-        if #S.clear_at == 0 then S.clear_at = nil end
-        pcall(clear_highlights, pawn)
-    end
+    if next(S.spelling) and S.clock - (S.spell_t or -1e9) >= 0.5 then S.spell_t = S.clock; pcall(spell_tick, pawn) end
+    perf_mark("others' books")
+    -- The shelf-slot table (books.lua): built once 5 s into a level, then one bookcase re-read every 0.25 s.
+    if not S.slot_of and S.world_t and S.clock - S.world_t > 5 then pcall(slot_index) end
+    if S.slot_of and S.clock - (S.slot_scan_t or -1e9) >= 0.25 then S.slot_scan_t = S.clock; pcall(slot_refresh_tick) end
+    perf_mark("shelf table")
 
     -- The bookcase blueprint loads with the library map; hook it from outside this tick.
     if not shelf_hooked and not shelf_hook_asked and valid(StaticFindObject(CASE_BP)) then
@@ -185,6 +197,7 @@ function tick(pawn, dt)
         ExecuteInGameThread(hook_visible)
     end
 
+    perf_mark("hook setup")
     do
         local ok, err = pcall(save_tick, pawn)
         if not ok then log("save sync error: " .. tostring(err)) end
@@ -194,22 +207,29 @@ function tick(pawn, dt)
         S.save_dumped = true
         pcall(save_dump, pawn)
     end
+    perf_mark("save sync")
     if S.want_status then S.want_status = false; status_report() end
+    if S.want_report then
+        S.want_report = false
+        local where = perf_save_report("manual")
+        notice(where and ("saving a bug report in " .. where) or "could not save a bug report (see UE4SS.log)", 6.0)
+    end
     if trace_f or S.want_trace then pcall(trace_tick, pawn) end
+    perf_mark("trace")
 end
 
 -- ------------------------------------------------------------------ hooks
 hook_shelf = function()
     if shelf_hooked or not valid(StaticFindObject(CASE_BP)) then return end
     local ok, err = pcall(function()
-        RegisterHook(CASE_BP .. ":InsertBook", function(self, BookPlaceIdx, PlacingBook)
+        RegisterHook(CASE_BP .. ":InsertBook", perf_wrap("InsertBook", function(self, BookPlaceIdx, PlacingBook)
             local case, idx, b
             pcall(function() case = self:get() end)
             pcall(function() idx = BookPlaceIdx:get() end)
             pcall(function() b = PlacingBook:get() end)
             local ok2, e2 = pcall(on_insert_book, case, idx, b)
             if not ok2 then log("shelve hook error: " .. tostring(e2)) end
-        end)
+        end))
     end)
     shelf_hooked = ok
     log(ok and "hooked bookcase InsertBook" or ("could not hook InsertBook: " .. tostring(err)))
@@ -221,16 +241,12 @@ end
 -- change, so the per-tick check missed it). This hook runs after the game's call and shows the
 -- book again at once.
 function moved_by_us(name)
-    if S.flying[name] then return true end
-    local sh = S.shelving[name]
-    if sh and sh.anim then return true end
-    for _, c in pairs(S.carried) do if c.name == name then return true end end
-    return false
+    return S.flying[name] ~= nil or S.carried[name] ~= nil
 end
 hook_visible = function()
     if vis_hooked or not valid(StaticFindObject(BOOK_BP)) then return end
     local ok, err = pcall(function()
-        RegisterHook(BOOK_BP .. ":SetActorVisible", function(self, bVisible)
+        RegisterHook(BOOK_BP .. ":SetActorVisible", perf_wrap("SetActorVisible", function(self, bVisible)
             if S.reshowing then return end
             local v; pcall(function() v = bVisible:get() end)
             if v ~= false then return end
@@ -239,38 +255,23 @@ hook_visible = function()
             S.reshowing = true
             pcall(function() b:SetActorVisible(true) end)
             S.reshowing = false
-        end)
+        end))
     end)
     vis_hooked = ok
     log(ok and "hooked book SetActorVisible" or ("could not hook SetActorVisible: " .. tostring(err)))
-    pcall(function()
-        RegisterHook(BOOK_BP .. ":ToBookCase__FinishedFunc", function(self)
-            local b; pcall(function() b = self:get() end)
-            if valid(b) then S.glowed[full_name(b) or ""] = S.clock end
-        end)
-    end)
-    pcall(function()
-        RegisterHook(BOOK_BP .. ":MoveToBookCase", function(self, TargetTransform)
-            local b; pcall(function() b = self:get() end)
-            local sh = valid(b) and S.shelving[full_name(b) or ""]
-            if not sh then return end
-            pcall(function()
-                local tf = TargetTransform:get()
-                local l, q = tf.Translation, tf.Rotation
-                local p, y, r = quat_to_rot({ q.X, q.Y, q.Z, q.W })
-                sh.target = { X = l.X, Y = l.Y, Z = l.Z, P = p, Yw = y, R = r }
-            end)
-        end)
-    end)
     -- A spell (Auto-Shelving) flying one of my books to a shelf.
     pcall(function()
-        RegisterHook(BOOK_BP .. ":MoveToCaseWithSkill", function(self)
-            if S.applying or not S.my_id or not cfg.sync_books then return end
+        RegisterHook(BOOK_BP .. ":MoveToCaseWithSkill", perf_wrap("MoveToCaseWithSkill", function(self, TargetTransform, AttachedActor, BezierPointOffset, IsPop)
+            if S.applying or not S.my_id or not S.joined or not cfg.sync_books then return end
             local b; pcall(function() b = self:get() end)
             if not valid(b) then return end
             local n = full_name(b)
-            if n and (S.bag[n] or S.shelve_queue[n] or (S.pawn and in_my_bag(S.pawn, b))) then pcall(mark_skill, b) end
-        end)
+            if n and (S.bag[n] or S.shelve_queue[n] or (S.pawn and in_my_bag(S.pawn, b))) then
+                pcall(mark_skill, b)
+                local ok, err = pcall(send_spell, b, TargetTransform, AttachedActor, IsPop)
+                if not ok then log("spell sync error: " .. tostring(err)) end
+            end
+        end))
     end)
 end
 
@@ -284,7 +285,9 @@ function hook_tick()
             pcall(function() pawn = self:get() end)
             pcall(function() dt = DeltaSeconds:get() end)
             if not valid(pawn) then S.world_key = nil; return end
+            pcall(perf_frame_start, dt)
             local ok2, e2 = pcall(tick, pawn, (type(dt) == "number" and dt > 0) and dt or 1 / 60)
+            pcall(perf_tick_end)
             if not ok2 then
                 S.tick_errors = (S.tick_errors or 0) + 1
                 if S.tick_errors <= 20 then log("tick error: " .. tostring(e2)) end
@@ -303,6 +306,10 @@ RegisterHook("/Script/Engine.PlayerController:ClientRestart", function()
 end)
 pcall(function()
     RegisterLoadMapPostHook(function()
+        -- A level was (re)loaded: the next tick starts from a new world even if the level and the
+        -- character keep their names (a joiner loading the host's save into the same library).
+        S.level_loads = (S.level_loads or 0) + 1
+        S.world_key = nil
         if tick_hooked then return end
         ExecuteInGameThread(hook_tick)
     end)
@@ -320,6 +327,11 @@ if cfg.dev_mode then
     RegisterKeyBind(Key.F10, { ModifierKey.CONTROL }, function() S.want_mark = true end)
     log("dev_mode is on: Ctrl+F4 to Ctrl+F10 work and traces can run")
 end
+-- Ctrl+F3 joins an open game on the relay. Everyone
+-- keeps it until the Lobby Browser (plan step 6).
+pcall(function() RegisterKeyBind(Key.F3, { ModifierKey.CONTROL }, function() S.want_join = true end) end)
+-- Ctrl+F12 saves a bug report (perf.lua). Everyone keeps it until Mod Settings' button (plan step 9).
+pcall(function() RegisterKeyBind(Key.F12, { ModifierKey.CONTROL }, function() S.want_report = true end) end)
 -- Ctrl+F11 installs an offered update. Everyone keeps it until the update prompt (plan step 9).
 pcall(function() RegisterKeyBind(Key.F11, { ModifierKey.CONTROL }, function() S.want_update = true end) end)
 -- Tracing from the start (dev_mode): "trace": true in config.json, or a file
@@ -329,9 +341,13 @@ function trace_marker()
     if f then f:close(); return true end
     return false
 end
-if cfg.dev_mode and (cfg.trace or trace_marker()) then S.want_trace = true end
+if cfg.dev_mode and (cfg.trace or trace_marker()) then
+    S.want_trace = true
+    S.trace_auto = cfg.trace and 'config.json\'s "trace"' or "trace-on.txt" -- said on screen at each level load
+end
 
 update_start()
-log(("v%s: %s"):format(VERSION, cfg.hosting ~= false and "connects when a level loads" or "hosting is off: playing alone"))
+log(("v%s: %s"):format(VERSION, cfg.hosting ~= false and "connects when a level loads (hosting); Ctrl+F3 joins a game"
+    or "hosting is off: playing alone; Ctrl+F3 joins a game"))
 -- Late-loaded mod (hot reload): the character may already exist.
 pcall(function() if valid(FindFirstOf("BP_LibrarianCharacter_C")) then ExecuteInGameThread(hook_tick) end end)

@@ -49,7 +49,7 @@ func dialHello(t *testing.T, addr string, hello map[string]any) *tc {
 }
 
 func hello(name, net_ string) map[string]any {
-	return map[string]any{"t": "hello", "proto": 2, "pass": "pw", "name": name, "ver": "0.3.46", "net": net_, "build": "100", "steam": "S" + name}
+	return map[string]any{"t": "hello", "proto": 3, "pass": "pw", "name": name, "ver": "0.3.46", "net": net_, "build": "100", "pid": "S" + name}
 }
 
 func (c *tc) send(m map[string]any) {
@@ -112,12 +112,12 @@ func TestVersionAndPasswordChecks(t *testing.T) {
 	if m := c.next(); m["code"] != "relay_version" {
 		t.Fatalf("old proto: %v", m)
 	}
-	c = dialHello(t, addr, map[string]any{"t": "hello", "proto": 2, "pass": "pw", "name": "A"})
+	c = dialHello(t, addr, map[string]any{"t": "hello", "proto": 3, "pass": "pw", "name": "A"})
 	if m := c.next(); m["code"] != "bad_hello" {
 		t.Fatalf("missing net: %v", m)
 	}
 	for i := 0; i < 3; i++ {
-		c = dialHello(t, addr, map[string]any{"t": "hello", "proto": 2, "pass": "nope", "name": "A", "net": "0.7.0"})
+		c = dialHello(t, addr, map[string]any{"t": "hello", "proto": 3, "pass": "nope", "name": "A", "net": "0.7.0"})
 		if m := c.next(); m["code"] != "wrong_password" {
 			t.Fatalf("bad password: %v", m)
 		}
@@ -141,8 +141,8 @@ func TestLobbyListAndHeartbeat(t *testing.T) {
 		t.Fatalf("want 1 lobby, got %v", l)
 	}
 	e := l[0].(map[string]any)
-	if e["host_steam"] != "SHost" {
-		t.Fatalf("the list should name the host's Steam id: %v", e)
+	if e["host_pid"] != "SHost" {
+		t.Fatalf("the list should name the host's player id: %v", e)
 	}
 	if e["id"] != id || e["name"] != "Ann's Library" || e["players"].(float64) != 1 || e["max"].(float64) != 4 ||
 		e["compatible"] != true || e["full"] != false {
@@ -220,16 +220,16 @@ func TestJoinBrokeringAndForwarding(t *testing.T) {
 	id := openLobby(t, host, "L", 4)
 
 	a := connect(t, addr, "A")
-	a.send(map[string]any{"t": "join_req", "lobby": id, "pass": "secret", "steam": "7656", "name": "Ann"})
+	a.send(map[string]any{"t": "join_req", "lobby": id, "pass": "secret", "pid": "7656", "name": "Ann"})
 	ask := host.expect("join_ask")
-	if ask["pass"] != "secret" || ask["steam"] != "7656" || ask["name"] != "Ann" {
+	if ask["pass"] != "secret" || ask["pid"] != "7656" || ask["name"] != "Ann" {
 		t.Fatalf("join_ask: %v", ask)
 	}
 	host.send(map[string]any{"t": "join_ans", "req": ask["req"], "ok": true})
 	res := a.expect("join_result")
 	peerMsg := host.expect("join_peer")
-	if res["ok"] != true || res["host_steam"] != "SHost" || res["token"] == "" || res["token"] != peerMsg["token"] ||
-		peerMsg["steam"] != "7656" || peerMsg["id"] != ask["id"] || res["forward"] != true {
+	if res["ok"] != true || res["host_pid"] != "SHost" || res["token"] == "" || res["token"] != peerMsg["token"] ||
+		peerMsg["pid"] != "7656" || peerMsg["id"] != ask["id"] {
 		t.Fatalf("brokered join: %v / %v", res, peerMsg)
 	}
 
@@ -330,23 +330,6 @@ func TestMemberLeavesAndLobbyLimit(t *testing.T) {
 	a.conn.Close()
 	if m := host.expect("member_left"); m["id"] != ask["id"] {
 		t.Fatalf("member left: %v", m)
-	}
-}
-
-func TestMatchmakingOnlyRelay(t *testing.T) {
-	_, addr := testServer(t, func(c *config) { c.Forward = false })
-	host := connect(t, addr, "Host")
-	id := openLobby(t, host, "L", 4)
-	a := connect(t, addr, "A")
-	a.send(map[string]any{"t": "join_req", "lobby": id})
-	ask := host.expect("join_ask")
-	host.send(map[string]any{"t": "join_ans", "req": ask["req"], "ok": true})
-	if m := a.expect("join_result"); m["forward"] != false {
-		t.Fatalf("forward flag: %v", m)
-	}
-	a.send(map[string]any{"t": "tun", "d": 1})
-	if m := a.expect("error"); m["code"] != "forward_off" {
-		t.Fatalf("tun on a matchmaking-only relay: %v", m)
 	}
 }
 

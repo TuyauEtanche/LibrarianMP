@@ -16,8 +16,8 @@ import (
 const (
 	// Version is the relay's own version; RelayProto is the coordinator protocol it speaks. A
 	// client whose hello names another proto is refused with code "relay_version".
-	Version    = "0.3.0"
-	RelayProto = 2
+	Version    = "0.4.0"
+	RelayProto = 3
 )
 
 type config struct {
@@ -25,8 +25,7 @@ type config struct {
 	Name, MOTD            string
 	MaxLobbies            int
 	MaxPlayers            int
-	Forward               bool // false: matchmaking only, no traffic forwarding
-	AuthLimit             int  // failed password attempts per IP per minute (0 = no limit)
+	AuthLimit             int // failed password attempts per IP per minute (0 = no limit)
 	HealthAddr            string
 	StatusPage            bool
 	LogLevel              string
@@ -41,7 +40,7 @@ type config struct {
 
 func defaultConfig() config {
 	return config{
-		Addr: ":7777", Name: "LibrarianMP Relay", MaxLobbies: 20, MaxPlayers: 8, Forward: true,
+		Addr: ":7777", Name: "LibrarianMP Relay", MaxLobbies: 20, MaxPlayers: 8,
 		AuthLimit: 5, HealthAddr: ":8080", LogLevel: "info",
 		MaxMsg: 64 * 1024, SendBuffer: 2048, IdleTimeout: 60 * time.Second,
 		BeatEvery: 10 * time.Second, JoinWait: 10 * time.Second, FailDelay: time.Second,
@@ -87,7 +86,7 @@ type helloMsg struct {
 	Ver   string // mod version
 	Net   string // bridge (net protocol) version
 	Build string // game build id
-	Steam string // SteamID64
+	PID   string // the player's id for this run (coord.go)
 }
 
 func hostOf(a net.Addr) string {
@@ -211,7 +210,7 @@ func (s *server) healthHandler() http.Handler {
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(map[string]any{
 				"relay": s.cfg.Name, "version": Version, "proto": RelayProto,
-				"lobbies": lobbies, "players": players, "forward": s.cfg.Forward,
+				"lobbies": lobbies, "players": players,
 			})
 		})
 	}

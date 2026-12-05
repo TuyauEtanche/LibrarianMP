@@ -61,7 +61,6 @@ func main() {
 	c.MOTD = env("LMP_MOTD", "")
 	c.MaxLobbies = envInt("LMP_MAX_LOBBIES", c.MaxLobbies)
 	c.MaxPlayers = envInt("LMP_MAX_PLAYERS", c.MaxPlayers)
-	c.Forward = envBool("LMP_FORWARD_TRAFFIC", c.Forward)
 	c.AuthLimit = envInt("LMP_AUTH_LIMIT", c.AuthLimit)
 	c.HealthAddr = env("LMP_HEALTH_ADDR", c.HealthAddr)
 	c.StatusPage = envBool("LMP_STATUS_PAGE", false)
@@ -119,7 +118,7 @@ func main() {
 			log.Fatal(srv.ListenAndServe())
 		}()
 	}
-	log.Printf("LibrarianMP relay %s (protocol %d) listening on %s (tls=%v, forward=%v, health %s)",
-		Version, RelayProto, c.Addr, c.Cert != "", c.Forward, c.HealthAddr)
+	log.Printf("LibrarianMP relay %s (protocol %d) listening on %s (tls=%v, health %s)",
+		Version, RelayProto, c.Addr, c.Cert != "", c.HealthAddr)
 	s.serve(ln)
 }

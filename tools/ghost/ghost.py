@@ -20,7 +20,7 @@ import math
 import time
 
 GHOST_NAME = "Ghost"
-GHOST_KEY = str((1 << 63) | 0x6768)    # a Steam id above every real one: the host never opens Steam to it
+GHOST_KEY = str((1 << 63) | 0x6768)    # Ghost's player id on the relay (bridges pick a random one below 2^63)
 HOST_HUB_ID = 1                          # the hosting player's id in the game
 
 
@@ -101,6 +101,9 @@ class Ghost:
             self.my_id = m.get("id")
             others = ", ".join(f"#{p['id']} {p['name']}" for p in m.get("peers", []))
             log(f"in the game as #{self.my_id}; players: {others or 'none'}")
+            # Ghost loads no save: it is ready at once. The host's hub then replays the library's
+            # latest state and tells everyone that Ghost joined (bridge/hub.go).
+            self.send_line({"t": "ready"})
         elif t == "pose" and m.get("from") == HOST_HUB_ID:
             if self.anchor is None:
                 log(f"first pose from the host: map {m.get('map')} at {m.get('x')},{m.get('y')},{m.get('z')}")
@@ -216,8 +219,8 @@ class Ghost:
         host, _, port = self.a.server.rpartition(":")
         r, self.w = await asyncio.open_connection(host or "127.0.0.1", int(port))
         self.reset_link()
-        self.send_relay({"t": "hello", "proto": 2, "pass": self.a.password, "name": GHOST_NAME, "ver": "ghost",
-                         "net": self.net, "build": "", "steam": GHOST_KEY})
+        self.send_relay({"t": "hello", "proto": 3, "pass": self.a.password, "name": GHOST_NAME, "ver": "ghost",
+                         "net": self.net, "build": "", "pid": GHOST_KEY})
         self.send_relay({"t": "list", "sub": True})
         pinger = asyncio.get_running_loop().create_task(self.keepalive())
         joined = None
@@ -234,7 +237,7 @@ class Ghost:
                     return
                 elif t == "lobbies" and joined is None:
                     for l in m.get("lobbies", []):
-                        if l.get("host_steam") == GHOST_KEY or l.get("full") or l.get("locked"):
+                        if l.get("host_pid") == GHOST_KEY or l.get("full") or l.get("locked"):
                             continue
                         if not l.get("compatible") and l.get("reason") == "net_version" and l.get("net"):
                             log(f"the game's bridge is {l['net']}: reconnecting as that")
@@ -243,7 +246,7 @@ class Ghost:
                         if l.get("compatible"):
                             joined = l["id"]
                             log(f"joining {l.get('host')}'s game ({l.get('name')})")
-                            self.send_relay({"t": "join_req", "lobby": joined, "steam": GHOST_KEY, "name": GHOST_NAME})
+                            self.send_relay({"t": "join_req", "lobby": joined, "pid": GHOST_KEY, "name": GHOST_NAME})
                             break
                 elif t == "join_result":
                     if not m.get("ok"):
@@ -288,7 +291,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--server", default="127.0.0.1:7777", help="the relay's host:port (no TLS)")
     ap.add_argument("--password", default="ghost", help="the relay's password")
-    ap.add_argument("--net", default="0.8.0", help="bridge version to say hello with (learned from the game if different)")
+    ap.add_argument("--net", default="0.9.0", help="bridge version to say hello with (learned from the game if different)")
     ap.add_argument("--books", action="store_true", help="Ghost borrows and returns books you shelve")
     ap.add_argument("--drops", action="store_true", help="Ghost picks up books you put down and throws them back")
     ap.add_argument("--radius", type=float, default=220.0)

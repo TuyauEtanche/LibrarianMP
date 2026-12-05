@@ -15,6 +15,9 @@ function log(msg) print(("[%s] %s\n"):format(MOD, tostring(msg))) end
 -- ------------------------------------------------------------------ state
 S = {
     net = "off", net_msg = "", my_id = nil, started = false,
+    role = nil,          -- "host" (my library is the shared one) or "client" (I joined someone's), nil: no session
+    joined = false,      -- the shared world is loaded here: my events go out, others' are applied
+    host_id = nil, host_name = nil, in_replay = false, level_loads = 0,
     peers = {},          -- id -> { name=, pose=, cur=, actor=, tag=, map=, last=os.clock() }
     world_key = nil,     -- changes when a new world loads: every cached object is dropped then
     map = "",
@@ -26,11 +29,11 @@ S = {
     just_shelved = {},   -- book full name -> clock when my shelve hook reported it
     skill = {},          -- book full name -> clock: my book sent to a shelf by a spell (Auto-Shelving)
     shelve_queue = {},   -- book full name -> { m=, t=, b= }: my shelvings, sent a moment later (see flush_shelves)
-    shelving = {},       -- book full name -> { b=, t=, from=, target=, glow= }: others' books animating into a slot
-    glowed = {},         -- book full name -> clock the game's own shelving animation last ended on it
-    glowcheck = {},      -- book full name -> { b=, t=, pose=, tried= }: glows the mod started, checked once
+    spelling = {},       -- book full name -> { b=, case=, cname=, idx=, t= }: others' spell flights the game plays here
     landing = {},        -- book full name -> { b=, t= }: others' books finishing their landing under physics
-    carried = {},        -- peer id -> { b=, name= }: the book they last picked up, shown in front of them
+    carried = {},        -- book full name -> { b=, name=, from=, tr= }: books others hold, shown in their hands
+    carry_last = {},     -- peer id -> book full name: the book they picked up last (shown when none is streamed)
+    carry_stats = { fast = 0, held = 0 }, -- "carry" lines applied as a pose only / pick-ups applied (tests, trace)
     flying = {},         -- book full name -> { b=, tr=, t= }: someone else's book falling, shown live
     pending = {},        -- book messages waiting for a world to apply into
     want_dump = false, want_status = false, want_trace = false, want_mark = false, want_update = false,
@@ -68,7 +71,7 @@ function lerp_yaw(a, b, t)
     return a + d * t
 end
 
-function send(m) ipc.send(m) end
+function send(m) ipc.send(m); if PERF then perf_count_out() end end
 
 -- A tumbling book's rotation can't be interpolated angle by angle: when its pitch passes 90 degrees
 -- the game flips yaw and roll by 180, and blending those separately spins the book wildly between

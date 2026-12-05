@@ -4,11 +4,13 @@
 -- module (see main.lua).
 
 -- ------------------------------------------------------------------ save sync
--- A joiner asks the host (the lowest player id: the Steam host is #1) for its save. The host saves
--- its current game into its newest autosave slot (the game rotates those anyway, so no manual
--- save is touched), then sends that slot's two files. The joiner backs up its own saves to
+-- A player who joined a session (role "client") asks its host (host_id in the welcome) for its save.
+-- The host forces a fresh save into its newest autosave slot (the game rotates those anyway, so no
+-- manual save is touched), then sends that slot's two files. The joiner backs up its own saves to
 -- Mods/LibrarianMP/save-backups/<date>, writes the host's files into its co-op slot (coop_slot),
--- and loads that slot. Once per game session; book events are held back until then.
+-- and loads that slot. Once that level has loaded (or the save could not be had), it sends "ready":
+-- the host's hub replays the latest state of the shared world, and only then is the player shown
+-- to the others (hub.go). Every join asks again: each one gets a fresh save.
 SAVE_PATH_FOLDER, SAVE_PATH_GAMEDATA, SAVE_PATH_SLOTDATA = 0, 1, 2
 
 function saves_dir()
@@ -65,7 +67,8 @@ function read_slot(dir)
 end
 
 -- Host: a player asked for the save. Save now, read the files a moment later (save_tick).
-function save_request(pawn, from)
+function save_request(pawn, from, name)
+    notify_net(tostring(name or ("Player #" .. tostring(from))) .. " is joining")
     local gi = game_instance(pawn)
     if not gi then send({ t = "savefail", to = from, msg = "host has no game loaded" }); return end
     local map, slot = 1, nil
@@ -153,7 +156,8 @@ function save_install(pawn, files, map)
         if not valid(gs) then error("no GameplayStatics") end
         gs:OpenLevel(pawn, FName(lvl), true, "")
     end)
-    if not okl then notify("saved the host's game in slot " .. slot .. "; load it from the menu (" .. tostring(errl) .. ")") end
+    if not okl then notify("saved the host's game in slot " .. slot .. "; load it from the menu (" .. tostring(errl) .. ")")
+    else S.save.await_loads, S.save.await_t = S.level_loads or 0, S.clock end
     return true
 end
 
@@ -162,30 +166,50 @@ function save_tick(pawn)
     local sv = S.save
     if sv.out and S.clock >= sv.out.t then save_send_files(pawn) end
     if savesync.sending() then savesync.tick(send) end
-    if not cfg.save_sync or sv.phase == "done" or sv.phase == "loading" then return end
-    if not sv.wanted or not S.my_id or S.net ~= "connected" then return end
-    -- Only a joiner asks: the host is the lowest id in the room.
-    local host = nil
-    for id in pairs(S.peers) do if type(id) == "number" and (not host or id < host) then host = id end end
-    if not host or host > S.my_id then
-        if sv.phase == nil and next(S.peers) then sv.phase = "done" end -- I'm the host
+    if S.role ~= "client" or not S.my_id or S.net ~= "connected" then return end
+    if sv.phase == "done" then
+        if not sv.ready_sent and save_loaded() then
+            sv.ready_sent = true
+            send({ t = "ready" })
+            log("save sync: ready, asking the host for the latest state")
+        end
         return
     end
-    if S.clock - (S.world_t or S.clock) < 1 then return end
+    if sv.phase == "loading" then return end
+    if not cfg.save_sync then sv.phase = "done"; log("save sync is off: playing in your own world"); return end
+    local host = S.host_id
+    if not host or S.clock - (S.world_t or S.clock) < 1 then return end
     if sv.phase == nil or (sv.phase == "ask" and S.clock - sv.asked_t > 20)
         or (sv.phase == "receiving" and S.clock - sv.last_t > 30) then
         if sv.tries >= 3 then sv.phase = "done"; notify("the host did not send its save; playing your own"); return end
         sv.tries, sv.phase, sv.asked_t, sv.host = sv.tries + 1, "ask", S.clock, host
         savesync.reset_incoming()
-        send({ t = "savereq", to = host, ver = VERSION })
+        send({ t = "savereq", to = host, ver = VERSION, name = cfg.name })
         log(("save sync: asked #%d for the save (try %d)"):format(host, sv.tries))
     end
+end
+
+-- The host's save has been loaded here (or none is coming): the world is the shared one now. After
+-- OpenLevel, wait for the new level and give it a second; never more than 30 s.
+function save_loaded()
+    local sv = S.save
+    if not sv.await_loads then return true end
+    -- The load-map hook (game.lua) makes the next tick see a new world even when the level and the
+    -- character keep their names.
+    local loaded = S.world_t and S.world_t > sv.await_t
+    if loaded and S.clock - S.world_t >= 1 then sv.await_loads = nil; return true end
+    if S.clock - sv.await_t > 30 then
+        log("save sync: the new level did not show up within 30 s; going on")
+        sv.await_loads = nil
+        return true
+    end
+    return false
 end
 
 function save_message(pawn, m)
     if m.to ~= S.my_id then return end
     if m.t == "savereq" then
-        if m.from then save_request(pawn, m.from) end
+        if m.from and S.role == "host" then save_request(pawn, m.from, m.name) end
     elseif m.t == "savefail" then
         S.save.phase = "done"
         notify("the host could not send its save (" .. tostring(m.msg) .. "); playing your own")

@@ -30,7 +30,7 @@ function start_bridge()
     S.net = "starting"
     local ok, err = ipc.init(ROOT .. "/ipc", session)
     if not ok then log("IPC init failed: " .. tostring(err)); S.net = "error"; return end
-    if cfg.dev_mode and cfg.mode == "relay" and (cfg.server or "") == "" and type(cfg.servers) ~= "table" then
+    if (cfg.server or "") == "" and type(cfg.servers) ~= "table" then -- every session goes through a relay
         S.net, S.net_msg = "error", "set \"servers\" in Mods/LibrarianMP/config.json"
         log(S.net_msg); return
     end
@@ -51,13 +51,12 @@ function start_bridge()
     end
     S.bridge = how
     S.started = launched
-    S.save.wanted = true
     local list = {}
     for _, e in ipairs(type(cfg.servers) == "table" and cfg.servers or {}) do list[#list + 1] = tostring(e.server) end
     if #list == 0 then list[1] = tostring(cfg.server) end
-    log(("v%s: bridge %s %s (session %s, mode %s, relay %s, room %s, name %s)")
-        :format(VERSION, tostring(how), launched and "started" or "FAILED to start", session, tostring(cfg.mode),
-            table.concat(list, ", "), cfg.room, cfg.name))
+    log(("v%s: bridge %s %s (session %s, hosting %s, relay %s, room %s, name %s)")
+        :format(VERSION, tostring(how), launched and "started" or "FAILED to start", session,
+            tostring(cfg.hosting ~= false), table.concat(list, ", "), cfg.room, cfg.name))
 end
 
 -- ------------------------------------------------------------------ messages
@@ -80,30 +79,58 @@ function handle(pawn, m)
         log(("network: %s %s"):format(S.net, S.net_msg))
         if m.state == "disconnected" then
             for _, p in pairs(S.peers) do destroy_avatar(p) end
-            S.peers, S.my_id = {}, nil
+            S.peers, S.my_id, S.role, S.joined, S.in_replay = {}, nil, nil, false, false
             release_held(pawn, nil)
         end
+    elseif t == "notice" then
+        notice_message(m)
+    elseif t == "lag" and m.from and m.from ~= S.my_id then
+        perf_peer_lag(m)
     elseif t == "welcome" then
         S.my_id, S.net = m.id, "connected"
         S.last_sent = nil
         for _, p in ipairs(m.peers or {}) do peer(p.id, p.name) end
-        log(("connected as #%s, %d other player(s) in the room"):format(tostring(m.id), #(m.peers or {})))
-        -- Re-announce what I am carrying so a fresh relay knows.
+        -- Re-announce what I am carrying so the session knows.
         S.bag, S.sent_state = {}, {}
+        if m.host then
+            -- My own session: my world is the shared one.
+            S.role, S.joined, S.host_id = "host", true, m.id
+            S.save.phase = "done"
+            log(("hosting as #%s: others can join this library"):format(tostring(m.id)))
+        else
+            -- Someone else's session: their world replaces mine (savegame.lua), and nothing of theirs
+            -- is applied here until the hub replays it once their save has loaded ("ready").
+            S.role, S.joined, S.host_id = "client", false, m.host_id or 1
+            S.save = { phase = nil, asked_t = nil, tries = 0, host = nil, pct = 0, out = nil, wanted = true }
+            S.dropped_while_joining = 0
+            local host = S.peers[S.host_id]
+            S.host_name = host and host.name or "the host"
+            log(("joined %s's session as #%s, %d other player(s) in it"):format(S.host_name, tostring(m.id), #(m.peers or {})))
+        end
     elseif t == "error" then
         S.net, S.net_msg = "error", m.msg or ""
         log("relay refused: " .. tostring(m.msg))
     elseif t == "savereq" or t == "save" or t == "savefail" then
         save_message(pawn, m)
+    elseif t == "replay" then
+        -- The host's world as it is now, after the save I loaded: the latest state of every book.
+        S.joined, S.in_replay = true, true
+        log(("joined: the latest state of %s's library follows (%s lines; %d events skipped while loading)")
+            :format(tostring(S.host_name), tostring(m.n), S.dropped_while_joining or 0))
+    elseif t == "replay_end" then
+        S.in_replay = false
+        notify_net("you joined " .. tostring(S.host_name) .. "'s library")
     elseif t == "join" then
         peer(m.id, m.name)
         log(tostring(m.name) .. " joined")
+        notify_net(tostring(m.name) .. " joined")
     elseif t == "leave" then
         local p = S.peers[m.id]
         if p then destroy_avatar(p) end
         S.peers[m.id] = nil
         release_held(pawn, m.id)
         log(tostring(m.name) .. " left")
+        notify_net(tostring(m.name) .. " left")
     elseif t == "pose" and m.from then
         local p = peer(m.from)
         p.map = m.map
@@ -116,8 +143,49 @@ function handle(pawn, m)
             if not p.cur then p.cur = track_sample(p.track) end
         end
     elseif t == "book" and m.from and m.from ~= S.my_id then
+        -- Joining: the world here is about to be replaced; the replay brings these books' state.
+        if not S.joined then S.dropped_while_joining = (S.dropped_while_joining or 0) + 1; return end
+        -- A book that was falling when the replay was taken has landed since: its "placed" follows.
+        -- Same for a spell's flight: its "shelved" follows when it lands (0.3.61).
+        if S.in_replay and (m.st == "fly" or m.st == "throw" or m.st == "spell") then return end
         if pawn then apply_book(pawn, m) else S.pending[#S.pending + 1] = m end
     end
+end
+
+-- A short message from the bridge (a join that could not happen...).
+function notice_message(m)
+    notify_net(tostring(m.msg or ""))
+end
+
+-- Join a game (Ctrl+F3 until the Lobby Browser): lobby is a relay lobby id, or nil for any open
+-- game on the relay. Joining
+-- disconnects the players of my own session, or leaves the game I am in: the first press says
+-- so, a second press within 10 s goes ahead.
+function join_game(lobby)
+    local others = 0
+    for _ in pairs(S.peers) do others = others + 1 end
+    local leaving = (S.role == "host" and others > 0) or S.role == "client"
+    if leaving and not (S.join_confirm_until and S.clock <= S.join_confirm_until) then
+        S.join_confirm_until = S.clock + 10
+        if S.role == "host" then
+            notify_net(("joining another game ends your session: %d player(s) will be disconnected. Press Ctrl+F3 again to go ahead"):format(others))
+        else
+            notify_net(("you are in %s's game: press Ctrl+F3 again to leave it and join another"):format(tostring(S.host_name)))
+        end
+        return
+    end
+    S.join_confirm_until = nil
+    if not S.started then connect_now() end -- hosting is off: the network starts only to join
+    if not S.started then notify_net("could not start the network (see UE4SS.log)"); return end
+    notify_net("looking for a game to join...")
+    ipc.send({ t = "net_join", lobby = lobby })
+end
+
+-- Leave the game I joined (the pause menu's Leave session will call it); my own library is then
+-- open to others again (with hosting on).
+function leave_game()
+    if S.role ~= "client" then return end
+    ipc.send({ t = "net_leave" })
 end
 
 -- Start the network (when a level loads, or Ctrl+F5 in dev_mode). No game objects are touched.
@@ -128,13 +196,11 @@ function connect_now()
     return S.started
 end
 
--- Change how this game reaches the host while playing (Mod Settings → Connection will call it):
--- route is "auto", "steam" (prefer Steam) or "relay" (relay only); allow_relay (host) turns the
--- relay route off or on. Either may be nil. The bridge switches in the background, losing nothing.
-function net_set(route, allow_relay)
-    if route ~= nil then cfg.route = route end
-    if allow_relay ~= nil then cfg.allow_relay = allow_relay end
-    ipc.send({ t = "net_set", route = route, allow_relay = allow_relay })
+-- The host changes max_players (2 to 8; lowering it removes no one, it only stops new joins) or
+-- accepting (false closes the door without ending the session) at any time. Either may be nil.
+function net_set(max_players, accepting)
+    if max_players ~= nil then cfg.max_players = max_players end
+    ipc.send({ t = "net_set", max_players = max_players, accepting = accepting })
 end
 
 function status_report()
@@ -143,6 +209,7 @@ function status_report()
         names[#names + 1] = ("#%s %s%s"):format(tostring(id), tostring(p.name),
             (p.map and p.map ~= S.map) and " (other map)" or "")
     end
-    log(("status v%s (bridge %s): %s %s | me #%s | map %s | peers: %s"):format(VERSION, tostring(S.bridge), S.net, S.net_msg,
-        tostring(S.my_id), S.map, #names > 0 and table.concat(names, ", ") or "none"))
+    log(("status v%s (bridge %s): %s %s | me #%s (%s) | map %s | peers: %s"):format(VERSION, tostring(S.bridge), S.net, S.net_msg,
+        tostring(S.my_id), tostring(S.role or "no session"), S.map, #names > 0 and table.concat(names, ", ") or "none"))
+    if perf_status then log("frames: " .. perf_status()) end
 end

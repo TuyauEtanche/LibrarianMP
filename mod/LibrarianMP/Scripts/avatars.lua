@@ -319,7 +319,9 @@ function drop_world_cache()
         peer.bb, peer.bb_tex, peer.body_yaw, peer.model_shown, peer.bb_scale = nil, nil, nil, nil, nil
     end
     S.book_index, S.book_index_t = nil, -1e9
-    S.bag, S.settling, S.cases, S.flying, S.carried, S.landing, S.shelving, S.glowed, S.glowcheck = {}, {}, nil, {}, {}, {}, {}, {}, {}
+    S.bag, S.settling, S.cases, S.flying, S.carried, S.landing = {}, {}, nil, {}, {}, {}
+    S.carry_last = {}
+    S.slot_of, S.slot_scan, S.slot_scan_t, S.slot_spots, S.spelling = nil, nil, nil, nil, {}
     S.skill, S.shelve_queue, S.pawn = {}, {}, nil
 end
 

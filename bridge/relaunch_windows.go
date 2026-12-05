@@ -3,16 +3,16 @@
 package main
 
 import (
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 )
 
 // relaunch starts the game again once it has closed. The mod quits the game right after calling
-// this. A game folder with steam_appid.txt next to the exe (a copy of the game for testing) is
-// started from its own exe; the Steam install through steam://rungameid/<app>, as Steam would.
+// this. A game Steam started goes through steam://rungameid/<app>, as Steam would; a game started
+// from its exe (not by Steam), or a test copy with steam_appid.txt next to the exe, from its exe.
 //
 // The waiting helper must not be a child of the game: Steam counts every process the game
 // started as the game, so a child asking Steam to start the game is ignored while it lives,
@@ -30,20 +30,32 @@ func relaunch(appID string) int {
 			return 2
 		}
 	}
-	target := "steam://rungameid/" + appID
-	if exe, err := os.Executable(); err == nil && !strings.ContainsAny(exe, "\"%") {
-		if _, err := os.Stat(filepath.Join(filepath.Dir(exe), "steam_appid.txt")); err == nil {
-			target = exe
-		}
+	exe, err := os.Executable()
+	if err != nil {
+		exe = ""
 	}
-	if relaunchWMI(os.Getpid(), target) == nil {
+	hasAppID := false
+	if exe != "" {
+		_, err := os.Stat(filepath.Join(filepath.Dir(exe), "steam_appid.txt"))
+		hasAppID = err == nil
+	}
+	target := relaunchTarget(appID, exe, hasAppID, os.Getenv)
+	log.Printf("update: restarting through %s (started by Steam: %v)", target, launchedBySteam(os.Getenv))
+	ui := ""
+	if exe != "" {
+		// Win64 -> Binaries -> Librarian: the game's Content folder.
+		win64 := filepath.Dir(exe)
+		ui = uiCopy(filepath.Join(win64, "Mods", "LibrarianMP", "ui"),
+			filepath.Join(filepath.Dir(filepath.Dir(win64)), "Content", "Paks", "LogicMods"))
+	}
+	if relaunchWMI(os.Getpid(), target, ui) == nil {
 		return 0
 	}
 	return relaunchCmd(target)
 }
 
-func relaunchWMI(pid int, target string) error {
-	_, launcher := relaunchScripts(pid, target)
+func relaunchWMI(pid int, target, ui string) error {
+	_, launcher := relaunchScripts(pid, target, ui)
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encodePS(launcher))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
 	// Wait for the launcher (a second or two): its exit code says whether WMI created the helper.

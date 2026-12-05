@@ -9,8 +9,21 @@
 TRACE_FILE = "LibrarianMP-trace.log"
 trace_f = nil
 function short(n) return n and (n:match("([^%.:]+)$") or n) or "?" end
+TRACE_MAX = 20 * 1024 * 1024
+trace_bytes = 0
 function trace(line)
-    if trace_f then pcall(function() trace_f:write(("%8.2f "):format(S.clock), line, "\n"); trace_f:flush() end) end
+    if not trace_f then return end
+    pcall(function()
+        local s = ("%8.2f "):format(S.clock) .. line .. "\n"
+        trace_f:write(s); trace_f:flush()
+        trace_bytes = trace_bytes + #s
+    end)
+    -- Tracing all game long (trace-on.txt) wrote 231 MB in one evening: start a new file past 20 MB.
+    if trace_bytes > TRACE_MAX then
+        pcall(function() trace_f:close() end)
+        pcall(function() os.remove(TRACE_FILE .. ".old"); os.rename(TRACE_FILE, TRACE_FILE .. ".old") end)
+        trace_f, trace_bytes = io.open(TRACE_FILE, "a"), 0
+    end
 end
 function trace_watch(b)
     if not trace_f or not valid(b) then return end
@@ -34,8 +47,12 @@ function book_state(b)
     local tick, tl
     pcall(function() tick = b:IsActorTickEnabled() end)
     pcall(function() tl = b.ToBookCase:IsPlaying() end)
-    return ("actor=%s mesh=%s hidden=%s ground=%s sim=%s simBP=%s coll=%s attach=%s tick=%s shelving=%s"):format(fmt3(aloc), fmt3(mloc),
-        tostring(hid), tostring(ground), tostring(sim), tostring(simbp), tostring(coll), tostring(attach), tostring(tick), tostring(tl))
+    local case, owner
+    pcall(function() case = valid(b.AttachedActor) and short(full_name(b.AttachedActor)) or "none" end)
+    pcall(function() owner = valid(b.OwningCharacter) and "yes" or "no" end)
+    return ("actor=%s mesh=%s hidden=%s ground=%s sim=%s simBP=%s coll=%s attach=%s tick=%s shelving=%s case=%s owner=%s"):format(fmt3(aloc), fmt3(mloc),
+        tostring(hid), tostring(ground), tostring(sim), tostring(simbp), tostring(coll), tostring(attach), tostring(tick), tostring(tl),
+        tostring(case), tostring(owner))
 end
 function trace_start(pawn)
     -- Keep the log from growing without end when tracing is always on: start a fresh one past 5 MB.
@@ -48,6 +65,7 @@ function trace_start(pawn)
     end)
     trace_f = io.open(TRACE_FILE, "a")
     if not trace_f then log("could not open " .. TRACE_FILE); return end
+    trace_bytes = trace_f:seek("end") or 0
     S.watch = {}
     trace(("=== trace start, LibrarianMP %s, map %s, me #%s"):format(VERSION, S.map, tostring(S.my_id)))
     local b = FindFirstOf("BP_GrabbingBook_C")
@@ -119,7 +137,7 @@ function register_trace_hooks()
     trace(("floor-copy manager %s, Info fields: %s"):format(tostring(hp), info_fields and table.concat(info_fields, ",") or "?"))
     local function hook(path, label, is_book)
         local ok, err = pcall(function()
-            RegisterHook(path, function(self, ...)
+            RegisterHook(path, perf_wrap("trace " .. label, function(self, ...)
                 if not trace_f then return end
                 local args = {}
                 for i, a in ipairs({ ... }) do args[i] = arg_str(a) end
@@ -133,7 +151,7 @@ function register_trace_hooks()
                     extra = " | " .. book_state(o)
                 end
                 trace(("game %s(%s) %s%s"):format(label, table.concat(args, ", "), short(full_name(o)), extra))
-            end)
+            end))
         end)
         if not ok then trace("could not hook " .. label .. ": " .. tostring(err)) end
     end
@@ -158,6 +176,13 @@ function trace_tick(pawn)
         trace_hook_asked = true; ExecuteInGameThread(register_trace_hooks)
     end
     if S.want_mark then S.want_mark = false; trace("=== MARK (Ctrl+F10)") end
+    -- Tracing started by itself (trace-on.txt): say so once per level, so it isn't left on unnoticed
+    -- (one was left on for days and wrote 231 MB in an evening; the trace costs frame time).
+    if S.trace_auto and S.trace_warned ~= S.world_key and S.world_t and S.clock - S.world_t > 8 then
+        S.trace_warned = S.world_key
+        notice(("book trace is on (%s): it slows the game. %s"):format(S.trace_auto,
+            S.trace_auto == "trace-on.txt" and "Delete Mods/LibrarianMP/trace-on.txt to stop it." or "Set \"trace\": false to stop it."), 8.0)
+    end
     S.trace_acc = (S.trace_acc or 0) + 1
     if S.clock - (S.trace_t or -1) < 0.1 then return end
     S.trace_t = S.clock

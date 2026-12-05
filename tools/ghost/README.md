@@ -13,8 +13,6 @@ install zip.
   streamed live so you can watch it fall. `start-ghost.bat` runs it with both.
   By hand: `python ghost.py [--server 127.0.0.1:7777] [--password ghost] [--books] [--drops]`.
 
-Point the mod at the local relay in `config.json`: `"dev_mode": true`, `"mode": "relay"` (no Steam;
-leave it out to use Steam too), `"servers": [{ "server": "127.0.0.1:7777", "tls": false }]`,
+Point the mod at the local relay in `config.json`: `"servers": [{ "server": "127.0.0.1:7777", "tls": false }]`,
 `"password": "ghost"`. Start the relay, then the game, load a level, then Ghost: the game opens
-its session a few seconds after the level loads (when it finds no game to join) and Ghost joins it.
-Ghost reaches the game through the relay only.
+its session as soon as the level loads and Ghost joins it.

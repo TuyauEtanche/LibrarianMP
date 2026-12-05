@@ -7,7 +7,7 @@
 # (apt-get install gcc-mingw-w64-x86-64); without it only the relay is built.
 #   scripts/build.sh --ue4ss <dir>       ...and assemble dist/LibrarianMP-<version>-Install.zip
 #
-# <dir> is a folder holding UE4SS 3.0.1's dwmapi.dll, UE4SS.dll and LICENSE (e.g. a game's
+# <dir> is a folder holding UE4SS's dwmapi.dll, UE4SS.dll and LICENSE (package/ue4ss) (e.g. a game's
 # Binaries/Win64 with UE4SS installed). The friend package's config.json comes from
 # local/friend-config.json when it exists (gitignored: put your real relay address and password
 # there), otherwise from the placeholder mod/LibrarianMP/config.json.
@@ -63,6 +63,10 @@ cp mod/LibrarianMP/Scripts/*.lua "$M/Scripts/"
 cp mod/LibrarianMP/bridge/*.dll "$M/bridge/"
 cp mod/LibrarianMP/models/*.png "$M/models/"
 cp mod/LibrarianMP/ipc/.keep "$M/ipc/"
+# The UI pak: in the mod (the updater's source for it) and where the game loads it.
+mkdir -p "$M/ui" "$STAGE/Librarian/Content/Paks/LogicMods"
+cp ui/pak/LibrarianMP.* "$M/ui/"
+cp ui/pak/LibrarianMP.* "$STAGE/Librarian/Content/Paks/LogicMods/"
 : > "$M/enabled.txt"
 if [ -f local/friend-config.json ]; then cp local/friend-config.json "$M/config.json"
 else cp mod/LibrarianMP/config.json "$M/config.json"; echo "note: using the placeholder config.json"; fi

@@ -1,6 +1,6 @@
 // LibrarianMP bridge: the mod's networking, built as a Lua C module the mod loads into the game
 // (LibrarianMP-Net-<NetVersion>.dll, build tag "dll", see dll.go). It connects the UE4SS Lua mod to
-// Steam and the relay.
+// the relay.
 //
 // The mod and the bridge talk through files in the ipc folder:
 //
@@ -28,11 +28,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
-	NetVersion  = "0.8.2" // the DLL (main.lua NET_VERSION)
+	NetVersion = "0.10.0" // the DLL (main.lua NET_VERSION)
 	rotateBytes = 1 << 20
 )
 
@@ -42,23 +43,19 @@ type endpoint struct {
 }
 
 type config struct {
-	modVer     string     // the mod's version (ipc/mod_version.txt), not from config.json
-	Mode       string     `json:"mode"`        // dev_mode only: "relay" skips Steam; otherwise Steam and the relay at once
-	SteamHost  string     `json:"steam_host"`  // dev_mode only: "auto" (default), "host" or "join"
-	SteamAppID uint32     `json:"steam_appid"` // 0 = detect
-	Server     string     `json:"server"`      // host:port (used when servers is empty)
-	TLS        bool       `json:"tls"`
-	Servers    []endpoint `json:"servers"` // tried in order, e.g. LAN first, then Funnel
-	Password   string     `json:"password"`
-	Room       string     `json:"room"`
-	Name       string     `json:"name"`
-	HostAfter  float64    `json:"host_after"` // dev_mode only: seconds to look for a session before hosting (0 = 6-9 s)
+	modVer   string     // the mod's version (ipc/mod_version.txt), not from config.json
+	Server   string     `json:"server"` // host:port (used when servers is empty)
+	TLS      bool       `json:"tls"`
+	Servers  []endpoint `json:"servers"` // tried in order, e.g. LAN first, then Funnel
+	Password string     `json:"password"`
+	Room     string     `json:"room"`
+	Name     string     `json:"name"`
 
-	Route         string `json:"route"`          // "auto" (default), "steam" (prefer Steam) or "relay" (relay only)
-	AllowRelay    *bool  `json:"allow_relay"`    // host: let players use the relay route (default true)
 	MaxPlayers    int    `json:"max_players"`    // host: 2 to 8 (default 4)
 	LobbyName     string `json:"lobby_name"`     // host: shown in the relay's lobby list (default "<name>'s Library")
-	LobbyPassword string `json:"lobby_password"` // host: players must give it to join through the relay
+	LobbyPassword string `json:"lobby_password"` // host: the password asked when who_can_join is "password"
+	Hosting       *bool  `json:"hosting"`        // open a session when the level loads (default true); false: only join
+	WhoCanJoin    string `json:"who_can_join"`   // host: "anyone" or "password"
 }
 
 var (
@@ -121,6 +118,9 @@ func curDir() string {
 	return ipcDir
 }
 
+// Lines between the mod and the bridge, for the health line (room.go).
+var statToLua, statFromLua atomic.Int64
+
 func pathIn(g int) string  { return filepath.Join(curDir(), fmt.Sprintf("in.%d.jsonl", g)) }
 func pathOut(g int) string { return filepath.Join(curDir(), fmt.Sprintf("out.%d.jsonl", g)) }
 
@@ -145,6 +145,7 @@ func toLua(line []byte) {
 	}
 	n, _ := inF.Write(append(line, '\n'))
 	inLen += int64(n)
+	statToLua.Add(1)
 	if inLen > rotateBytes {
 		inGen++
 		inF.Write([]byte(fmt.Sprintf("{\"t\":\"rotate\",\"gen\":%d}\n", inGen)))
@@ -194,6 +195,7 @@ func tailOut(r *run, send func([]byte)) {
 						break
 					}
 					if !consumed {
+						statFromLua.Add(1)
 						send(append([]byte(nil), line...))
 					}
 				}
@@ -223,8 +225,9 @@ func handleLocal(line []byte, gen *int) (rotated, consumed bool) {
 	var m struct {
 		T          string
 		Gen        int
-		Route      *string `json:"route"`
-		AllowRelay *bool   `json:"allow_relay"`
+		MaxPlayers *int   `json:"max_players"`
+		Accepting  *bool  `json:"accepting"`
+		Lobby      string `json:"lobby"`
 	}
 	if json.Unmarshal(line, &m) != nil {
 		return false, false
@@ -238,8 +241,14 @@ func handleLocal(line []byte, gen *int) (rotated, consumed bool) {
 		}
 	case "quit":
 		stopRun("mod asked the bridge to quit")
-	case "net_set": // the player changed the connection route, or the host the relay switch
-		setNet(m.Route, m.AllowRelay)
+	case "net_set": // the host changed a lobby setting
+		setNet(m.MaxPlayers, m.Accepting)
+		return false, true
+	case "net_join": // the player wants to join a game (lobby: a relay lobby id; "": any open game)
+		pushCommand(command{join: true, lobby: m.Lobby})
+		return false, true
+	case "net_leave": // the player leaves the game they joined (and hosts their own again)
+		pushCommand(command{leave: true})
 		return false, true
 	}
 	return false, false
@@ -301,9 +310,6 @@ func start(dir, sess, cfgPath string) (*run, error) {
 	if cfg.Room == "" {
 		cfg.Room = "default"
 	}
-	if cfg.Mode == "" {
-		cfg.Mode = "both"
-	}
 
 	go watchdog(r, dir, sess)
 
@@ -315,9 +321,8 @@ func start(dir, sess, cfgPath string) (*run, error) {
 		}
 	})
 
-	// Steam and the relay together, or the relay alone ("mode": "relay", dev_mode only).
 	cfg.modVer = modVersion() // read here: ipcDir changes when the mod starts a new session
-	setNetInit(cfg.Route, cfg.AllowRelay == nil || *cfg.AllowRelay)
+	setNetInit(cfg.MaxPlayers)
 	go runRoom(r, cfg, sendCh)
 	return r, nil
 }

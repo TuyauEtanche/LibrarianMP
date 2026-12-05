@@ -1,5 +1,372 @@
 # Changelog
 
+## 0.3.68
+Mod 0.3.68 (bridge DLL unchanged at 0.10.0, relay unchanged at 0.4.0, UI pak unchanged).
+- The status panel moves to the bottom-right, above the books-held counter. At the bottom-left it
+  covered the spell icons.
+
+## 0.3.67
+Mod 0.3.67, bridge DLL 0.10.0, relay 0.4.0 (protocol 3). Steam networking is gone: every session goes
+through the relay.
+- **Redeploy the relay with this version.** Relay 0.4.0 speaks protocol 3, which only mod 0.3.67 and
+  later understand, and mod 0.3.67 can't use an older relay. Players on older versions can't join
+  until they update.
+- The bridge no longer loads the game's `steam_api64.dll`: no Steam lobby, no Steam friends list, no
+  Steam route. Ctrl+F3 joins an open game on the relay. Without a relay in `config.json`, the mod
+  says so and nobody can join.
+- Your name tag defaults to your Windows user name instead of your Steam name.
+- config.json format 5: `mode`, `route`, `allow_relay` and `steam_appid` are removed from old files
+  (a copy is kept). `who_can_join: "friends"` (Steam friends only) becomes `"password"` if you set a
+  `lobby_password`, else `"anyone"`.
+- The relay's `LMP_FORWARD_TRAFFIC` setting is gone: a relay always carries the game traffic. The
+  relay names players by an id their mod picks (`pid`) instead of a Steam ID.
+- The game still restarts through Steam after an update when Steam started it (that is only how the
+  game is launched).
+- Tests: the Steam sims (`steam`, `token`, `switch`, `restart-steam`) and the fake Steam are gone;
+  `relay`, `closed`, `restart` and `stack` remain, all through the relay. The link tests now cover
+  one route: opening, cuts with lines in flight, refusals, buffer overflow, the relay's new token
+  after a restart, and 300 seeds of one-way failures and changing delays.
+
+## 0.3.66
+Mod 0.3.66 (bridge DLL unchanged at 0.9.4, relay unchanged at 0.3.0, UI pak unchanged).
+- The status panel shows at the bottom-left. In 0.3.65 it was built but placed above the top of
+  the screen, so nobody saw it: the panel's position was set after its corner, and setting the
+  position moves the corner back to the top-left. Checked in the game.
+
+## 0.3.65
+Mod 0.3.65, bridge DLL 0.9.4 (relay unchanged at 0.3.0). Plan step 5: the UI pak, the foundation
+of every menu to come, and a first status panel.
+- The UI pak (`ui/`, built in the Unreal editor: `ui/BUILDING.md`) ships with the mod: a ModActor and
+  nine generic widgets (panel, row, text, button, field, checkbox, progress bar, image, blurred
+  backdrop) that the Lua builds screens from (`docs/ui-kit.md`). BPModLoaderMod spawns the
+  ModActor in every world, the title screen included; without BPModLoaderMod the mod spawns it.
+  Its tick (`LMP_Tick`, also while paused) drives the menus where there is no character tick.
+- The mod checks the pak's version and leaves the menus off, with a message, if it doesn't match.
+- Status panel at the bottom-left during a session: a coloured dot and words ("Hosting - 2 players",
+  "In Ada's library - 3 players", "Connecting...", "Not connected"). When the state gets worse it
+  shows why for 5 s. It never takes the mouse or the keyboard. Config `status_panel` (default on).
+  Separate Steam and relay lights come once the bridge reports each route.
+- English and French text for the mod's own words (`language`: `en` or `fr`), in one table.
+- Installing: the install zip puts the pak in `Librarian/Content/Paks/LogicMods`. The updater's zip
+  carries it in `Mods/LibrarianMP/ui`: the mod copies it into LogicMods at start when there is none
+  (menus from the next start), and the restart after an update replaces it once the game has
+  closed (the game keeps a loaded pak locked). The uninstaller removes it.
+- Tests: the simulated games now have a fake ModActor: both build the status panel once (five
+  widgets) and show the session in words; a Go test checks the restart helper copies the pak
+  between the game closing and starting again.
+
+## 0.3.64
+Mod 0.3.64, bridge DLL 0.9.3 (relay unchanged at 0.3.0). More help finding out why a game lagged,
+building on 0.3.63's slow-frame logger.
+- The other players hear of a lag: when a game's slow frames start and end it sends a "lag" line,
+  so the others' `UE4SS.log` and `slow-frames.txt` say "<name>'s game is lagging" (and when it is
+  fast again, with its worst frame and its mod's share) at that moment, and their own slow-frame
+  lines name who is lagging. They see "<name>'s game is lagging" on screen, at most once a minute.
+  Older versions ignore the line.
+- Bug reports: after 10 s of slow frames the mod saves a zip by itself (at most every 10 minutes)
+  and says so once the game is fast again; Ctrl+F12 saves one at any time, for everyone (until
+  Mod Settings' button, plan step 9). `Mods/LibrarianMP/reports/report-<date>-<time>-<why>.zip`,
+  newest 5 kept: `info.txt` (versions, map, session, players, frame summary, why), the last 4 MB
+  of `UE4SS.log` and `bridge.log`, `slow-frames.txt`, the update state, the trace when it is on,
+  and `config.json` with every password removed. The bridge writes it on its own thread
+  (`bridge/report.go`, `lmp("report", zip, manifest)`), so the game doesn't wait; nothing is uploaded.
+- `bridge.log` gets health lines every minute: the session, the relay, lines between the mod and
+  the bridge per second and what waits to be sent, the bridge's memory and goroutines, and for
+  each linked player: route, lines in and out per second, lines resent, gap requests, lines waiting
+  for an acknowledgement, how long acknowledgements take (average and worst) and when the player
+  was last heard.
+- The book trace says so on screen at each level load when `trace-on.txt` (or `"trace": true`)
+  turned it on by itself: it costs frame time, and one was left on for days.
+- Tests: `perf_test.lua` covers the lag lines both ways, the automatic report (once per run, at most
+  every 10 minutes, said afterwards), Ctrl+F12, a busy or missing DLL; Go tests for the zip
+  (log tails, passwords removed, missing files noted, newest 5 kept, one at a time) and the link's
+  health line; the relay sim presses Ctrl+F12 and opens the zip, and checks both games' health
+  lines (every 4 s there, `LMP_TEST_HEALTH_SECS`).
+
+## 0.3.63
+Mod 0.3.63 (bridge DLL unchanged at 0.9.2, relay at 0.3.0). A lag spike can now be explained after
+the fact: a long one on 2026-12-04 couldn't be, because the game's clock (and so the book trace)
+counts a frame as 0.4 s at most and doesn't say which part of a frame was slow.
+- New `perf.lua`: every frame is timed on the wall clock (the DLL's `now`), with the mod's work in
+  each part of the tick (messages, my pose, avatars, my bag, my drops, my carry, others' books,
+  shelf table, save sync, trace...) and the mod's hook callbacks between ticks.
+- A frame of 250 ms or more (`perf_hitch_ms`) writes a line to `UE4SS.log`, at most one a second:
+  how long it was, the mod's share and the parts that took it, hooks, messages in and out, books
+  held, carried, dropping, landing and flying, peers, the trace, Lua memory. When the mod's share
+  is small it says the game itself took the time. A summary follows once frames are fast again.
+- `Mods/LibrarianMP/slow-frames.txt` keeps the 300 frames before each slow run (the lead-up), each
+  slow frame and the summary; capped at 1 MB (previous kept as `.old`).
+- Not counted as slow: the first 10 s of a level, and a gap the character didn't tick through
+  (the engine's own delta is small: the game paused).
+- dev_mode: the mod's own work over 8 ms in a frame (`perf_budget_ms`) is logged, at most every 5 s.
+- Ctrl+F8 adds the session's frame summary.
+- The book trace starts a new file past 20 MB during a game too (it only checked at the start, and
+  `trace-on.txt` let one evening reach 231 MB).
+- Tests: `test/perf_test.lua` (fake clock: slow runs, rate limit, lead-up file, summary, pauses,
+  level loads, clock wrap, hooks inside and outside the tick, budget lines).
+
+## 0.3.62
+Mod 0.3.62 (bridge DLL unchanged at 0.9.2, relay at 0.3.0). Removed two config.json settings that
+0.3.59 (each game flies another player's throw with its own physics) had changed the meaning of.
+- Removed `landing`. Another player's thrown book now always ends exactly where it rests for the
+  thrower (the old default, "snap"). "physics" left each game's copy where its own physics put it,
+  so the players' libraries slowly stopped matching, which the drift check (plan step 7) and host
+  migration (step 10) can't allow.
+- Removed `live_drops`. Others' dropped and thrown books always show falling. It was meant to save
+  the stream of positions a falling book sent; a throw is one message since 0.3.59, and turning it
+  off also stopped that message, so books jumped to where they landed.
+- config.json format 4: the mod removes both keys from existing files by itself (keeping a copy as
+  `config.before-<version>.json`). The plan's Mod Settings lose "landing mode" and "live drops".
+
+## 0.3.61
+Mod 0.3.61 (bridge DLL unchanged at 0.9.2, relay at 0.3.0). Two fixes to the join replay (plan
+step 4) left over from relying on the game's own code (0.3.56 to 0.3.58).
+- Fix: after joining, every book shelved earlier in that session was likely drawn twice in your
+  game. The host's save already has those books in their slots, drawn as the game's floor copy
+  with the book itself hidden; the replay's "shelved" for such a book then showed the book itself
+  as well. A book already in its slot is now left exactly as the save drew it.
+- A spell's flight in progress when someone joins isn't replayed, like a throw's: its "shelved"
+  follows when it lands. Before, the joiner's game flew the book again from where the caster's
+  hands were when the replay was taken.
+- Tests: A shelves book 6 into the second bookcase before B joins, and B's loaded save has it there
+  as a floor copy; after the replay it must still be one, actor hidden (0.3.60 fails it). A spell
+  line fed to B as part of a replay must not start a flight (0.3.60 fails it).
+
+## 0.3.60
+Mod 0.3.60, bridge DLL 0.9.2 (the relay is unchanged at 0.3.0). Everyone in a session must update:
+a game refuses to join a host whose bridge version differs.
+- Removed Steam invites: they caused more trouble than they were worth.
+  - The bridge no longer listens for Steam's "join this lobby" request (an accepted invite or the
+    friends list's "Join game"). Inside the game it never arrived anyway: the DLL can't receive
+    Steam callbacks without taking the game's own.
+  - Ctrl+F3 no longer looks for a pending invite first. It joins a friend's game on Steam, else an
+    open game on the relay, as before. The "a friend invited you" notice and its Ctrl+F3
+    confirmation are gone.
+  - Plan: the Steam invites step (8), the invite prompt, the Invite friends button and the Do Not
+    Disturb setting are dropped. The Lobby Browser will list friends' Steam games too, so
+    friends-only games can still be joined.
+- Steam friends still find each other's game through its friends-only Steam lobby, and the Steam
+  route is unchanged.
+
+## 0.3.59
+Mod 0.3.59 (bridge DLL unchanged at 0.9.1, relay at 0.3.0). Third step of relying on the game's own
+code.
+- A book another player throws or drops now flies under your game's own physics. The thrower's game
+  sends one message as the book leaves their hands: where it is, how fast it moves and how fast it
+  spins. Your game launches it from there at that speed.
+  - Before, the thrower sent the book's position many times a second for its whole flight, and your
+    mod moved it along that path every frame. That was the likely cause of the lag when throwing on
+    weaker PCs.
+  - When the book comes to rest for the thrower, their "placed" message moves it to exactly that
+    spot in your game once your physics has landed it ("snap", as before), so both games agree
+    where it lies.
+  - A book that leaves the hands without physics moving it within 0.3 s still has its path
+    streamed, as before.
+  - A throw in progress when someone joins isn't replayed: its "placed" follows.
+- Test: in the harness, A's throw has a launch speed and B's physics flies it. The sims assert that
+  B launches it once and that the mod never moves it while physics does.
+
+## 0.3.58
+Mod 0.3.58 (bridge DLL unchanged at 0.9.1, relay at 0.3.0). Second step of relying on the game's own
+code.
+- Another player's Auto-Shelving spell now plays as the game's own spell flight in your game: the
+  curve, the magic trail and the glow. Your bookcase fills the slot and counts the book when it
+  arrives (`ReturnBookToCase`).
+  - The caster sends one message per book: which bookcase, which slot, and where it leaves from.
+    Before, each book's whole path was streamed many times a second, and your mod moved the book
+    along it every frame.
+  - The caster's game names the target slot only by its position, so the mod finds the slot from
+    the bookcase's slot positions, read once per bookcase.
+  - Safety nets: if the slot can't be found, the flight is streamed as before. If a flight hasn't
+    arrived after 12 s, the book is shelved the usual way. If someone grabs a book mid-flight, its
+    flight stops.
+- Test: the harness's bookcase flies books with the spell call as the game does. The sims assert
+  that both spell books are flown by the receiver's game, and that its mod never moves them during
+  the flight.
+
+## 0.3.57
+Mod 0.3.57 (bridge DLL unchanged at 0.9.1, relay at 0.3.0). First step of relying on the game's own
+code instead of the mod's copies of it, for performance.
+- A book another player shelves now runs the game's own shelving, exactly as for your own books:
+  - the game's slide into the slot;
+  - the book attached to its bookcase;
+  - the counters;
+  - the yellow or orange glow;
+  - then the floor copy.
+
+  The game animates only books your character holds, so the mod lends the book to your character
+  for that one call (the game takes it back at once). If the game still doesn't start the slide,
+  the bookcase puts the book straight into its slot, as when a save loads.
+- Removed the mod's own copy of all that:
+  - the slide it moved by hand every frame;
+  - the glow it started and checked;
+  - its call to the game's end of shelving;
+  - the hooks on `MoveToBookCase` and `ToBookCase__FinishedFunc`.
+- The green slot preview that stayed on a shelf after another player took a book from it: the
+  bookcase shows it whenever a book leaves a slot. The mod now hides it right away on that one
+  bookcase, unless you're aiming at it. This replaces two delayed passes that switched highlights
+  off on every bookcase and book involved.
+- Book traces show each book's bookcase (`case=`) and whether a character holds it (`owner=`).
+- Test: the harness's bookcase slides only books the local character holds, as the game does. Each
+  sim asserts that others' shelvings use the game's slide and never the fallback, and that the
+  preview is hidden.
+
+## 0.3.56
+Mod 0.3.56 (bridge DLL unchanged at 0.9.1, relay at 0.3.0). From a study of the game's own book
+and bookcase code (notes in `docs/game-notes.md`).
+- Fix: books another player shelved on a high shelf (the 2nd floor's top shelf) went back to where
+  they first appeared in your game, with "The book went past the boundaries of the map". In your
+  game, the bookcase never took such a book as its own: the game only does that for a book you hold.
+  When the mod then set the book down, the game treated it as a loose book far above the floor and
+  sent it back. The mod now attaches the book to its bookcase as the game does.
+- Fix: grabbing a book another player had shelved didn't take it off that bookcase in your game. The
+  slot kept the book and "Books well placed" didn't go down. This is likely why a grabbed book could
+  turn out to be a "fake" that snapped back to the shelf.
+- Fix: a book another player took off a high shelf could go back to its spawn point too. The mod
+  stopped its physics even though it wasn't falling, which ran the same check.
+- A book another player shelves becomes the game's cheap floor copy once its glow ends, as your own
+  do. Before, it stayed a full actor.
+- The mod's fallback for emptying a slot used a call the game ignores. It is gone: the game's own
+  detach always empties the slot.
+- Test: the harness's book and bookcase now behave like the game's (slots on a shelf above the
+  floor, attachment, the boundary check). Each sim asserts that no book is sent back to its spawn
+  point and that taking a book off a shelf reaches the bookcase. 0.3.55 fails it with four resets.
+
+## 0.3.55
+Mod 0.3.55 (no code change; bridge DLL unchanged at 0.9.1, relay at 0.3.0).
+- Fix: on a fresh install from `LibrarianMP-<version>-Install-with-UE4SS.zip`, the mod never
+  loaded: no `UE4SS.log`, no error. The zip bundled stable UE4SS 3.0.1, which doesn't support
+  Unreal Engine 5.5 (Librarian's engine; only UE4SS's experimental builds do). It now bundles the
+  experimental build that runs this game (Git SHA `0196ef29`, the one the Archipelago mod installs),
+  kept in `package/ue4ss` with its MIT licence and checksums. Its loader also says "Failed to load
+  UE4SS.dll" when something stops it, instead of failing silently.
+- Players who installed 0.3.54 or earlier from that zip on a PC without another UE4SS: extract this
+  version's Install-with-UE4SS zip into the game folder again (it replaces `dwmapi.dll` and
+  `UE4SS.dll`). The in-game updater only updates the mod, not UE4SS.
+
+## 0.3.54
+Mod 0.3.54 (bridge DLL unchanged at 0.9.1, relay at 0.3.0).
+- Fix: a short freeze (0.21 s in a 0.3.53 trace) when another player picked up a stack of books.
+  For each book picked up, the mod looked for it on every shelf in your game, reading every slot of
+  every bookcase (73 bookcases, about 3,000 slots), so 9 books meant tens of thousands of reads in
+  one frame. Books flying through the air (thrown, or shelved by a spell) were looked up that way
+  every 0.2 s too. Now the mod keeps a table of which book sits in which slot: read once 5 s after a
+  level loads, updated by every shelving it sees (the game's and its own), checked against the slot
+  on each lookup, and refreshed one bookcase every 0.25 s in the background.
+- Test: the `stack` simulation has 60 more bookcases; B's game work in any second, including the
+  one when A picks the stack up, must stay under 200 calls (the old search: 348).
+
+## 0.3.53
+Mod 0.3.53, bridge DLL 0.9.1 (relay unchanged at 0.3.0).
+- Fix: when another player shelved books, the other games froze for about 0.3 s, about once a
+  second while they kept shelving (seen in a 0.3.52 trace). After each book another player shelves,
+  the mod switches off the game's placement preview and highlights (0.3.34). It did that on every
+  bookcase and on all 3,072 books, and switching a book's same-type highlight off makes the game
+  update and hide its floor copy: about 9,000 game calls per sweep, twice per shelved book. Now it
+  clears only the bookcases those books went into and those books themselves. The trace showed the
+  preview only ever on the bookcases being filled and no book's same-type highlight ever switched on.
+  This was in every version since 0.3.34, `main` included.
+- The restart after an update starts the game the way it was started: a game Steam launched goes
+  through Steam as before; a game started from `Librarian-Win64-Shipping.exe` directly (Steam sets
+  `SteamGameId` or `SteamClientLaunch` only for the games it launches) is started from that exe again,
+  in its own folder. The DLL's restart and the fallback updater's follow the same rule; `bridge.log`
+  says which one it used.
+- Tests: the game simulations have a second bookcase nobody shelves into; clearing must leave it
+  alone and touch only the shelved books (the old sweep touched both bookcases and every book).
+  `TestRelaunchTarget` covers the restart's choice.
+
+## 0.3.52
+Plan step 4: the host model (mod 0.3.52, bridge DLL 0.9.0; the relay is unchanged at 0.3.0).
+Everyone in a session must update: a game refuses to join a host whose bridge version differs
+(through the relay as before, now also through a friend's Steam lobby), with a message saying so.
+- Every game hosts its own library as soon as its level loads; joining is now something you choose.
+  **Ctrl+F3** joins a game: the friend whose Steam invite you accepted, else a friend's game on
+  Steam, else an open game on the relay (one with no lobby password). If players are already in
+  your library, or you are in someone else's game, the first press says so and a second press
+  within 10 s goes ahead. Ctrl+F3 is for everyone until the Lobby Browser (plan step 6) replaces it.
+- Accepting a friend's invite in the Steam overlay joins at once when nobody would be disconnected;
+  otherwise the game says so and Ctrl+F3 confirms (for 5 minutes).
+- When the game you joined ends (the host left, you were refused, the link broke), you are told why
+  on screen and your own library is open to others again.
+- Joining: the host's game saves fresh for each joiner and shows "<name> is joining". The joiner
+  loads that save (own saves backed up as before), then tells the host it is ready. The host's hub
+  then sends the latest state of every book and only then shows the new player to everyone
+  ("<name> joined"). Whatever happened while the joiner was loading arrives once, after the load:
+  before, events during the transfer were applied to the joiner's old world and lost. A joiner
+  sends nothing (pose, books) until then.
+- On-screen notices for players joining and leaving.
+- Host options in `config.json`: `who_can_join` (`anyone` on the relay, `password`, `friends`: Steam
+  friends and invites only, not listed on the relay). The bridge also takes `max_players` and
+  `accepting` (closing the door without ending the session) at any time from the mod (`net_set`),
+  for the status panel and pause menu to come.
+- A refused join (`full`, `closed`) now ends the attempt at once instead of waiting 15 s. A friend's
+  Steam lobby that never answers is skipped for a minute, so the next Ctrl+F3 tries other games.
+- `hosting: false` now means "don't open my library"; you can still join a game with Ctrl+F3.
+- A level load always counts as a new world (the load-map hook), even when the level and the
+  character keep their names, so cached objects are dropped when a joiner loads the host's save.
+- Config format 3: `steam_host` and `host_after` are removed (also from dev configs); a
+  `lobby_password` from before becomes `who_can_join: "password"`.
+- Removed: the automatic join-or-host search, the lower-Steam-ID tie-break, the hub's state replay
+  at hello (now after `ready`). Ghost sends `ready` as soon as it is welcomed.
+- Tests: in every game simulation both games host and B joins with Ctrl+F3; A shelves a book while
+  B loads its save, and B must get it from the replay, inserted once. New `closed` simulation: A
+  takes no new players for 6 s, B is refused through Steam, hosts again and gets in after. The
+  hub test covers ready, replay and announcing.
+- Not tried on real Steam yet (the Steam route as a whole is still untested there).
+## 0.3.51
+Mod 0.3.51 (bridge DLL unchanged at 0.8.3, relay at 0.3.0). A game whose network DLL Windows
+refuses can update again.
+- Windows' Smart App Control (or an antivirus) can refuse the mod's network DLL. The updater lived in
+  that DLL, so such a game could never update, and every later version brings a new DLL that Windows
+  doesn't know either. Now, when the DLL can't load, a fallback updater does the same job through
+  PowerShell (part of Windows): the same check (full releases, or the test channel), the same prompts
+  and Ctrl+F11, the same install (checked against `SHA256SUMS.txt`, replaced files backed up to
+  `backup-<version>/`, `config.json`, `enabled.txt`, `ipc/` and existing bridge files left alone) and
+  the same restart through Steam (a helper created through WMI). The game never waits for it: the
+  script runs in the background and reports through `update/state.json` as the DLL does.
+- The script is written by the mod into `update/` (so it carries no "downloaded from the internet"
+  mark) and uses only plain PowerShell commands, so it also runs where Windows limits unsigned
+  scripts (Constrained Language Mode). The mod picks the release and passes on only the project's
+  own GitHub download URLs. Off Windows (Proton) there is no fallback; if PowerShell doesn't answer
+  within 5 minutes the step is given up and logged. `"fallback_update": false` in config.json turns
+  it off.
+- A game already stuck on 0.3.47 (DLL refused) has no fallback yet: install this version by hand
+  once (extract `LibrarianMP-0.3.51-Mod.zip` over the game); later versions then arrive by themselves.
+  The new DLL is still refused, so networking stays off on that PC until the DLL is signed or Smart
+  App Control is off.
+- Tests: `test/fallback_update_test.lua` (release choice, URL check, install and restart steps, a step
+  PowerShell never finishes, no fallback off Windows, script ASCII and free of what Constrained
+  Language Mode refuses). The PowerShell script itself is not run by the tests (no PowerShell on the
+  Linux test machines): check it on Windows.
+
+## 0.3.50
+Performance fix (mod 0.3.50, bridge DLL 0.8.3; the relay is unchanged at 0.3.0). When one player
+carried more than one book, the other players' games got slower and slower until unplayable.
+Two causes, one in the mod (also in main 0.3.45) and one in the bridge (new in 0.3.47):
+- Mod: holding several books, the game shows them all in your hands, and your game streams each
+  one's pose 15 times a second. The other games remembered one carried book per player, so every
+  one of those lines ran the whole pick-up again on them (a search through every shelf slot,
+  physics off, show and hide, a fresh smoothing track), about 75 times a second for 5 books, and
+  only the last book was shown. A slower frame then had more lines to apply, which made the next
+  frame slower still. Carried books are now remembered per book: a pick-up is applied once, and
+  each streamed line after that only moves the book. Every book in a stack is shown where the
+  holder's game shows it. A streamed book that stops while its holder walks away went into their
+  bag: it is hidden, as their game hides it.
+- Bridge (link): one lost line made the receiver drop every line after it, and the sender answered
+  each request (and its 1.5 s timer) by sending its whole backlog again. Under a steady stream on a
+  route with limited room (the relay's queue, Steam's bandwidth) that grew second by second into a
+  flood that kept the route full and never recovered. Now the receiver keeps lines that arrive after
+  a gap and asks for just the missing ones (`rq` lists them); resends go 64 at a time, and the timer
+  waits twice as long each time a resend brings no progress (1.5 s up to 12 s). A route change still
+  sends the backlog, as before.
+- Tests: `bridge/link_burst_test.go` (90 s of 8 carried books over a route that drops lines and
+  overflows: traffic must stay flat, the backlog small, every line delivered in order; the old link
+  went from 150 to over 2,100 lines a second and lost half the lines); a new `stack` game simulation
+  (A carries all five books for 26 s, then puts one in its bag): lines and game work per second on B
+  must stay flat, each pick-up is applied once, B shows the stack as A does and hides the bagged book.
+- The book trace no longer writes a line for each streamed pose of a book already carried (a stack
+  filled a 42 MB trace).
+
 ## 0.3.49
 Mod 0.3.49, bridge DLL 0.8.2 (relay unchanged at 0.3.0). A relay restart or crash no longer drops
 anyone on the relay route.

@@ -64,23 +64,61 @@ function cases_by_name(rebuild)
     return S.cases
 end
 
+--- Where each shelved book is: book full name -> { case=, cname=, idx= } (0-based slot). Looking
+--- through every slot of every bookcase (73 bookcases, ~3,000 slots) for each book another player
+--- picked up froze the game when they grabbed a stack (0.21 s for 9 books, 0.3.53 trace), and a
+--- flying book was looked up that way every 0.2 s. So the slots are read once per world, then kept
+--- up to date: the InsertBook hook records every shelving here (the game's and ours), a detach
+--- removes the entry, and a quiet pass re-reads one bookcase every 0.25 s in case a slot changed
+--- some other way. Each lookup checks the slot still holds the book.
+function scan_case(cname, c)
+    local idx = S.slot_of
+    pcall(function()
+        local pbi = c.PlacingBookInfo
+        for i = 1, #pbi do
+            local b = pbi[i]
+            local n = valid(b) and full_name(b)
+            if n then idx[n] = { case = c, cname = cname, idx = i - 1 } end
+        end
+    end)
+end
+
+function slot_index()
+    if S.slot_of then return S.slot_of end
+    S.slot_of, S.slot_scan = {}, nil
+    for cname, c in pairs(cases_by_name(false)) do
+        if valid(c) then scan_case(cname, c) end
+    end
+    return S.slot_of
+end
+
+--- Record a shelving seen by the InsertBook hook (any book, any player, spells too).
+function note_slot(case, idx, b)
+    local n, cn = valid(b) and full_name(b), valid(case) and full_name(case)
+    if n and cn and type(idx) == "number" then slot_index()[n] = { case = case, cname = cn, idx = idx } end
+end
+
+--- One bookcase per call, round robin (from the tick, every 0.25 s).
+function slot_refresh_tick()
+    if not S.slot_of then return end
+    local cases = cases_by_name(false)
+    local cname, c = next(cases, S.slot_scan)
+    if cname == nil then cname, c = next(cases) end
+    S.slot_scan = cname
+    if cname and valid(c) then scan_case(cname, c) end
+end
+
 --- Which bookcase slot holds this book, if any: case object, its full name, and the 0-based slot.
 function find_case_slot(book)
     local name = full_name(book)
-    local fc, fn, fi
-    for cname, c in pairs(cases_by_name(false)) do
-        if valid(c) then
-            pcall(function()
-                local pbi = c.PlacingBookInfo
-                for i = 1, #pbi do
-                    local b = pbi[i]
-                    if valid(b) and full_name(b) == name then fc, fn, fi = c, cname, i - 1; return end
-                end
-            end)
-            if fc then break end
-        end
-    end
-    return fc, fn, fi
+    if not name then return nil end
+    local idx = slot_index()
+    local e = idx[name]
+    if not e then return nil end
+    local here = valid(e.case) and slot_book(e.case, e.idx)
+    if here and full_name(here) == name then return e.case, e.cname, e.idx end
+    idx[name] = nil -- it left that slot (picked up, or the entry is old)
+    return nil
 end
 
 function slot_book(case, idx)
@@ -134,13 +172,42 @@ end
 -- The game picks a book up with SetSimulate(false) then SetActorVisible(true), and it also swaps
 -- books near the crosshair back and forth on its own, so a book we move is kept visible each tick.
 
---- Take a book over so we can move it (someone else carries or throws it), in the game's order:
---- stop physics (which rests it), then show the actor and hide its floor copy. Then move it.
-function freeze_and_move(b, loc, r)
-    local ok = pcall(function() b:SetSimulate(false) end)
-    if not ok then
+-- A book's bookcase (decompiled BP_GrabbingBook/BP_BookCase, 0.3.56): the book's AttachedActor is
+-- the bookcase holding it. The game sets it in MoveToBookCase (which does nothing for a book the
+-- local player doesn't hold, so never for another player's shelving), in MoveToCaseWithSkill and
+-- in the bookcase's SetPlacingBookInfo (save load), and clears it in DetachActor when a player
+-- grabs the book; DetachActor tells the bookcase (BookDetached: empties the slot, lowers the
+-- counters) only if the book is attached to it. And SetSimulate(false) on a book that isn't
+-- attached checks the navigation mesh under it: a book resting far above the floor (a top shelf)
+-- is sent back to its spawn point with "The book went past the boundaries of the map".
+function unattach_book(b)
+    pcall(function() b.AttachedActor = nil end)
+    local still; pcall(function() still = b.AttachedActor end)
+    if valid(still) then log("could not clear a book's bookcase: " .. short(full_name(b) or "?")) end
+end
+
+--- Whether physics moves the book now (nil if that can't be read).
+function book_simulating(b)
+    local sim; pcall(function() sim = b:IsSimulatePhysics() end)
+    if type(sim) ~= "boolean" then
         local mesh = book_mesh(b)
-        if mesh then pcall(function() mesh:SetSimulatePhysics(false) end) end
+        if mesh then pcall(function() sim = mesh:IsSimulatingPhysics(FName("None")) end) end
+    end
+    if type(sim) ~= "boolean" then return nil end
+    return sim
+end
+
+--- Take a book over so we can move it (someone else carries or throws it), in the game's order:
+--- stop physics if it falls (which rests it), then show the actor and hide its floor copy. Then
+--- move it. A book at rest needs no SetSimulate(false), and for one off the floor (on a shelf it
+--- was just taken from) that call would send it back to its spawn point (see above).
+function freeze_and_move(b, loc, r)
+    if book_simulating(b) ~= false then
+        local ok = pcall(function() b:SetSimulate(false) end)
+        if not ok then
+            local mesh = book_mesh(b)
+            if mesh then pcall(function() mesh:SetSimulatePhysics(false) end) end
+        end
     end
     pcall(function() b:SetActorVisible(true) end)
     if loc and not near_origin(loc) then set_book_pose(b, loc, r) end
@@ -196,109 +263,140 @@ end
 function detach_here(b)
     local case, cname, idx = find_case_slot(b)
     if not case then return false end
+    -- The game's own detach empties the slot and lowers the counters; then the book is loose here
+    -- (as the game's DetachActor leaves it). (SetPlacingBookInfo can't empty a slot: the game
+    -- ignores anything but a book there.)
+    local looking; pcall(function() looking = case.LookingIdx end)
     local ok = applying(function() case:BookDetached(b) end)
-    -- If the game's own detach did not clear the slot, clear it directly.
+    unattach_book(b)
+    -- BookDetached also shows the bookcase's green slot preview, which only the local player's own
+    -- aim (Looking / EndLooking) hides again. Hide it now unless I'm aiming at this bookcase.
+    if type(looking) ~= "number" or looking < 0 then pcall(function() case:EndLooking() end) end
     if slot_book(case, idx) and full_name(slot_book(case, idx)) == full_name(b) then
-        applying(function() case:SetPlacingBookInfo(idx, nil) end)
+        log("BookDetached left " .. short(full_name(b) or "?") .. " in its slot")
     end
+    if S.slot_of then S.slot_of[full_name(b) or ""] = nil end
     return ok
 end
 
---- The game's verdict on a book it has just been told to shelve. Traced (0.3.27): InsertBook calls
---- the book's Correct(IsAbsCorrect) at once for the right bookcase, which sets NeedPlayCorrectEffect
---- and "Is Abs Correct"; the glow itself (timeline CorrectEffect: yellow for the right slot, faint
---- orange for the right bookcase in the wrong order) only starts when the shelving animation ends
---- (ToBookCase__FinishedFunc) and lasts 1 s, after which the game draws the book as its floor copy.
---- No Correct means a wrong bookcase: no glow.
---- Returns "abs", "near", "none", or nil if the flags can't be read.
-function placement_glow(b)
-    local need, abs
-    pcall(function() need = b.NeedPlayCorrectEffect end)
-    pcall(function() abs = b["Is Abs Correct"] end)
-    if type(need) ~= "boolean" then return nil end
-    if not need then return "none" end
-    return abs == true and "abs" or "near"
-end
-
-function glow_playing(b)
-    local on; pcall(function() on = b.CorrectEffect:IsPlaying() end)
-    return on
-end
-
---- Last resort: run the game's own end of the shelving animation, which starts the glow. Done
---- only if starting the glow's timeline didn't work; the book is put back if it moved.
-function finish_like_game(b, pose)
-    local ok, err = applying(function() b:ToBookCase__FinishedFunc() end)
-    local now = book_pose(b)
-    if pose and now and math.abs(now.X - pose.loc.X) + math.abs(now.Y - pose.loc.Y) + math.abs(now.Z - pose.loc.Z) > 5 then
-        freeze_and_move(b, pose.loc, pose.r)
-        trace("glow: the game's animation end moved " .. short(full_name(b)) .. " to " .. fmt3(now) .. ": put back")
-    end
-    return ok, err
-end
-
---- Start the game's placement glow on another player's book that the mod slid into its slot: the
---- game never ends its own shelving animation for it, so it never starts the glow. Skipped when
---- the game's animation did end (it started the glow itself) or for a wrong bookcase.
-function play_glow(b, sh)
-    local n = full_name(b) or ""
-    local g = sh.glow
-    if not cfg.shelve_glow or not valid(b) then return end
-    if (S.glowed[n] or -1) >= sh.t then trace("glow: the game's own animation ended on " .. short(n)); return end
-    if g ~= "abs" and g ~= "near" then trace(("glow: none for %s (%s)"):format(short(n), tostring(g))); return end
-    local loc, r = book_pose(b)
-    local pose = loc and { loc = loc, r = r }
-    local ok, err = pcall(function() b.CorrectEffect:PlayFromStart() end)
-    trace(("glow: %s on %s, CorrectEffect started%s"):format(g, short(n), ok and "" or (" failed: " .. tostring(err))))
+--- Shelve another player's book in my game with the game's own calls, so it does everything as
+--- for my own: the slide into the slot (MoveToBookCase, timeline ToBookCase), the book attached to
+--- its bookcase, the counters, the placement glow and then the floor copy. MoveToBookCase does
+--- nothing for a book my character doesn't hold, so the book is lent to my character for the
+--- call (MoveToBookCase clears OwningCharacter at once). If the slide still didn't start, the
+--- bookcase's SetPlacingBookInfo puts the book in its slot at once (what a save load does).
+function game_shelve(pawn, case, idx, b)
+    -- A verdict from an earlier shelving must not glow this one (InsertBook gives the new one).
+    pcall(function() b.NeedPlayCorrectEffect = false end)
+    pcall(function() b["Is Abs Correct"] = false end)
+    local ok, err = applying(function()
+        if valid(pawn) then b.OwningCharacter = pawn end
+        case:InsertBook(idx, b)
+    end)
     if not ok then
-        local ok2, err2 = finish_like_game(b, pose)
-        trace("glow: ran the game's animation end instead" .. (ok2 and "" or (", failed: " .. tostring(err2))))
+        pcall(function() b.OwningCharacter = nil end)
+        log("InsertBook failed: " .. tostring(err))
+        return false
+    end
+    if not cfg.shelve_glow then pcall(function() b.NeedPlayCorrectEffect = false end) end
+    local owner, attached
+    pcall(function() owner = b.OwningCharacter end)
+    pcall(function() attached = b.AttachedActor end)
+    if valid(owner) or not valid(attached) then
+        -- MoveToBookCase didn't take the book: don't leave it in my character's hands.
+        pcall(function() b.OwningCharacter = nil end)
+        applying(function() case:SetPlacingBookInfo(idx, b) end)
+        pcall(function() b:SetActorVisible(false) end)
+        trace("shelving: the game's slide did not start for " .. short(full_name(b) or "?") .. ", placed it in its slot")
+    end
+    return true
+end
+
+--- Where a bookcase's slots are (its SpawnPoints, in slot order), read once per world: a spell
+--- names its target slot by transform only.
+function slot_spots(cname, case)
+    S.slot_spots = S.slot_spots or {}
+    local spots = S.slot_spots[cname]
+    if spots then return spots end
+    spots = {}
+    pcall(function()
+        local sp = case.SpawnPoints
+        for i = 1, #sp do
+            local c = sp[i]
+            spots[i] = (valid(c) and v3(c:K2_GetComponentLocation())) or false
+        end
+    end)
+    S.slot_spots[cname] = spots
+    return spots
+end
+
+--- The slot (0-based) of a bookcase at a world location, or nil.
+function slot_at(cname, case, loc)
+    local best, bd
+    for i, l in ipairs(slot_spots(cname, case)) do
+        if l then
+            local d = math.abs(l.X - loc.X) + math.abs(l.Y - loc.Y) + math.abs(l.Z - loc.Z)
+            if not bd or d < bd then best, bd = i - 1, d end
+        end
+    end
+    if bd and bd < 5 then return best end
+    return nil
+end
+
+--- A spell of mine (Auto-Shelving) sends one of my books to a slot (the game's MoveToCaseWithSkill,
+--- hooked): tell the others once, so their games fly it there with their own spell flight
+--- (BP_BookCase ReturnBookToCase) instead of being streamed its path. Its "shelved" follows when
+--- it lands here (follow_drops), as before.
+function send_spell(b, tfp, casep, popp)
+    local tf, case, pop
+    pcall(function() tf = tfp:get() end)
+    pcall(function() case = casep:get() end)
+    pcall(function() pop = popp:get() end)
+    local n, k = full_name(b), book_key(b)
+    local cname = valid(case) and full_name(case)
+    local loc
+    pcall(function() loc = v3(tf.Translation) end)
+    local idx = cname and loc and slot_at(cname, case, loc)
+    if not (n and k and idx) then
+        trace("spell " .. short(n or "?") .. ": target slot not found, its flight is streamed")
         return
     end
-    S.glowcheck[n] = { b = b, t = S.clock, pose = pose }
+    local m = { t = "book", key = k, st = "spell", obj = n:match("([^%.:]+)$"), case = cname, idx = idx,
+                pop = pop == true or nil }
+    -- Where it leaves from: the book if it is shown, else my hands.
+    local hidden; pcall(function() hidden = b.bHidden end)
+    local l, r
+    if hidden ~= true then l, r = book_pose(b) end
+    if not l then l, r = hand_pose() end
+    if l then m.x, m.y, m.z, m.p, m.yw, m.r = r1(l.X), r1(l.Y), r1(l.Z), r1(r.Pitch), r1(r.Yaw), r1(r.Roll) end
+    send_book(m)
+    local st = S.settling[n]
+    if st then st.spell_sent = true end
 end
 
---- The game shows where a held book would go (a green preview book in the slot the player aims
---- at, "Looking"/"EndLooking" on the bookcase; also the matching-shelf and same-type highlights)
---- and clears it when the book is placed or put away. For a book another player places here that
---- never happens, and the green preview stayed on the shelf. After each such placement, switch
---- all of these off, unless I hold a book myself (then they are mine and right).
-function schedule_clear()
-    S.clear_at = { S.clock + 0.3, S.clock + 1.5 }
+--- Stop the game's spell flight of a book here (someone took it mid-flight).
+function cancel_spell(b, bname)
+    S.spelling[bname] = nil
+    pcall(function() b.BezierCurveMove:Stop() end)
+    pcall(function() b.NS_MagicTrail_01:SetActive(false, false) end)
 end
 
-function clear_highlights(pawn)
-    if #bag_items(pawn) > 0 then return end
-    local nc, nb = 0, 0
-    for _, c in pairs(FindAllOf("BP_BookCase_C") or {}) do
-        if valid(c) then
-            pcall(function() c:EndLooking() end)
-            pcall(function() c:ToggleCorrectBookCaseEffect(false) end)
-            nc = nc + 1
-        end
-    end
-    for _, b in pairs(FindAllOf("BP_GrabbingBook_C") or {}) do
-        if valid(b) then
-            pcall(function() b:ToggleSameTypeEffect(false) end)
-            nb = nb + 1
-        end
-    end
-    trace(("cleared placement highlights on %d bookcases, %d books"):format(nc, nb))
-end
-
---- 0.2 s after starting a glow, check its timeline runs; if not, try the game's animation end.
-function glow_tick()
-    for n, c in pairs(S.glowcheck) do
-        if not valid(c.b) then S.glowcheck[n] = nil
-        elseif S.clock - c.t > 0.2 then
-            S.glowcheck[n] = nil
-            local on = glow_playing(c.b)
-            if on == false and (S.glowed[n] or -1) < c.t then
-                local ok, err = finish_like_game(c.b, c.pose)
-                trace(("glow: CorrectEffect not playing on %s, ran the game's animation end%s"):format(short(n),
-                    ok and "" or (" failed: " .. tostring(err))))
-            else
-                trace(("glow: CorrectEffect playing on %s: %s"):format(short(n), tostring(on)))
+--- Others' spell flights here: the game fills the slot when the book arrives. If it hasn't after
+--- 12 s, shelve it the usual way (every 0.5 s, only while there is one).
+function spell_tick(pawn)
+    for n, sp in pairs(S.spelling) do
+        local b = sp.b
+        local here = valid(sp.case) and slot_book(sp.case, sp.idx)
+        if not valid(b) or not valid(sp.case) then
+            S.spelling[n] = nil
+        elseif here and full_name(here) == n then
+            S.spelling[n] = nil
+            note_slot(sp.case, sp.idx, b)
+        elseif S.clock - sp.t > 12 then
+            cancel_spell(b, n)
+            if not here then
+                local ok = game_shelve(pawn, sp.case, sp.idx, b)
+                trace(("spell flight of %s never arrived: shelved it (%s)"):format(short(n), tostring(ok)))
             end
         end
     end
@@ -323,11 +421,27 @@ function apply_book(pawn, m)
         log(("book %s from #%s: no such book here (different save?)"):format(m.key, tostring(m.from)))
         return
     end
+    local bname = full_name(b) or ""
+    -- "carry" for a book already shown in this player's hands: only the new pose. A player can
+    -- hold a stack of books, all in view, each streamed at pose rate; each line used to run the
+    -- whole pick-up again (shelf search, physics, show/hide), because only one book per player was
+    -- remembered, and the other games slowed down until unplayable (0.3.48).
+    if m.st == "carry" then
+        local c = S.carried[bname]
+        if c and c.from == m.from and c.b == b then
+            if m.x and not near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then
+                c.tr = c.tr or track_new(nil, { "P", "Yw", "R" })
+                track_push(c.tr, m.ts, { X = m.x, Y = m.y, Z = m.z, P = m.p or 0, Yw = m.yw or 0, R = m.r or 0 })
+                c.rx, c.bagged = S.clock, nil
+            end
+            S.carry_stats.fast = S.carry_stats.fast + 1
+            return
+        end
+    end
     if in_my_bag(pawn, b) then
         log(("book %s: #%s has it too, but it is in your bag; keeping yours"):format(m.key, tostring(m.from)))
         return
     end
-    local bname = full_name(b) or ""
     if trace_f then
         trace(("<- #%s %s %s %s | before: %s"):format(tostring(m.from), m.st, short(bname),
             m.x and ("%.0f,%.0f,%.0f"):format(m.x, m.y or 0, m.z or 0) or "", book_state(b)))
@@ -336,29 +450,33 @@ function apply_book(pawn, m)
     -- While my own dropped book is still falling, my game's physics is the authority. A "fly" or
     -- "placed" for it can only be an echo of my own messages (two bridges attached at once):
     -- applying it would freeze my book in mid-air, and I would then report it resting there.
-    if S.settling[bname] and (m.st == "fly" or m.st == "placed") then return end
+    if S.settling[bname] and (m.st == "fly" or m.st == "throw" or m.st == "placed") then return end
     -- "carry": where the holder's game shows the book in their hands, streamed while it moves.
     -- The first one (e.g. after joining) also does what "held" does.
     if m.st == "carry" then
-        local c = S.carried[m.from]
-        if not (c and c.name == bname) then
-            apply_book(pawn, { t = "book", key = m.key, obj = m.obj, from = m.from, st = "held" })
-            c = S.carried[m.from]
-        end
-        if c and c.name == bname and m.x and not near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then
+        apply_book(pawn, { t = "book", key = m.key, obj = m.obj, from = m.from, st = "held" })
+        local c = S.carried[bname]
+        if c and c.from == m.from and m.x and not near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then
             c.tr = c.tr or track_new(nil, { "P", "Yw", "R" })
             track_push(c.tr, m.ts, { X = m.x, Y = m.y, Z = m.z, P = m.p or 0, Yw = m.yw or 0, R = m.r or 0 })
+            c.rx = S.clock
         end
         return
     end
     local hand -- the streamed path of this book while it was carried, if any
-    for id, c in pairs(S.carried) do if c.name == bname then hand = c.tr; S.carried[id] = nil end end
+    do
+        local c = S.carried[bname]
+        if c then
+            hand = c.tr; S.carried[bname] = nil
+            if S.carry_last[c.from] == bname then S.carry_last[c.from] = nil end
+        end
+    end
     local function pose_of(mm) return { X = mm.x, Y = mm.y, Z = mm.z }, { Pitch = mm.p or 0, Yaw = mm.yw or 0, Roll = mm.r or 0 } end
 
     if m.st == "fly" then
         -- Someone dropped or threw this book: show it falling. The first frame takes it off any
         -- shelf here and shows it; the tick moves it along the interpolated path (move_flying).
-        if not (cfg.live_drops and m.x) or near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then return end
+        if not m.x or near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then return end
         S.remote_held[m.key] = nil
         local f = S.flying[bname]
         if not f or f.b ~= b then
@@ -383,54 +501,104 @@ function apply_book(pawn, m)
     local was_flying = S.flying[bname] ~= nil
     S.flying[bname] = nil -- any other state ends a flight
     S.landing[bname] = nil
+    if S.spelling[bname] and m.st ~= "shelved" and m.st ~= "spell" then cancel_spell(b, bname) end
+
+    if m.st == "throw" and m.x then
+        -- Someone threw or dropped this book: my game's own physics flies it from where it left
+        -- their hands, at their launch speed. Their "placed" (or "shelved") follows when it rests
+        -- for them; land_tick then puts it on exactly that spot ("snap").
+        S.remote_held[m.key] = nil
+        if near_origin({ X = m.x, Y = m.y or 0, Z = m.z or 0 }) then return end
+        detach_here(b)
+        freeze_and_move(b, pose_of(m))
+        set_book_hidden(b, false)
+        pcall(function() b:SetActorEnableCollision(true) end)
+        local ok = pcall(function() b:SetSimulate(true) end)
+        local mesh = book_mesh(b)
+        if not ok and mesh then
+            pcall(function() mesh:SetCollisionEnabled(3) end) -- QueryAndPhysics
+            pcall(function() mesh:SetSimulatePhysics(true) end)
+        end
+        if mesh then
+            pcall(function() mesh:SetPhysicsLinearVelocity({ X = m.vx or 0, Y = m.vy or 0, Z = m.vz or 0 }, false, FName("None")) end)
+            pcall(function() mesh:SetPhysicsAngularVelocityInDegrees({ X = m.ax or 0, Y = m.ay or 0, Z = m.az or 0 }, false, FName("None")) end)
+        end
+        trace(("throw of %s by #%s through the game's physics: v=%s,%s,%s"):format(short(bname), tostring(m.from),
+            tostring(m.vx), tostring(m.vy), tostring(m.vz)))
+        return
+    end
+
+    if m.st == "spell" and m.case and m.idx then
+        -- Another player's spell sends this book to a slot: the game flies it there (with its
+        -- trail), fills the slot when it arrives, counts it and plays the glow.
+        S.remote_held[m.key] = nil
+        local case = cases_by_name(false)[m.case]
+        if not valid(case) then case = cases_by_name(true)[m.case] end
+        local here = valid(case) and slot_book(case, m.idx)
+        if not valid(case) or here then return end -- the "shelved" that follows settles it
+        detach_here(b)
+        set_book_hidden(b, false)
+        if not (hand and book_pose(b)) and m.x then
+            freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 })
+        else
+            freeze_and_move(b, nil)
+        end
+        if m.pop then game_shelve(pawn, case, m.idx, b); return end
+        local ok, err = applying(function() case:ReturnBookToCase(m.idx, b, false) end)
+        if ok then
+            S.spelling[bname] = { b = b, case = case, cname = m.case, idx = m.idx, t = S.clock }
+        else
+            log("ReturnBookToCase failed: " .. tostring(err))
+            game_shelve(pawn, case, m.idx, b)
+        end
+        trace(("spell flight of %s for #%s through the game: %s"):format(short(bname), tostring(m.from), tostring(ok)))
+        return
+    end
 
     if m.st == "held" then
+        S.carry_stats.held = S.carry_stats.held + 1
         S.remote_held[m.key] = m.from
         detach_here(b)
-        -- The book they picked up is carried in front of them (move_carried); a book they picked
-        -- up before it goes into their bag, out of sight.
-        local prev = S.carried[m.from]
-        if prev and prev.name ~= bname and valid(prev.b) then set_book_hidden(prev.b, true) end
+        -- The book they picked up is carried in front of them (move_carried). One they picked up
+        -- before goes into their bag, out of sight, unless their game streams it too (a stack of
+        -- books in their hands: each stays shown where it is streamed).
+        local prev = S.carried[S.carry_last[m.from] or ""]
+        if prev and prev.name ~= bname and not (prev.tr and #prev.tr.list > 0) and valid(prev.b) then
+            set_book_hidden(prev.b, true)
+        end
         freeze_and_move(b, nil) -- also hides the floor copy, carried or not
         if cfg.show_carried then
             set_book_hidden(b, false)
             pcall(function() b:SetActorEnableCollision(false) end)
-            S.carried[m.from] = { b = b, name = bname }
+            S.carried[bname] = { b = b, name = bname, from = m.from }
+            S.carry_last[m.from] = bname
         else
             set_book_hidden(b, true)
         end
 
     elseif m.st == "shelved" and m.case and m.idx then
         S.remote_held[m.key] = nil
+        -- Its spell flight here fills that slot when it arrives.
+        local sp = S.spelling[bname]
+        if sp and sp.cname == m.case and sp.idx == m.idx and S.clock - sp.t < 12 then return end
+        if sp then cancel_spell(b, bname) end
         local case = cases_by_name(false)[m.case]
         if not valid(case) then case = cases_by_name(true)[m.case] end
         local here = valid(case) and slot_book(case, m.idx)
-        if here and full_name(here) == full_name(b) then set_book_hidden(b, false); return end
+        -- Already in that slot (the usual case in a join's replay: the host's fresh save had it
+        -- there). The game draws a shelved book at rest as its floor copy with the actor hidden;
+        -- showing the actor here drew the book twice, for every book shelved that session (0.3.61).
+        if here and full_name(here) == full_name(b) then return end
         set_book_hidden(b, false)
         local inserted = false
         if valid(case) and not here then
             detach_here(b)
-            -- Start the flight from the shelf's front so it doesn't cross the library. A book shown
-            -- flying here (a spell's flight, streamed) goes on from where it is now, without a hop.
+            -- The flight starts where the shelver held it. A book shown flying here (a spell's
+            -- flight, streamed) goes on from where it is now, without a hop.
             if was_flying and book_pose(b) then freeze_and_move(b, nil)
             elseif m.x then freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 }) end
-            -- InsertBook starts the game's shelving animation (MoveToBookCase, timeline ToBookCase).
-            -- For a book that wasn't grabbed here the timeline may never run (seen in a trace: the
-            -- book stayed in mid-air), so make sure the book ticks, and shelve_tick checks on it.
-            pcall(function() b:SetActorTickEnabled(true) end)
-            pcall(function() b.ToBookCase:SetComponentTickEnabled(true) end)
-            local sh = { b = b, t = S.clock, from = book_pose(b), now = was_flying }
-            S.shelving[bname] = sh
-            -- Clear the game's verdict from an earlier shelving so a stale one can't glow this one.
-            pcall(function() b.NeedPlayCorrectEffect = false end)
-            pcall(function() b["Is Abs Correct"] = false end)
-            local ok, err = applying(function() case:InsertBook(m.idx, b) end)
-            inserted = ok
-            if not ok then log("InsertBook failed: " .. tostring(err)); S.shelving[bname] = nil
-            else
-                sh.glow = placement_glow(b)
-                trace(("shelving %s for #%s: glow %s"):format(short(bname), tostring(m.from), tostring(sh.glow)))
-            end
+            inserted = game_shelve(pawn, case, m.idx, b)
+            trace(("shelving %s for #%s through the game: %s"):format(short(bname), tostring(m.from), tostring(inserted)))
         end
         if not inserted and m.x then
             freeze_and_move(b, { X = m.x, Y = m.y, Z = m.z }, { Pitch = m.p or 0, Yaw = m.yw or 0, Roll = m.r or 0 })
@@ -444,88 +612,34 @@ function apply_book(pawn, m)
         set_book_hidden(b, false)
         local loc, r = pose_of(m)
         if near_origin(loc) then return end -- a bad report (older version): leave the book where it is
+        -- Still flying here under the game's physics (a "throw"): let it land, then land_tick
+        -- puts it where it rests for the thrower.
+        if book_simulating(b) == true then
+            S.landing[bname] = { b = b, t = S.clock, loc = loc, r = r }
+            return
+        end
         -- Finish the landing with the game's own physics, as for a book you drop yourself: from a
         -- hair above where it came to rest for the thrower, it settles on whatever lies there here
         -- (other books included) instead of sinking into it. The game puts it to rest itself once
         -- it stops (SetSimulate(false)); land_tick does it after 6 s if the game has not.
-        -- If the replayed flight already ended there (the usual case), it doesn't need lifting:
-        -- "snap" just leaves it at rest on that spot, "physics" lets it settle from a hair above.
+        -- If its flight here already ended on that spot (the usual case), it is just left at rest
+        -- there. Every game ends with the book where it rests for the thrower (0.3.62: no
+        -- "physics" landing that left each game's copy where its own physics put it).
         local now = book_pose(b)
         local close = now and math.abs(now.X - loc.X) + math.abs(now.Y - loc.Y) + math.abs(now.Z - loc.Z) < 3
-        if close and cfg.landing == "snap" then
+        if close then
             freeze_and_move(b, loc, r)
             settle_here(b)
             return
         end
-        freeze_and_move(b, { X = loc.X, Y = loc.Y, Z = loc.Z + (close and 1 or 8) }, r)
+        freeze_and_move(b, { X = loc.X, Y = loc.Y, Z = loc.Z + 8 }, r)
         local ok = pcall(function() b:SetSimulate(true) end)
         if ok then S.landing[bname] = { b = b, t = S.clock, loc = loc, r = r } else settle_here(b) end
     end
 end
 
---- Others' books going into a slot. The game's shelving animation can't be relied on for a book
---- that wasn't grabbed here: in traces it either never started, or (when its timeline was
---- restarted) it flew the book to the map origin, because the animation's start and end are
---- set up by the grab. So: if the book hasn't moved after 0.3 s, slide it into the slot
---- ourselves (to the slot transform the game's MoveToBookCase was given); and whatever moved it,
---- once 0.8 s have passed make sure it rests in that slot, not elsewhere.
-function shelve_tick()
-    for n, sh in pairs(S.shelving) do
-        local b = sh.b
-        local now, nowr
-        if valid(b) then now, nowr = book_pose(b) end
-        local age = S.clock - sh.t
-        if not valid(b) or age > 5 or not sh.target then
-            if age > 1 or not valid(b) then S.shelving[n] = nil end
-        elseif sh.anim then
-            local u = math.min(1, (S.clock - sh.anim) / 0.5)
-            local e = u * u * (3 - 2 * u)
-            local a, t = sh.from, sh.target
-            local p, y, r = slerp_rot(sh.fromr.Pitch, sh.fromr.Yaw, sh.fromr.Roll, t.P, t.Yw, t.R, e)
-            pcall(function() set_book_pose(b, { X = lerp(a.X, t.X, e), Y = lerp(a.Y, t.Y, e), Z = lerp(a.Z, t.Z, e) },
-                { Pitch = p, Yaw = y, Roll = r }) end)
-            keep_shown(b)
-            if u >= 1 then
-                S.shelving[n] = nil
-                -- At rest in the slot, as the game ends it. Show it first: SetSimulate(false) only
-                -- moves the floor copy when the book is shown, and the game may have swapped it
-                -- for its copy mid-slide (the copy then stayed short of the shelf).
-                pcall(function() b:SetActorVisible(true) end)
-                pcall(function() b:SetSimulate(false) end)
-                trace("shelving done by the mod: " .. short(n))
-                play_glow(b, sh)
-                schedule_clear()
-            end
-        else
-            local t = sh.target
-            local moved = now and sh.from and math.abs(now.X - sh.from.X) + math.abs(now.Y - sh.from.Y) + math.abs(now.Z - sh.from.Z) > 1
-            -- (A book that was flying here is already ours to move: no wait for the game's animation.)
-            if not moved and (age > 0.3 or sh.now) then
-                sh.from = now or sh.from
-                sh.fromr = nowr or { Pitch = t.P, Yaw = t.Yw, Roll = t.R }
-                sh.anim = S.clock
-                trace("shelving: the game's animation did not start for " .. short(n) .. ", sliding it in")
-            elseif moved and age > 0.8 then
-                S.shelving[n] = nil
-                local off = not now or math.abs(now.X - t.X) + math.abs(now.Y - t.Y) + math.abs(now.Z - t.Z) > 5
-                if off then
-                    freeze_and_move(b, { X = t.X, Y = t.Y, Z = t.Z }, { Pitch = t.P, Yaw = t.Yw, Roll = t.R })
-                    pcall(function() b:SetSimulate(false) end)
-                    trace(("shelving: %s ended at %s, not in its slot: moved it there"):format(short(n), now and fmt3(now) or "?"))
-                    play_glow(b, sh)
-                    schedule_clear()
-                else
-                    trace("shelving: the game's animation put " .. short(n) .. " in its slot")
-                    play_glow(b, sh) -- no-op if the game's own animation end played it
-                    schedule_clear()
-                end
-            end
-        end
-    end
-end
-
 --- Books landing under physics: once at rest (the game's SetSimulate(false), or ours after 6 s),
---- with landing = "snap" move them to exactly where they rest for the thrower.
+--- move them to exactly where they rest for the thrower.
 function land_tick()
     for n, l in pairs(S.landing) do
         local sim; pcall(function() sim = l.b:IsSimulatePhysics() end)
@@ -533,15 +647,11 @@ function land_tick()
             S.landing[n] = nil
         elseif sim == false or S.clock - l.t > 6 then
             S.landing[n] = nil
-            if cfg.landing == "snap" then
-                local now = book_pose(l.b)
-                if not now or math.abs(now.X - l.loc.X) + math.abs(now.Y - l.loc.Y) + math.abs(now.Z - l.loc.Z) > 1 then
-                    freeze_and_move(l.b, l.loc, l.r)
-                end
-                settle_here(l.b)
-            elseif sim ~= false then
-                settle_here(l.b)
+            local now = book_pose(l.b)
+            if not now or math.abs(now.X - l.loc.X) + math.abs(now.Y - l.loc.Y) + math.abs(now.Z - l.loc.Z) > 1 then
+                freeze_and_move(l.b, l.loc, l.r)
             end
+            settle_here(l.b)
         end
     end
 end
@@ -566,16 +676,27 @@ end
 
 --- Keep each book another player is carrying in front of their avatar, at hand height (every tick).
 function move_carried()
-    for id, c in pairs(S.carried) do
-        local p = S.peers[id]
+    for n, c in pairs(S.carried) do
+        local p = S.peers[c.from]
         if not valid(c.b) then
-            S.carried[id] = nil
+            S.carried[n] = nil
+            if S.carry_last[c.from] == n then S.carry_last[c.from] = nil end
         elseif c.tr and #c.tr.list > 0 then
             -- Streamed from the holder's game: exactly where it is in their hands.
             local v = track_sample(c.tr)
-            keep_shown(c.b)
-            if v then set_book_pose(c.b, { X = v.X, Y = v.Y, Z = v.Z }, { Pitch = v.P, Yaw = v.Yw, Roll = v.R }) end
-        elseif p and p.cur and p.pose and p.pose.map == S.map then
+            -- The holder's game only streams books it shows, and only while they move. One that
+            -- stopped while its holder walked off went into their bag: hide it, as their game does,
+            -- instead of leaving it in mid-air (it shows again if it is streamed again).
+            local cx, cy = p and p.cur and (p.cur.tx or p.cur.x), p and p.cur and (p.cur.ty or p.cur.y)
+            if v and cx and S.clock - (c.rx or S.clock) > 1
+                and math.abs(cx - v.X) + math.abs(cy - v.Y) > 200 then
+                set_book_hidden(c.b, true)
+                c.tr, c.bagged = nil, true
+            else
+                keep_shown(c.b)
+                if v then set_book_pose(c.b, { X = v.X, Y = v.Y, Z = v.Z }, { Pitch = v.P, Yaw = v.Yw, Roll = v.R }) end
+            end
+        elseif S.carry_last[c.from] == n and not c.bagged and p and p.cur and p.pose and p.pose.map == S.map then
             local face = math.rad((p.cur.yaw or 0) + 90) -- the mesh faces 90 degrees off the actor
             local x, y = (p.cur.tx or p.cur.x), (p.cur.ty or p.cur.y)
             local z = (p.cur.tz or p.cur.z) - 105 + 15     -- tag is 105 above the actor centre
@@ -588,12 +709,13 @@ end
 
 --- Show again the books a player was carrying when they left or the connection dropped.
 function release_held(pawn, who)
-    for id, c in pairs(S.carried) do
-        if who == nil or id == who then
-            S.carried[id] = nil
+    for n, c in pairs(S.carried) do
+        if who == nil or c.from == who then
+            S.carried[n] = nil
             if valid(c.b) then unfreeze(c.b) end -- it drops where they stood
         end
     end
+    for id in pairs(S.carry_last) do if who == nil or id == who then S.carry_last[id] = nil end end
     for k, holder in pairs(S.remote_held) do
         if who == nil or holder == who then
             S.remote_held[k] = nil
@@ -693,7 +815,8 @@ end
 --- Hook target: the local player (or their skill) shelving a book. Sent a moment later, from the
 --- tick (flush_shelves): the spell may call MoveToCaseWithSkill on the book just after.
 function on_insert_book(case, idx, b)
-    if S.applying or not S.my_id or not cfg.sync_books then return end
+    note_slot(case, idx, b) -- every shelving, ours and the game's, before anything else
+    if S.applying or not S.my_id or not S.joined or not cfg.sync_books then return end
     if not (valid(case) and valid(b)) then return end
     local n = full_name(b)
     if not n then return end
@@ -778,6 +901,18 @@ function follow_carry(pawn)
     for n in pairs(S.carry_sent) do if not seen[n] then S.carry_sent[n] = nil end end
 end
 
+--- A book's launch under the game's physics: linear velocity and angular velocity (degrees/s) of
+--- its mesh, or nil when physics doesn't move it.
+function throw_velocity(b)
+    local mesh = book_mesh(b)
+    if not mesh or book_simulating(b) ~= true then return nil end
+    local v, av
+    pcall(function() v = v3(mesh:GetPhysicsLinearVelocity(FName("None"))) end)
+    pcall(function() av = v3(mesh:GetPhysicsAngularVelocityInDegrees(FName("None"))) end)
+    if not v then return nil end
+    return v, av or { X = 0, Y = 0, Z = 0 }
+end
+
 function follow_drops()
     for n, st in pairs(S.settling) do
         local b = st.b
@@ -797,8 +932,22 @@ function follow_drops()
             local obj = n:match("([^%.:]+)$")
             local age = S.clock - st.t0
             local hidden; pcall(function() hidden = b.bHidden end)
+            -- A book my game throws or drops under physics: tell the others once where it leaves
+            -- from and how fast, and their games' own physics fly it (0.3.59). Its path is streamed
+            -- only when it moves some other way (no physics within 0.3 s).
+            if hidden ~= true and not st.skill and not st.sent and st.throw == nil then
+                local v, av = throw_velocity(b)
+                if v then
+                    st.throw = true
+                    send_book({ t = "book", key = st.key, st = "throw", obj = obj, ts = math.floor(S.clock * 1000 + 0.5) / 1000,
+                                x = r1(loc.X), y = r1(loc.Y), z = r1(loc.Z), p = r1(r.Pitch), yw = r1(r.Yaw), r = r1(r.Roll),
+                                vx = r1(v.X), vy = r1(v.Y), vz = r1(v.Z), ax = r1(av.X), ay = r1(av.Y), az = r1(av.Z) })
+                elseif age > 0.3 then
+                    st.throw = false
+                end
+            end
             local sent = st.sent
-            if cfg.live_drops and hidden ~= true and (not sent
+            if hidden ~= true and not st.spell_sent and st.throw == false and (not sent
                 or math.abs(loc.X - sent.X) + math.abs(loc.Y - sent.Y) + math.abs(loc.Z - sent.Z) > 0.5
                 or math.abs(r.Pitch - sent.P) + math.abs(r.Yaw - sent.Yw) + math.abs(r.Roll - sent.R) > 1) then
                 st.sent = { X = loc.X, Y = loc.Y, Z = loc.Z, P = r.Pitch, Yw = r.Yaw, R = r.Roll }

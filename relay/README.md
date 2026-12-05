@@ -1,9 +1,9 @@
 # LibrarianMP relay
 
-A lightweight coordinator (relay 0.2.0, protocol 2). Hosts register lobbies with it, players browse
-the lobbies that accept players, and it introduces them and, for players on the relay route,
-carries their traffic (a star around the host). It keeps no game state: the host's game is the
-source of truth. Players' mods keep working through Steam even when no relay is reachable.
+A lightweight coordinator (relay 0.4.0, protocol 3). Hosts register lobbies with it, players browse
+the lobbies that accept players, and it introduces them and carries their traffic (a star around
+the host). It keeps no game state: the host's game is the source of truth. Every multiplayer
+session goes through a relay: without one, players can't meet.
 
 What it does:
 
@@ -15,15 +15,15 @@ What it does:
 - **Lobby registry and list:** hosts send a heartbeat every 10 s; three missed drops the lobby, as
   does the host disconnecting. Clients get the list, and live changes if they subscribe.
 - **Join brokering:** the relay asks the host, which accepts or refuses (full, banned, password,
-  closed), and returns the answer with both Steam IDs and a one-time token.
-- **Forwarding:** `tun` messages between a lobby's host and its members, unless
-  `LMP_FORWARD_TRAFFIC=false` (matchmaking only: players must use the Steam route).
+  closed), and returns the answer with both players' ids and a one-time token.
+- **Forwarding:** `tun` messages between a lobby's host and its members.
 - **Kick:** only the lobby's host can remove a member.
 - **Health:** `/healthz` for Docker; `/status` (lobby and player counts, no names) if
   `LMP_STATUS_PAGE=true`. Message contents are never logged.
 
-The protocol is described at the top of `coord.go`. The old room protocol is gone: a bridge older
-than mod 0.3.47 is refused as `relay_version`, so redeploy the relay only after players have updated.
+The protocol is described at the top of `coord.go`. A bridge that speaks another protocol is refused
+as `relay_version`: protocol 3 (relay 0.4.0) needs mod 0.3.67 or later, so redeploy the relay when
+players update to it.
 
 ## Configuration
 
@@ -40,7 +40,6 @@ Environment variables (see `.env.example`); only `LMP_PASSWORD` is required.
 | `LMP_MAX_PLAYERS` | `8` | Cap per lobby; hosts can choose lower |
 | `LMP_MAX_MESSAGE_BYTES` | `65536` | Longest message accepted |
 | `LMP_SEND_BUFFER` | `2048` | Queued messages per client |
-| `LMP_FORWARD_TRAFFIC` | `true` | `false` = matchmaking only |
 | `LMP_AUTH_LIMIT` | `5` | Failed password attempts per IP per minute |
 | `LMP_HEALTH_ADDR` | `:8080` | Port for `/healthz` and `/status` (`off` to disable) |
 | `LMP_STATUS_PAGE` | `false` | Turns on `/status` |

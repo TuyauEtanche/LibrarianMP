@@ -5,10 +5,10 @@
 -- ------------------------------------------------------------------ config
 DEFAULTS = {
     server = "", tls = false, password = "", room = "library", name = "",
-    config_version = 2,      -- the config.json format (old files are migrated, see CONFIG_VERSION)
+    config_version = 5,      -- the config.json format (old files are migrated, see CONFIG_VERSION)
     dev_mode = false,        -- developer keys (Ctrl+F4 to Ctrl+F10), traces and dev-only keys below
-    hosting = true,          -- connect when a level loads; false: play alone with the mod installed
-    mode = "both",           -- dev_mode only: "relay" skips Steam (the bridge reads it)
+    hosting = true,          -- open your library to other players when a level loads; false: play alone
+                             -- (you can still join a game with Ctrl+F3)
     servers = nil,           -- list of { server = "host:port", tls = bool }, tried in order
     sync_books = true,       -- send/apply book pick-ups and put-downs
     shelve_glow = true,      -- give others' shelved books the game's placement glow (yellow / faint orange)
@@ -18,34 +18,36 @@ DEFAULTS = {
     player_models = nil,     -- { ["name"] = "model" }: how I see one player (wins over others_model)
     models = nil,            -- { ["name"] = { type = ..., ... } }: my own models, beside the built-in ones
     pose_hz = 15,
-    live_drops = true,
-    show_carried = true,     -- show the book another player picked up in front of them (else hide it)       -- stream a dropped book's position while it falls (and show others' falling)
-    landing = "snap",        -- another player's thrown book: "snap" settles under physics, then moves to
-                             -- exactly where it rests for the thrower (same for both players);
-                             -- "physics" leaves it where your physics settled it (may differ by a bit)
+    show_carried = true,     -- show the book another player picked up in front of them (else hide it)
     interp_delay = 0.15,     -- seconds remote players and falling books are shown behind, to smooth them
     log_messages = false,    -- log every network message (debugging)
     trace = false,           -- dev_mode: write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it)
     auto_update = true,      -- look for a newer release on GitHub at start and offer it (Ctrl+F11);
                              -- "test": look every 90 s and install + restart with no questions
-    route = "auto",          -- how to reach the host: "auto" (Steam first, the relay when Steam fails),
-                             -- "steam" (prefer Steam: go back to it whenever it works) or "relay" (relay only)
-    allow_relay = true,      -- host: let players use the relay route (false: Steam only)
     max_players = 4,         -- host: players in the session, 2 to 8
     lobby_name = "",         -- host: the name in the relay's lobby list ("" = "<name>'s Library")
-    lobby_password = "",     -- host: players who join through the relay must give it ("" = none)
+    who_can_join = "anyone", -- host: "anyone" on the relay, or "password" (lobby_password)
+    lobby_password = "",     -- host: the password asked when who_can_join is "password"
     save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
     coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into
+    status_panel = true,     -- the status panel at the bottom-right in a session (needs the UI pak)
+    language = "en",         -- the mod's own text: "en" or "fr"
 }
 -- config.json format. Version 2 (mod 0.3.45): the network starts when a level loads, the bridge is
--- the DLL only, and connection switches are for development. Old files lose the keys that no longer
--- do anything (dev-only ones stay while "dev_mode" is on); the file is backed up first.
-CONFIG_VERSION = 2
-REMOVED_KEYS = { "autoconnect", "net", "join_button", "menu_delay", "menu_start", "real_shelving" }
-DEV_KEYS = { "mode", "steam_host", "host_after" }
+-- the DLL only, and connection switches are for development. Version 3 (mod 0.3.52): every game
+-- hosts when its level loads and joins only when asked, so the join-or-host search keys go;
+-- a lobby_password becomes who_can_join "password". Version 5 (mod 0.3.67): Steam is gone, every
+-- session goes through the relay: "mode", "route", "allow_relay" and "steam_appid" go, and
+-- who_can_join "friends" (Steam friends only) becomes "password" with a lobby_password, else
+-- "anyone". Old files lose the keys that no longer do anything (dev-only ones stay while
+-- "dev_mode" is on); the file is backed up first.
+CONFIG_VERSION = 5
+REMOVED_KEYS = { "autoconnect", "net", "join_button", "menu_delay", "menu_start", "real_shelving",
+    "steam_host", "host_after", "live_drops", "landing", "mode", "route", "allow_relay", "steam_appid" }
+DEV_KEYS = {} -- config keys kept only while dev_mode is on (none today)
 -- Key order when the mod writes config.json (others follow, sorted).
 CONFIG_ORDER = { "config_version", "name", "servers", "password", "room", "hosting", "model", "others_model",
-    "player_models", "models", "landing", "live_drops", "sync_books", "auto_update", "dev_mode" }
+    "player_models", "models", "sync_books", "auto_update", "dev_mode" }
 
 function write_config(t, path)
     local keys, seen = {}, {}
@@ -70,6 +72,13 @@ function migrate_config(t)
     if from >= CONFIG_VERSION then return false end
     for _, k in ipairs(REMOVED_KEYS) do t[k] = nil end
     if t.dev_mode ~= true then for _, k in ipairs(DEV_KEYS) do t[k] = nil end end
+    -- Until version 3 a lobby password alone made the lobby ask for it.
+    local has_pass = type(t.lobby_password) == "string" and t.lobby_password ~= ""
+    if t.who_can_join == nil and has_pass then
+        t.who_can_join = "password"
+    end
+    -- Until version 5 "friends" meant Steam friends only.
+    if t.who_can_join == "friends" then t.who_can_join = has_pass and "password" or "anyone" end
     t.config_version = CONFIG_VERSION
     return true
 end
@@ -91,6 +100,6 @@ do
     for k, v in pairs(DEFAULTS) do cfg[k] = v end
     if type(parsed) == "table" then for k, v in pairs(parsed) do cfg[k] = v end end
     if not parsed then log("config.json missing or unreadable: using defaults") end
-    if cfg.dev_mode ~= true then cfg.dev_mode = false; cfg.mode = DEFAULTS.mode; cfg.trace = false end
+    if cfg.dev_mode ~= true then cfg.dev_mode = false; cfg.trace = false end
     if type(cfg.name) ~= "string" or cfg.name:match("^%s*$") then cfg.name = os.getenv("USERNAME") or "Librarian" end
 end
