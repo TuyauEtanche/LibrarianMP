@@ -1,13 +1,13 @@
 # LibrarianMP — Project Brief
 
-Last updated: 2026-12-04
+Last updated: 2026-12-05
 
 ## How to use this brief
 
 You are continuing **LibrarianMP**, an existing online co-op mod for *Librarian: Tidy Up the Arcane Library!* (Steam app 4197610, Unreal Engine 5.5, UE4SS experimental build). Repo: [github.com/TuyauEtanche/LibrarianMP](https://github.com/TuyauEtanche/LibrarianMP). Improve and extend what is there, and remove code this design makes unused. Do not start over.
 
-- Read `CLAUDE.md`, `README.md` and `CHANGELOG.md` first. They describe how the code works today.
-- Where this brief and the repo disagree (code, README or CLAUDE.md), this brief wins. Update the repo's docs to match as you go.
+- Read `CLAUDE.md` first, then the skill for the area you work in (`.claude/skills/`). They describe how the code works today. Read `README.md` and the latest `CHANGELOG.md` section when you need them, not whole.
+- Where this brief and the repo disagree (code, README or CLAUDE.md), this brief wins. Update the repo's docs and skills to match as you go.
 - Credit only **TuyauEtanche** in commits and PRs. Never a real name or email.
 - Ask before large deletions, and before changing anything listed under Decisions.
 
@@ -331,7 +331,7 @@ Every player can connect through Steam or through the relay, chosen per player a
 
 ## Technical rules
 
-Keep every rule in `CLAUDE.md` (game thread, `ExecuteInGameThread`, `pcall` plus `IsValid`, hooks a few seconds after load, the echo guard, versioning, secrets). Add these:
+Keep every rule in `CLAUDE.md` and the skills in `.claude/skills/` (game thread, `ExecuteInGameThread`, `pcall` plus `IsValid`, hooks a few seconds after load, the echo guard, versioning, secrets). Add these:
 
 - **UI approach.** Same as the Archipelago mod: a UE4SS Blueprint LogicMod (`.pak` in `Content/Paks/LogicMods`, loaded by BPModLoaderMod) holding a small set of generic widgets, driven from Lua through a ModActor. TuyauEtanche builds it in the Unreal editor (see The UI pak).
 - **A tick outside levels.** The main menu has no `BP_LibrarianCharacter_C`, so the Multiplayer menu and join screen need another game-thread tick (the ModActor's or a menu widget's). The same applies to the pause panel if pausing stops the character tick.
@@ -407,11 +407,11 @@ Remove what this design makes unused. Confirm each item is really unused before 
 
 Each step ends with tests passing, a version bump and a CHANGELOG entry, so every step is a working release.
 
-1. ~~Cleanup and restructure: modules, DLL only, config migration, developer mode.~~ Done in 0.3.45. Until later steps replace them: the network starts by itself when a level loads (hosting arrives in step 4), `mode`/`steam_host`/`host_after` work under `dev_mode` only (the Relay only setting comes back in step 3), and Ctrl+F11 installs updates for everyone (the prompt arrives in step 9).
-2. ~~Relay coordinator: lobby registry, list, join brokering, version check, health endpoint, Docker image.~~ Done in 0.3.46 (relay 0.2.0). The relay also still answers the old room protocol the bridge speaks; steps 3 and 4 move the bridge onto lobbies and remove it (Cleanup: relay rooms).
-3. ~~Connection routes: transport interface, sequence numbers and resume, Steam route through the relay, automatic switching.~~ Done in 0.3.47 (bridge 0.8.0, relay 0.3.0): `link.go` sequenced links, host-enforced token, `route`/`allow_relay`, relay rooms and `legacy.go` removed, Ghost rewritten as a relay client; reviewed and hardened in 0.3.48 (bridge 0.8.1). Not yet tried on real Steam. The host is still found by the bridge's scan (lowest Steam ID wins) until step 4.
-4. ~~Host model: open on map load, explicit host and client roles, forced save and event replay on join.~~ Done in 0.3.52 (bridge 0.9.0). The replay is state-based: once the joiner has loaded the host's fresh save, the host's hub sends the latest state of every book and then announces the player, so whatever happened during the transfer arrives once. Host options `who_can_join`, live `max_players` and `accepting` are in the bridge (UI in steps 5 to 7). Until the Multiplayer menu (step 6), every game still hosts on map load and Ctrl+F3 joins a game, for everyone. Not yet tried on real Steam.
-5. ~~UI foundation: walk TuyauEtanche through building the UI pak (see The UI pak), then a tick source for menus and the status panel.~~ Done in 0.3.65 (bridge 0.9.4): the pak (`ui/`, `ui/BUILDING.md`, `docs/ui-kit.md`), the ModActor's `LMP_Tick` as the menus' tick (title screen and paused included), a first status panel (one line, colour and words). Still to come with the bridge's per-route status: separate Steam and relay lights, ping, and the expanded host and client views (steps 6 and 7). The `.uasset` files are plain git, not LFS: Claude's sessions can't upload to GitHub's LFS storage, and they are small.
+1. ~~Cleanup and restructure: modules, DLL only, config migration, developer mode.~~ Done in 0.3.45.
+2. ~~Relay coordinator: lobby registry, list, join brokering, version check, health endpoint, Docker image.~~ Done in 0.3.46 (relay 0.2.0).
+3. ~~Connection routes: transport interface, sequence numbers and resume, Steam route through the relay, automatic switching.~~ Done in 0.3.47, hardened in 0.3.48 (bridge 0.8.1). Not yet tried on real Steam.
+4. ~~Host model: open on map load, explicit host and client roles, forced save and event replay on join.~~ Done in 0.3.52 (bridge 0.9.0): state-based replay on join; host options `who_can_join`, live `max_players` and `accepting` are in the bridge. Until step 6, every game hosts on map load and Ctrl+F3 joins, for everyone. Not yet tried on real Steam.
+5. ~~UI foundation: walk TuyauEtanche through building the UI pak (see The UI pak), then a tick source for menus and the status panel.~~ Done in 0.3.65 (bridge 0.9.4). Still to come in steps 6 and 7: separate Steam and relay lights, ping, the expanded host and client views. The `.uasset` files are plain git, not LFS (Claude's sessions can't upload to LFS).
 6. Multiplayer menu (see Multiplayer menu and join flow): the main menu's Multiplayer button, the Server, Create and Join by code tabs, and the join screen. Replaces Ctrl+F3 and hosting on map load: solo play no longer hosts. Needs relay work first (new relay version and protocol): lobby privacy, room codes, join by code, privacy-aware listing; and in the bridge: `privacy` replacing `who_can_join` (config migration: `friends` → Friends only, `password` → Public with a password, anything else → Public), private Steam lobby type, the host's `HasFriend` check for Friends only joins, and a `code` sim plus a `friends` sim (a non-friend refused without the code, let in with it) in `scripts/test.sh`. Also includes the `friends_skip_password` host setting (config key, default true): when it is off, a friend joining through the Steam lobby sends the password with its first message and the host refuses a wrong one as `password`, like a relay join. Today friends always skip it.
 7. Pause menu session panel, kick and ban, and the drift check (see Session lifecycle).
 8. ~~Steam invites~~ Dropped in 0.3.60 (see Decisions).
@@ -430,7 +430,7 @@ Build every UI step for controller and Proton from the start; step 11 is the fin
 ## Working practices
 
 - **Release rhythm.** `test` should not run far ahead of `main`: friends only get fixes from `main`. After every real-game test with a friend that passes, TuyauEtanche merges `test` into `main`. `docs/release-checklist.md` lists that test: joining by Steam lobby and by the relay; shelving while someone loads; carrying several books for a few minutes; switching routes; the host quitting; shelves and counters matching at the end.
-- **Lean instructions.** Every session loads CLAUDE.md and this plan first, so their size is paid on every session. Keep a finished step to one line here (the CHANGELOG holds the details). Keep CLAUDE.md to rules that apply to most work, and move game-specific findings to `docs/game-notes.md`, which sessions open when they need it. Trim both when finishing a step.
+- **Lean instructions.** Every session loads CLAUDE.md, so its size is paid every time. Keep it to rules that apply to most work. Area rules go in the matching skill (`.claude/skills/`), and game behaviour goes in `docs/game-notes.md`. Sessions open those only when they need them. This plan is no longer loaded automatically, but sessions still read its order of work, so keep a finished step to one line (the CHANGELOG holds the details). Trim when finishing a step.
 - **One coding session at a time** on `test`, or parallel sessions on clearly separate areas; version numbers and the CHANGELOG are where they collide.
 
 ## Decisions

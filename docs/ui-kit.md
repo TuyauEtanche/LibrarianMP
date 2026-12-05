@@ -15,7 +15,7 @@ UE4SS calls native functions on any widget, so the pak needs no wrapper function
 `EditableTextBox:SetText/GetText/SetIsPassword/SetHintText`, `CheckBox:SetIsChecked`,
 `Image:SetColorAndOpacity`, and `WidgetBlueprintLibrary` input-mode functions.
 
-What Lua cannot do safely is create widgets (CLAUDE.md: copying the game's widgets crashed), get
+What Lua cannot do safely is create widgets (lmp-lua-mod skill: copying the game's widgets crashed), get
 a game-thread tick outside a level, or receive widget events. That is the pak's whole job.
 
 ## ModActor (`ModActor`, parent Actor)
