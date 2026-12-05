@@ -81,6 +81,19 @@ Things learned the hard way:
   applies game state on `S.joined`. `join_game`/`leave_game`/`net_set` (net.lua) are what the UI
   will call.
 
+## UI pak (ui/, docs/ui-kit.md)
+- The pak's ModActor calls empty custom events that ui.lua catches with `RegisterCustomEvent`:
+  `LMP_Ready`, `LMP_Tick` (every frame, title screen and pause included: the tick for menus) and
+  `LMP_Event(Uid, Event, Value)`. They run on the game thread. Use one ModActor per world
+  (BPModLoaderMod spawns two on the title screen); `ui_watch` spawns it when BPModLoaderMod is absent.
+- Build screens in Lua from the nine generic widgets (`ui_create(kind, on)`), never with new
+  Blueprint logic. A pak change that Lua depends on bumps `PakVersion` and `PAK_VERSION` together
+  (ui/BUILDING.md); the pak is rebuilt by TuyauEtanche only.
+- A mounted pak is locked: the updater's new pak (Mods/LibrarianMP/ui) reaches Content/Paks/LogicMods
+  through the restart helpers (relaunch_ps.go `uiCopy`, `FB_RESTART`), or at start when none is there.
+- Anything the UI does per frame must be cheap and change widgets only when its text changes
+  (`status_tick` compares a signature); a failed build retries after 5 s, never every frame.
+
 ## Bridge
 - bridge/ builds as the DLL only (`-tags dll -buildmode=c-shared`, cgo, MinGW-w64; Lua C module
   `luaopen_lmpnet`, see dll.go/lmpnet.c), loaded into the game. Its version is `NetVersion` in

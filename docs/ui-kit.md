@@ -54,7 +54,7 @@ nothing else is.
 | 5 | `WBP_Check` | `CheckBox` "Check" > `TextBlock` "Label" (size 16) | On Check State Changed: `toggle`, "true"/"false" |
 | 6 | `WBP_Bar` | `ProgressBar` "Bar" (height 16) | none |
 | 7 | `WBP_Image` | `Image` "Img" (16 × 16, white; Lua sets the size and texture) | none |
-| 8 | `WBP_Backdrop` | `Overlay` > `BackgroundBlur` "Blur" (strength 8, fill) and `Image` "Tint" (black, alpha 0.5, fill) | none |
+| 8 | `WBP_Backdrop` | `Overlay` > `BackgroundBlur` "Blur" (strength 8, fill) > `Image` "Tint" (black, alpha 0.5, fill: the blur's content) | none |
 
 The plan's widget list is built from these in Lua:
 
@@ -75,9 +75,17 @@ The plan's widget list is built from these in Lua:
 | Notification | Panel with a Text, placed and timed by Lua |
 | Confirm dialog | Panel: Text, then a Row of Buttons; focus on the safe choice |
 
-## Lua side (step 5, after the pak loads)
+## Lua side (`mod/LibrarianMP/Scripts/ui.lua`)
 
-- Hook `LMP_Ready`, `LMP_Tick` and `LMP_Event`; check `PakVersion`; if the pak is missing or
-  mismatched, keep working without UI and say so in UE4SS.log and a game notification.
-- Keep a `uid -> handler` table; drop every widget reference when the world changes.
-- Strings go through one table with English and French (plan UX principles).
+- `RegisterCustomEvent` on `LMP_Ready`, `LMP_Tick` and `LMP_Event` (by name, before the pak's
+  class loads). One ModActor per world is used; BPModLoaderMod spawns two on the title screen and
+  the second is ignored. Without BPModLoaderMod, `ui_watch` spawns it after 8 s without a tick.
+- `PakVersion` must equal `PAK_VERSION`; otherwise the UI stays off and the player is told to
+  restart (an update's new pak is installed by the restart helper).
+- `ui_create(kind, on)` makes a widget; `on(event, value)` gets its events (`uid -> handler`).
+  `LMP_Create`'s widget is a Blueprint output: ui.lua takes it as the call's result, from the out
+  table, or by searching the class for its `Uid`, and logs which once.
+- Every widget reference is dropped when the ModActor changes (a new world).
+- Text goes through `tr()` (`STRINGS`, English and French; config `language`).
+
+Build and rebuild steps: `ui/BUILDING.md`.

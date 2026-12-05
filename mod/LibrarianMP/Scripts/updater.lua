@@ -376,6 +376,17 @@ param([string]$Target)
 Start-Sleep -Seconds 1
 Wait-Process -Name 'Librarian-Win64-Shipping' -Timeout 60 -ErrorAction SilentlyContinue
 if (Get-Process -Name 'Librarian-Win64-Shipping' -ErrorAction SilentlyContinue) { exit 1 }
+# The UI pak (Mods/LibrarianMP/ui) replaces the one in Content/Paks/LogicMods now that the game is
+# closed: the game keeps a mounted pak locked (as bridge/relaunch_ps.go does).
+$ui = Join-Path (Split-Path -Parent $PSScriptRoot) 'ui'
+$win64 = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+$dst = Join-Path (Split-Path -Parent (Split-Path -Parent $win64)) 'Content\Paks\LogicMods'
+if (Test-Path -LiteralPath (Join-Path $ui 'LibrarianMP.pak')) {
+    New-Item -ItemType Directory -Force -Path $dst | Out-Null
+    foreach ($n in @('LibrarianMP.pak', 'LibrarianMP.utoc', 'LibrarianMP.ucas')) {
+        Copy-Item -LiteralPath (Join-Path $ui $n) -Destination (Join-Path $dst $n) -Force -ErrorAction SilentlyContinue
+    }
+}
 Start-Sleep -Seconds 4
 if ($Target -like 'steam://*') { Start-Process $Target }
 else { Start-Process -FilePath $Target -WorkingDirectory (Split-Path -Parent $Target) }

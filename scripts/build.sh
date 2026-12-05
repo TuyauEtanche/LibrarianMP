@@ -63,6 +63,10 @@ cp mod/LibrarianMP/Scripts/*.lua "$M/Scripts/"
 cp mod/LibrarianMP/bridge/*.dll "$M/bridge/"
 cp mod/LibrarianMP/models/*.png "$M/models/"
 cp mod/LibrarianMP/ipc/.keep "$M/ipc/"
+# The UI pak: in the mod (the updater's source for it) and where the game loads it.
+mkdir -p "$M/ui" "$STAGE/Librarian/Content/Paks/LogicMods"
+cp ui/pak/LibrarianMP.* "$M/ui/"
+cp ui/pak/LibrarianMP.* "$STAGE/Librarian/Content/Paks/LogicMods/"
 : > "$M/enabled.txt"
 if [ -f local/friend-config.json ]; then cp local/friend-config.json "$M/config.json"
 else cp mod/LibrarianMP/config.json "$M/config.json"; echo "note: using the placeholder config.json"; fi

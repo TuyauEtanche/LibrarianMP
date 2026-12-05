@@ -120,6 +120,10 @@ PY
     line=$(grep "harness $r\] book1 shelved during the join" "$W/$r.out" || true); echo "$line"
     case "$line" in *"slot8=true") ;; *) fail=1 ;; esac
     grep -q "undefined global" "$W/$r.out" && { grep "undefined global" "$W/$r.out"; fail=1; }
+    # The status panel (UI pak, fake ModActor): built once (5 widgets), says the session in words.
+    sp=$(grep -h "harness $r\] status panel" "$W/$r.out"); echo "$sp"
+    want="Hosting - 2 players"; [ $r = B ] && want="'s library - 2 players"
+    case "$sp" in *"$want | widgets=5 shown=true"*) ;; *) echo "$r: status panel wrong"; fail=1 ;; esac
     grep "LibrarianMP\] slow frame\|over budget" "$W/$r.out" | head -3 || true
     # The green placement preview is switched off after another player's placement.
     grep -q "harness $r\] preview cleared=true" "$W/$r.out" || { echo "$r: placement preview not cleared"; fail=1; }

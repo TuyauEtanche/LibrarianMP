@@ -21,7 +21,7 @@ func decodePS(t *testing.T, b64 string) string {
 
 func TestRelaunchScripts(t *testing.T) {
 	target := `D:\Games\Librarian Tidy Up the Arcane Library!\it's\Librarian.exe`
-	helper, launcher := relaunchScripts(4242, target)
+	helper, launcher := relaunchScripts(4242, target, "")
 	if !strings.Contains(helper, "Wait-Process -Id 4242 -Timeout 60") || !strings.Contains(helper, "Get-Process -Id 4242") {
 		t.Fatalf("helper does not wait for the game: %s", helper)
 	}
@@ -67,12 +67,35 @@ func TestRelaunchTarget(t *testing.T) {
 		}
 	}
 	// An exe starts from its own folder, as Windows does for a double-click; Steam needs none.
-	helper, _ := relaunchScripts(7, exe)
+	helper, _ := relaunchScripts(7, exe, "")
 	if !strings.Contains(helper, `Start-Process -WorkingDirectory 'D:\Games\Librarian Tidy Up the Arcane Library!\Librarian\Binaries\Win64' `) {
 		t.Fatalf("no working directory for the exe: %s", helper)
 	}
-	helper, _ = relaunchScripts(7, "steam://rungameid/4197610")
+	helper, _ = relaunchScripts(7, "steam://rungameid/4197610", "")
 	if strings.Contains(helper, "WorkingDirectory") {
 		t.Fatalf("working directory for a steam:// start: %s", helper)
+	}
+}
+
+func TestRelaunchCopiesUIPak(t *testing.T) {
+	target := `D:\Games\Librarian\Librarian\Binaries\Win64\Librarian-Win64-Shipping.exe`
+	ui := uiCopy(`D:\Games\it's\Mods\LibrarianMP\ui`, `D:\Games\it's\Content\Paks\LogicMods`)
+	helper, _ := relaunchScripts(7, target, ui)
+	wait := strings.Index(helper, "Wait-Process")
+	copyAt := strings.Index(helper, "Copy-Item")
+	start := strings.Index(helper, "Start-Process")
+	if wait < 0 || copyAt < wait || start < copyAt {
+		t.Fatalf("the pak must be copied after the game closed and before it starts again: %s", helper)
+	}
+	for _, n := range uiPakNames {
+		if !strings.Contains(helper, n) {
+			t.Fatalf("%s not copied: %s", n, helper)
+		}
+	}
+	if !strings.Contains(helper, "it''s") {
+		t.Fatalf("paths not quoted: %s", helper)
+	}
+	if uiCopy("", "x") != "" {
+		t.Fatal("no source: no step")
 	}
 }

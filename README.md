@@ -48,7 +48,7 @@ the key in a later version.)
 ### Uninstall
 
 Close the game and double-click `Uninstall LibrarianMP.bat` in the game folder. It removes only
-LibrarianMP's files (and the UE4SS loader if no other UE4SS mod uses it). Your saves are never touched.
+LibrarianMP's files, its menus in `Librarian/Content/Paks/LogicMods` included (and the UE4SS loader if no other UE4SS mod uses it). Your saves are never touched.
 
 ### Settings (`Librarian/Binaries/Win64/Mods/LibrarianMP/config.json`)
 
@@ -69,6 +69,8 @@ You never have to edit this file; the friend package comes set up. Settings that
 | `save_sync` | a joiner loads the host's save (own saves backed up first); default `true` |
 | `coop_slot` | the save slot the host's save goes into on a joiner's PC (default 30) |
 | `model`, `others_model`, `player_models`, `models` | how players look (see below) |
+| `status_panel` | the status panel at the bottom-left during a session (default `true`) |
+| `language` | the mod's own text: `en` (default) or `fr` |
 | `interp_delay` | seconds other players and falling books are shown behind, so they move smoothly (default `0.15`) |
 | `config_version` | the file's format; the mod updates old files by itself and keeps a copy (`config.before-<version>.json`) |
 
@@ -116,7 +118,7 @@ game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge DLL (in the 
 
 - **mod/LibrarianMP/Scripts**: the Lua mod. `main.lua` holds the versions and loads the modules into
   one shared environment: `core` (state, helpers), `config` (defaults, migration), `ui` (on-screen
-  messages), `net` (bridge, messages), `avatars`, `books`, `debug` (traces and dumps, `dev_mode`
+  messages, the UI pak bridge, the status panel), `net` (bridge, messages), `avatars`, `books`, `debug` (traces and dumps, `dev_mode`
   only), `savegame` (save sync in the game; file handling in `savesync.lua`), `updater` and `game`
   (the character tick, hooks, keys, start-up). All game-object work happens in the character tick,
   on the game thread.
@@ -130,6 +132,9 @@ game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge DLL (in the 
   `relaunch_windows.go` restarts the game after an update.
 - **relay/**: the relay: a lobby coordinator (registry, list, join brokering, forwarding, health
   endpoint), with Docker files; its image is published to GitHub Container Registry.
+- **ui/**: the UI pak: its Unreal project (`ui/Librarian`, Blueprint only) and the built pak
+  (`ui/pak`, copied into every release). The pak holds a ModActor and nine generic widgets that
+  the Lua builds screens from (`docs/ui-kit.md`); rebuilding it: `ui/BUILDING.md`.
 - **package/**: templates for the install zip (readme, uninstaller, UE4SS settings).
 - **test/**: `harness.lua`, a fake UE4SS and game for running the mod outside the game.
 - **tools/ghost/**: Ghost, a simulated second player that joins a real relay (run `start-relay.bat` for a local one, then `start-ghost.bat`).
