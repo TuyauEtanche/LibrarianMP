@@ -2,10 +2,8 @@ package main
 
 // admit: who may open a link to the host. A player who found the game through the relay's lobby
 // list is introduced by the relay: the host gets a one-time token (join_peer) and the player gets
-// the same token (join_result). The player's first open must bring that token, and over Steam it
-// must come from the Steam id the relay announced (Steam says who really sent a message, so the
-// token cannot be used from another account). Friends who join through the Steam lobby bring no
-// token: the host checks that they are in the lobby (room.go).
+// the same token (join_result). The player's first open must bring that token, from the relay
+// connection the relay announced, so the token cannot be used from another connection.
 
 import (
 	"crypto/subtle"
@@ -33,11 +31,11 @@ func (a *admission) add(key uint64, relayID int, tok, name string, now time.Time
 }
 
 // take checks an open that brings a token and uses the token up. relayFrom is the relay id the
-// open came through (routeRelay). The reason is "" when the open may go on, "unknown" when the
+// open came through. The reason is "" when the open may go on, "unknown" when the
 // host has no introduction for this player (yet: the player's first open can overtake the relay's
 // message to the host, so the host stays silent and the player asks again) and "token" when the
 // token is wrong or too old.
-func (a *admission) take(key uint64, tok string, r routeID, relayFrom int, now time.Time) (*pendingJoin, string) {
+func (a *admission) take(key uint64, tok string, relayFrom int, now time.Time) (*pendingJoin, string) {
 	pj := a.pend[key]
 	if pj == nil {
 		return nil, "unknown"
@@ -46,7 +44,7 @@ func (a *admission) take(key uint64, tok string, r routeID, relayFrom int, now t
 		delete(a.pend, key)
 		return nil, "token"
 	}
-	if subtle.ConstantTimeCompare([]byte(tok), []byte(pj.tok)) != 1 || (r == routeRelay && relayFrom != pj.relayID) {
+	if subtle.ConstantTimeCompare([]byte(tok), []byte(pj.tok)) != 1 || relayFrom != pj.relayID {
 		return nil, "token" // the token stays valid for the real player
 	}
 	delete(a.pend, key)
@@ -59,12 +57,4 @@ func (a *admission) expire(now time.Time) {
 			delete(a.pend, k)
 		}
 	}
-}
-
-func (a *admission) keys() []uint64 {
-	out := make([]uint64, 0, len(a.pend))
-	for k := range a.pend {
-		out = append(out, k)
-	}
-	return out
 }

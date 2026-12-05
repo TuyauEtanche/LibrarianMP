@@ -2,7 +2,7 @@ package main
 
 // hub is the session the host runs inside its own bridge: ids, join/leave, forwarding and the
 // remembered state of the shared world, with the host's own game as player #1 and the other
-// players reached through their links (Steam or the relay).
+// players reached through their links (over the relay).
 //
 // Joining (plan step 4): a new player's hello gets a welcome and nothing else. While it loads the
 // host's save (savegame.lua) it ignores the world's events. When it has loaded, it sends "ready":

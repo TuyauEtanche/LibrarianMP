@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.67
+Mod 0.3.67, bridge DLL 0.10.0, relay 0.4.0 (protocol 3). Steam networking is gone: every session goes
+through the relay.
+- **Redeploy the relay with this version.** Relay 0.4.0 speaks protocol 3, which only mod 0.3.67 and
+  later understand, and mod 0.3.67 can't use an older relay. Players on older versions can't join
+  until they update.
+- The bridge no longer loads the game's `steam_api64.dll`: no Steam lobby, no Steam friends list, no
+  Steam route. Ctrl+F3 joins an open game on the relay. Without a relay in `config.json`, the mod
+  says so and nobody can join.
+- Your name tag defaults to your Windows user name instead of your Steam name.
+- config.json format 5: `mode`, `route`, `allow_relay` and `steam_appid` are removed from old files
+  (a copy is kept). `who_can_join: "friends"` (Steam friends only) becomes `"password"` if you set a
+  `lobby_password`, else `"anyone"`.
+- The relay's `LMP_FORWARD_TRAFFIC` setting is gone: a relay always carries the game traffic. The
+  relay names players by an id their mod picks (`pid`) instead of a Steam ID.
+- The game still restarts through Steam after an update when Steam started it (that is only how the
+  game is launched).
+- Tests: the Steam sims (`steam`, `token`, `switch`, `restart-steam`) and the fake Steam are gone;
+  `relay`, `closed`, `restart` and `stack` remain, all through the relay. The link tests now cover
+  one route: opening, cuts with lines in flight, refusals, buffer overflow, the relay's new token
+  after a restart, and 300 seeds of one-way failures and changing delays.
+
 ## 0.3.66
 Mod 0.3.66 (bridge DLL unchanged at 0.9.4, relay unchanged at 0.3.0, UI pak unchanged).
 - The status panel shows at the bottom-left. In 0.3.65 it was built but placed above the top of

@@ -147,8 +147,7 @@ end
 -- ------------------------------------------------------------------ status panel (bottom-left)
 -- One line, collapsed: a coloured dot, then the state and the player count in words (never colour
 -- alone). It opens (detail line) for 5 s when the state gets worse, then collapses again. It never
--- takes the mouse or focus (hit-test invisible). Steam and relay lights of their own come with the
--- bridge's per-route status (plan: Status panel).
+-- takes the mouse or focus (hit-test invisible).
 COLORS = {
     green = { R = 0.25, G = 0.8, B = 0.35, A = 1 }, amber = { R = 1, G = 0.7, B = 0.1, A = 1 },
     red = { R = 0.9, G = 0.2, B = 0.2, A = 1 }, grey = { R = 0.6, G = 0.6, B = 0.6, A = 1 },

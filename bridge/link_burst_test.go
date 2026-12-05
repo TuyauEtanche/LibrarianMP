@@ -7,8 +7,8 @@ import (
 )
 
 // A player carrying a stack of books streams a line per book at pose rate, for minutes. The
-// relay route forwards through a bounded queue and drops what does not fit (relay/coord.go
-// peer.send), and Steam's reliable sends are limited by its bandwidth too. One lost line must
+// relay forwards through a bounded queue and drops what does not fit (relay/coord.go
+// peer.send). One lost line must
 // cost a short resend of what is missing, not a resend of everything waiting, again and again:
 // that turned a steady stream into a flood that kept the route saturated and the other games
 // busy (0.3.48, "the others get slower and slower while I hold several books").
@@ -52,9 +52,8 @@ func newBurst(cap, queueMax int) *burstRun {
 	run := &burstRun{r: r}
 	mk := func(name string, dir int) *link {
 		l := newLink(9, name, r.now)
-		l.usable = func(rt routeID) bool { return rt == routeRelay }
-		l.send = func(_ routeID, line []byte) { r.put(dir, line) }
-		l.closed = func(routeID) {}
+		l.usable = func() bool { return true }
+		l.send = func(line []byte) { r.put(dir, line) }
 		return l
 	}
 	run.a, run.b = mk("player", 0), mk("host", 1)
@@ -79,9 +78,9 @@ func (run *burstRun) step() {
 			if n < r.cap && !w.at.After(r.now) {
 				n++
 				if dir == 0 {
-					run.b.receive(routeRelay, w.raw, r.now)
+					run.b.receive(w.raw, r.now)
 				} else {
-					run.a.receive(routeRelay, w.raw, r.now)
+					run.a.receive(w.raw, r.now)
 				}
 				continue
 			}

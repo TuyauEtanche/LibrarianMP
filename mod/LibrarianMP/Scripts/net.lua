@@ -30,7 +30,7 @@ function start_bridge()
     S.net = "starting"
     local ok, err = ipc.init(ROOT .. "/ipc", session)
     if not ok then log("IPC init failed: " .. tostring(err)); S.net = "error"; return end
-    if cfg.dev_mode and cfg.mode == "relay" and (cfg.server or "") == "" and type(cfg.servers) ~= "table" then
+    if (cfg.server or "") == "" and type(cfg.servers) ~= "table" then -- every session goes through a relay
         S.net, S.net_msg = "error", "set \"servers\" in Mods/LibrarianMP/config.json"
         log(S.net_msg); return
     end
@@ -54,8 +54,8 @@ function start_bridge()
     local list = {}
     for _, e in ipairs(type(cfg.servers) == "table" and cfg.servers or {}) do list[#list + 1] = tostring(e.server) end
     if #list == 0 then list[1] = tostring(cfg.server) end
-    log(("v%s: bridge %s %s (session %s, mode %s, hosting %s, relay %s, room %s, name %s)")
-        :format(VERSION, tostring(how), launched and "started" or "FAILED to start", session, tostring(cfg.mode),
+    log(("v%s: bridge %s %s (session %s, hosting %s, relay %s, room %s, name %s)")
+        :format(VERSION, tostring(how), launched and "started" or "FAILED to start", session,
             tostring(cfg.hosting ~= false), table.concat(list, ", "), cfg.room, cfg.name))
 end
 
@@ -157,8 +157,8 @@ function notice_message(m)
     notify_net(tostring(m.msg or ""))
 end
 
--- Join a game (Ctrl+F3 until the Lobby Browser): lobby is a relay lobby id, or nil for a friend's
--- Steam lobby, else an open game on the relay. Joining
+-- Join a game (Ctrl+F3 until the Lobby Browser): lobby is a relay lobby id, or nil for any open
+-- game on the relay. Joining
 -- disconnects the players of my own session, or leaves the game I am in: the first press says
 -- so, a second press within 10 s goes ahead.
 function join_game(lobby)
@@ -196,16 +196,11 @@ function connect_now()
     return S.started
 end
 
--- Change how this game reaches the host while playing (Mod Settings → Connection will call it):
--- route is "auto", "steam" (prefer Steam) or "relay" (relay only); allow_relay (host) turns the
--- relay route off or on. Either may be nil. The bridge switches in the background, losing nothing.
--- The host can also change max_players (2 to 8; lowering it removes no one, it only stops new joins)
--- and accepting (false closes the door without ending the session) at any time.
-function net_set(route, allow_relay, max_players, accepting)
-    if route ~= nil then cfg.route = route end
-    if allow_relay ~= nil then cfg.allow_relay = allow_relay end
+-- The host changes max_players (2 to 8; lowering it removes no one, it only stops new joins) or
+-- accepting (false closes the door without ending the session) at any time. Either may be nil.
+function net_set(max_players, accepting)
     if max_players ~= nil then cfg.max_players = max_players end
-    ipc.send({ t = "net_set", route = route, allow_relay = allow_relay, max_players = max_players, accepting = accepting })
+    ipc.send({ t = "net_set", max_players = max_players, accepting = accepting })
 end
 
 function status_report()

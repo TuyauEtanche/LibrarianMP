@@ -28,28 +28,18 @@ pgrep -f "$T/relay -addr" >/dev/null || { echo "the test relay did not start (is
 mkdir -p "$T/gh"; echo '{"tag_name":"v9.9.9","assets":[]}' > "$T/gh/latest"
 python3 -m http.server 17998 --bind 127.0.0.1 --directory "$T/gh" > /dev/null 2>&1 &
 for i in $(seq 50); do curl -sf http://127.0.0.1:17998/latest >/dev/null && break; sleep 0.1; done
-# sim <mode>: one two-game run, A hosts and B joins it. The Steam routes run on a fake Steam (a
-# folder the two games share, bridge/steam_fake.go).
-#   relay   no Steam: B joins through the relay's lobby list and the relay carries the traffic
-#   steam   fake Steam, friends visible: B joins A's Steam lobby (Steam route only)
-#   token   fake Steam, friends hidden: B joins through the relay's lobby list, brokered with
-#           the one-time token, and plays over Steam
-#   closed  like steam, but A takes no new players for its first 6 s: B's joins are refused and
-#           B hosts again until it gets in
-#   switch  like token, with B changing its route setting during play (relay, Steam, relay, Steam)
-#           and Steam going down for a while (on B's frames, so it is ordered with B's changes):
-#           every change must lose nothing
+# sim <mode>: one two-game run, A hosts and B joins it through the relay's lobby list (brokered
+# with the one-time token); the relay carries the traffic.
+#   relay    the plain run
+#   closed   A takes no new players for its first 6 s: B finds no game, or is refused, and hosts
+#            again until it gets in
+#   restart  the relay is stopped for 3 s mid-play: nobody may be dropped, nothing lost
 sim() {
-  MODE=$1; W="$T/sim-$MODE"; rm -rf "$W"; mkdir -p "$W/steam" # a repeated sim starts afresh (no old lobbies)
-  CFGMODE=both; { [ $MODE = relay ] || [ $MODE = restart ]; } && CFGMODE=relay
-  GAMEENV=""; case $MODE in token|switch|restart-steam) GAMEENV="LMP_FAKE_NOFRIENDS=1" ;; esac
+  MODE=$1; W="$T/sim-$MODE"; rm -rf "$W"; mkdir -p "$W" # a repeated sim starts afresh
   EXTRA=""; BSECS=16; ASECS=18
-  if [ $MODE = switch ]; then
-    EXTRA="LMP_TEST_OUTAGE=450:800"; BSECS=36; ASECS=38
-  fi
   [ $MODE = closed ] && EXTRA="LMP_TEST_CLOSED_SECS=6"
   [ $MODE = relay ] && EXTRA="LMP_TEST_HEALTH_SECS=4"
-  if [ $MODE = restart ] || [ $MODE = restart-steam ]; then
+  if [ $MODE = restart ]; then
     EXTRA="LMP_TEST_TRACK=1"; BSECS=44; ASECS=46
     # The relay is stopped for three seconds while both games play: nobody may be dropped.
     ( sleep 24; pkill -f "$T/relay -addr"; sleep 3
@@ -67,20 +57,10 @@ sim() {
     # A's network ends with its process (the bridge is inside it), and the Go threads make its
     # os.clock run ahead: keep it running a little longer so B still sees A at its end.
     [ $r = A ] && { net="$net"',"update_url":"http://127.0.0.1:17998/latest","auto_update":"test"'; secs=$ASECS; }
-    echo '{"mode":"'$CFGMODE'","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-'$MODE'","name":"Player'$r'","trace":true,"dev_mode":true,"config_version":4'$model$net$hostafter'}' \
+    echo '{"servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-'$MODE'","name":"Player'$r'","trace":true,"dev_mode":true,"config_version":5'$model$net$hostafter'}' \
       > "$W/$r/Mods/LibrarianMP/config.json"
-    n=1; [ $r = B ] && n=2
-    routes=""; [ $MODE = switch ] && [ $r = B ] && routes="30:relay,150:steam,300:relay,420:steam,810:relay,830:steam"
-    (cd "$W/$r" && env $GAMEENV $EXTRA LMP_FAKE_STEAM="$W/steam" LMP_FAKE_STEAM_ID=7656119000000000$n LMP_TEST_ROUTES_$r="$routes" LMP_TEST_LIB="$DLL" timeout $((secs + 20)) lua5.4 "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $secs > "$W/$r.out" 2>&1 &)
+    (cd "$W/$r" && env $EXTRA LMP_TEST_LIB="$DLL" timeout $((secs + 20)) lua5.4 "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $secs > "$W/$r.out" 2>&1 &)
   done
-  # steam: a stranger (a Steam account in no lobby, with no token) tries every kind of open and
-  # sends game lines to the host; none of it may reach the game.
-  if [ $MODE = steam ]; then
-    ( sleep 6; for m in '{"t":"lo","a":0,"id":"76561190000000003"}' '{"t":"lo","a":0,"id":"76561190000000003","res":true}' \
-        '{"t":"lo","a":0,"id":"76561190000000003","tok":"guess"}' '{"t":"f","q":1,"a":0,"d":{"t":"hello","name":"Stranger","ver":"x"}}'; do
-        for i in 1 2 3; do echo "76561190000000003 $(printf %s "$m" | base64 -w0)" >> "$W/steam/msg.76561190000000001"; sleep 0.3; done
-      done ) &
-  fi
   # Wait for both games to finish (each prints its save sync result last).
   for i in $(seq 900); do grep -q "harness A\] save sync" "$W/A.out" 2>/dev/null && grep -q "harness B\] save sync" "$W/B.out" 2>/dev/null && break; sleep 0.1; done
   fail=0
@@ -88,7 +68,7 @@ sim() {
   if [ $MODE = relay ]; then
     for r in A B; do
       o=PlayerB; [ $r = B ] && o="host PlayerA"
-      line=$(grep "health:   $o via relay" "$W/$r/Mods/LibrarianMP/ipc/bridge.log" | tail -1 || true); echo "$r $line"
+      line=$(grep "health:   $o (open)" "$W/$r/Mods/LibrarianMP/ipc/bridge.log" | tail -1 || true); echo "$r $line"
       case "$line" in *"in "*"/s, out "*"ack time "*) ;; *) echo "$r: no health line for $o"; fail=1 ;; esac
     done
   fi
@@ -205,35 +185,18 @@ PY
   grep -q "test mode: installing version 9.9.9" "$W/A.out" || { echo "A's test mode did not install"; fail=1; }
   grep -q "the update failed: the release has no" "$W/A.out" || { echo "A's failed install was not reported"; fail=1; }
   bl="$W/B/Mods/LibrarianMP/ipc/bridge.log"
-  case $MODE in
-    relay|restart) grep -q "relay: joining PlayerA's lobby" "$bl" && grep -q "linked to PlayerA through relay" "$bl" \
-             || { echo "B did not join A through the relay"; fail=1; } ;;
-    closed) grep -q "connect: could not join: the game is not taking new players" "$W/B.out" \
-             || { echo "B was not refused while A took no new players"; fail=1; }
-           grep -q "linked to .* through steam" "$bl" || { echo "B did not get in once A opened again"; fail=1; } ;;
-    steam) grep -q "steam: joined lobby" "$bl" && grep -q "linked to .* through steam" "$bl" \
-             || { echo "B did not join A through the Steam lobby"; fail=1; }
-           grep -q "link Fake3" "$W/A/Mods/LibrarianMP/ipc/bridge.log" && { echo "A let a stranger in"; fail=1; }
-           grep -q "Stranger" "$W/A.out" "$W/B.out" && { echo "a stranger's line reached a game"; fail=1; } ;;
-    token|switch|restart-steam) grep -q "relay: joining PlayerA's lobby" "$bl" && grep -q "linked to PlayerA through steam" "$bl" \
-             || { echo "B did not join A through the relay's introduction and play over Steam"; fail=1; } ;;
-  esac
-  if [ $MODE = restart-steam ]; then # Steam carried the traffic: the relay coming back must not move it
-    grep -q "route steam -> relay" "$bl" && { echo "B left Steam when the relay restarted"; fail=1; }
+  grep -q "relay: joining PlayerA's lobby" "$bl" && grep -q "room: linked to PlayerA" "$bl" \
+    || { echo "B did not join A through the relay"; fail=1; }
+  if [ $MODE = closed ]; then
+    grep -qE "connect: (could not join: the game is not taking new players|no open game found)" "$W/B.out" \
+      || { echo "B got in while A took no new players"; fail=1; }
   fi
-  if [ $MODE = restart ] || [ $MODE = restart-steam ]; then
+  if [ $MODE = restart ]; then
     grep -q "relay: introduced to PlayerA again" "$bl" && grep -q "room: back on the relay" "$bl" \
       || { echo "B did not come back through the restarted relay"; fail=1; }
     grep -q "is back on the relay" "$W/A/Mods/LibrarianMP/ipc/bridge.log" || { echo "A did not take B back"; fail=1; }
     [ "$(grep -c "relay: joining PlayerA's lobby" "$bl")" = 1 ] || { echo "B joined again from scratch"; fail=1; }
     grep -qE "lost the connection|host went silent|dropping" "$bl" "$W/A/Mods/LibrarianMP/ipc/bridge.log" && { echo "a player was dropped"; fail=1; }
-  fi
-  if [ $MODE = switch ] || [ $MODE = restart ] || [ $MODE = restart-steam ]; then
-    [ $MODE = switch ] && {
-    to_relay=$(grep -c "route steam -> relay" "$bl" || true); to_steam=$(grep -c "route relay -> steam" "$bl" || true)
-    echo "B's route changes: to relay $to_relay, to Steam $to_steam"
-    { [ "$to_relay" -ge 3 ] && [ "$to_steam" -ge 3 ]; } || { echo "B did not change routes as asked and when Steam went down"; fail=1; }
-    }
     line=$(grep "harness B\] A kept moving" "$W/B.out" || true); echo "$line"
     dx=$(echo "$line" | sed -n 's/.*dx=\(-\?[0-9]*\) expected=\([0-9]*\).*/\1 \2/p')
     set -- $dx
@@ -247,15 +210,14 @@ PY
 # pick-up once, its game work per second stays flat and small, and it shows the whole stack.
 # (0.3.48: every line re-ran the pick-up on B, and B got slower and slower until unplayable.)
 sim_stack() {
-  W="$T/sim-stack"; rm -rf "$W"; mkdir -p "$W/steam"; secs=26
+  W="$T/sim-stack"; rm -rf "$W"; mkdir -p "$W"; secs=26
   for r in A B; do
     mkdir -p "$W/$r/Mods/LibrarianMP/ipc"; cp -r mod/LibrarianMP/models "$W/$r/Mods/LibrarianMP/"
     hostafter=
     s=$secs; [ $r = A ] && s=$((secs + 2))
-    echo '{"mode":"both","servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-stack","name":"Player'$r'","dev_mode":true,"config_version":4,"auto_update":"off","net_lib":"'$DLL'"'$hostafter'}' \
+    echo '{"servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-stack","name":"Player'$r'","dev_mode":true,"config_version":5,"auto_update":"off","net_lib":"'$DLL'"'$hostafter'}' \
       > "$W/$r/Mods/LibrarianMP/config.json"
-    n=1; [ $r = B ] && n=2
-    (cd "$W/$r" && env LMP_FAKE_NOFRIENDS=1 LMP_TEST_STACK=1 LMP_FAKE_STEAM="$W/steam" LMP_FAKE_STEAM_ID=7656119000000000$n LMP_TEST_LIB="$DLL" timeout $((s + 20)) lua5.4 "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $s > "$W/$r.out" 2>&1 &)
+    (cd "$W/$r" && env LMP_TEST_STACK=1 LMP_TEST_LIB="$DLL" timeout $((s + 20)) lua5.4 "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $s > "$W/$r.out" 2>&1 &)
   done
   for i in $(seq 900); do grep -q "harness A\] save sync" "$W/A.out" 2>/dev/null && grep -q "harness B\] save sync" "$W/B.out" 2>/dev/null && break; sleep 0.1; done
   fail=0
@@ -288,7 +250,7 @@ sim_stack() {
   grep -q "harness B\] stack shown in A's hands=4 heights=4" "$W/B.out" || { echo "B does not show A's stack as A does"; fail=1; }
   grep -h "harness B\] stack book put in the bag" "$W/B.out"
   grep -q "harness B\] stack book put in the bag hidden=true" "$W/B.out" || { echo "B still shows the book A put in its bag"; fail=1; }
-  grep -h "link .*broken\|route refused: gap" "$W/A/Mods/LibrarianMP/ipc/bridge.log" "$W/B/Mods/LibrarianMP/ipc/bridge.log" && fail=1
+  grep -h "link .*broken\|open refused: gap" "$W/A/Mods/LibrarianMP/ipc/bridge.log" "$W/B/Mods/LibrarianMP/ipc/bridge.log" && fail=1
   [ $fail = 0 ] && echo "game simulation (stack): OK" || { echo "game simulation (stack): FAILED"; exit 1; }
 }
-for m in ${SIMS:-relay steam closed token switch restart restart-steam stack}; do if [ $m = stack ]; then sim_stack; else sim $m; fi; done
+for m in ${SIMS:-relay closed restart stack}; do if [ $m = stack ]; then sim_stack; else sim $m; fi; done

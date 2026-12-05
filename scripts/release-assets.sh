@@ -43,13 +43,13 @@ fi
 } >> "$OUT/notes.md"
 
 # The shipped configs must be players' configs: no developer mode (Ctrl+F keys, traces); the
-# placeholder also has none of the dev-only connection switches (the mod drops them from old files).
+# placeholder also has none of the old connection switches (the mod drops them from old files).
 for c in mod/LibrarianMP/config.json local/friend-config.json; do
   [ -f "$c" ] || continue
   if grep -qE '"dev_mode": *true' "$c"; then echo "$c turns on dev_mode: not allowed in a release" >&2; exit 1; fi
 done
-if grep -qE '"(mode|steam_host|host_after)" *:' mod/LibrarianMP/config.json; then
-  echo "mod/LibrarianMP/config.json sets a dev-only key (mode, steam_host, host_after)" >&2; exit 1
+if grep -qE '"(mode|steam_host|host_after|route|allow_relay|steam_appid)" *:' mod/LibrarianMP/config.json; then
+  echo "mod/LibrarianMP/config.json sets a removed key (mode, steam_host, host_after, route, allow_relay, steam_appid)" >&2; exit 1
 fi
 scripts/build.sh >&2
 DLL="mod/LibrarianMP/bridge/LibrarianMP-Net-$NVER.dll"

@@ -22,14 +22,14 @@ If an experimental UE4SS build (one that supports Unreal Engine 5.5) is already 
 
 ### Playing together
 
-Load a level and your library is open to others: no key to press. Steam friends and players on the
-same relay can join it.
+Load a level and your library is open to others: no key to press. Players on the same relay can
+join it. Every session goes through a relay server (`relay/`): without one, nobody can join.
 
-To join a friend instead, load a level and press **Ctrl+F3**: it joins a friend's game on Steam,
-else an open game on the relay (one without a lobby password). If players are already in your
-library, or you are in someone else's game, the first press says so and a second press within 10 s
-goes ahead. Steam invites and Steam's "Join game" don't work: join from inside the game. (The Lobby
-Browser and in-game menus replace the key in a later version.)
+To join a friend instead, load a level and press **Ctrl+F3**: it joins an open game on the relay
+(one without a lobby password). If players are already in your library, or you are in someone
+else's game, the first press says so and a second press within 10 s goes ahead. Join from inside
+the game: Steam invites and Steam's "Join game" don't work. (The Lobby Browser and in-game menus
+replace the key in a later version.)
 
 Joining loads the host's library: the host's game saves first, your own saves are backed up to
 `Mods/LibrarianMP/save-backups/` and are never changed, and whatever happened while you loaded is
@@ -56,13 +56,11 @@ You never have to edit this file; the friend package comes set up. Settings that
 
 | key | meaning |
 |---|---|
-| `name` | your name tag; empty = Steam name |
+| `name` | your name tag; empty = your Windows user name |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
 | `password` | relay password |
-| `route` | how you connect: `auto` (default: Steam first, relay if Steam is not up within 5 s, and back if it fails), `steam` (prefer Steam: goes back to it after it has worked for 30 s without a break), `relay` (relay only) |
-| `allow_relay` | host: let players connect through the relay (default `true`) |
 | `max_players`, `lobby_name` | the lobby you host: size (2 to 8, default 4), name (default "\<name>'s Library") |
-| `who_can_join` | who can join your library: `anyone` on the relay (default), `password` (players give `lobby_password`), `friends` (Steam friends only, not listed on the relay) |
+| `who_can_join` | who can join your library: `anyone` on the relay (default) or `password` (players give `lobby_password`) |
 | `lobby_password` | the password asked when `who_can_join` is `password` |
 | `hosting` | `true` (default): your library is open to others when a level loads; `false`: play alone (Ctrl+F3 still joins) |
 | `auto_update` | `true` (default): look for a newer release and offer it; `false`: off; `"test"`: development builds (see below) |
@@ -114,7 +112,7 @@ work, and the skills in [.claude/skills](.claude/skills) hold the rules learned 
 ### How it fits together
 
 ```
-game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge DLL (in the game)  <-- Steam / relay -->  other players
+game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge DLL (in the game)  <-- relay -->  other players
 ```
 
 - **mod/LibrarianMP/Scripts**: the Lua mod. `main.lua` holds the versions and loads the modules into
@@ -127,9 +125,8 @@ game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge DLL (in the 
   loads with `package.loadlib`; it runs as goroutines inside the game (`dll.go`, `lmpnet.c`). UE4SS
   exports no Lua API, so it links its own Lua 5.4.7 (`third_party/`). The mod and the bridge talk
   through append-only JSON-lines files. Every player link is sequenced (`link.go`): messages are numbered and
-  acknowledged, so the link can move between Steam and the relay without losing any. Steam goes through the game's own `steam_api64.dll`
-  (`ISteamNetworkingMessages`, friends-only lobby); Steam friends and relay players share one
-  session whose host runs the hub (`room.go`, `hub.go`). `update.go` is the updater,
+  acknowledged, so nothing is lost when the relay drops lines or restarts. Players meet in the
+  relay's lobby list and play in one session whose host runs the hub (`room.go`, `hub.go`). `update.go` is the updater,
   `relaunch_windows.go` restarts the game after an update.
 - **relay/**: the relay: a lobby coordinator (registry, list, join brokering, forwarding, health
   endpoint), with Docker files; its image is published to GitHub Container Registry.
@@ -170,8 +167,7 @@ builds refuse a shipped config with it on.
 | Ctrl+F9 | start or stop the book trace `LibrarianMP-trace.log`; `"trace": true` or an empty `Mods/LibrarianMP/trace-on.txt` traces from the start |
 | Ctrl+F10 | mark the moment in the trace |
 
-Dev-only settings (ignored, and dropped from old files, without `dev_mode`): `mode` (`"relay"`
-skips Steam), `trace`. Other debugging settings: `log_messages` (log every network message) and
+Dev-only settings (ignored without `dev_mode`): `trace`. Other debugging settings: `log_messages` (log every network message) and
 `net_lib` (load the bridge from another path, used by the tests).
 
 ### Releases

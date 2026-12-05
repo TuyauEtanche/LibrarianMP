@@ -117,20 +117,19 @@ func TestLinkHealth(t *testing.T) {
 	now := time.Unix(1000, 0)
 	var sent [][]byte
 	l := newLink(7, "Ada", now)
-	l.send = func(r routeID, line []byte) { sent = append(sent, line) }
+	l.send = func(line []byte) { sent = append(sent, line) }
 	l.deliver = func([]byte) {}
-	l.usable = func(routeID) bool { return true }
-	l.closed = func(routeID) {}
-	l.setActive(routeRelay, now)
+	l.usable = func() bool { return true }
+	l.setOpen(now)
 	for i := 0; i < 6; i++ {
 		l.sendLine([]byte(`{"t":"pose"}`), now)
 	}
 	l.ackUpTo(4, now.Add(80*time.Millisecond))
 	l.resendUpTo(10, now)
-	l.receive(routeRelay, []byte(`{"t":"f","q":1,"a":4,"d":{"t":"pose"}}`), now)
-	l.receive(routeRelay, []byte(`{"t":"f","q":3,"a":4,"d":{"t":"pose"}}`), now) // after a gap: held
+	l.receive([]byte(`{"t":"f","q":1,"a":4,"d":{"t":"pose"}}`), now)
+	l.receive([]byte(`{"t":"f","q":3,"a":4,"d":{"t":"pose"}}`), now) // after a gap: held
 	h := l.health(now.Add(time.Second), 2)
-	for _, want := range []string{"Ada via relay", "in 0.5/s", "out 3.0/s", "resent 2", "waiting for ack 2", "ack time 80 ms (worst 80)", "held after a gap 1", "heard 1.0 s ago"} {
+	for _, want := range []string{"Ada (open)", "in 0.5/s", "out 3.0/s", "resent 2", "waiting for ack 2", "ack time 80 ms (worst 80)", "held after a gap 1", "heard 1.0 s ago"} {
 		if !strings.Contains(h, want) {
 			t.Errorf("health line %q lacks %q", h, want)
 		}

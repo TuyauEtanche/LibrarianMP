@@ -435,15 +435,6 @@ local function sleep(s)
     local wait = math.floor(frame_next - now + 0.5)
     if wait > 0 then lmp_t("sleep", tostring(math.min(wait, 1000))) end
 end
--- Route changes for the connection tests: LMP_TEST_ROUTES_<role>="frame:route,..." sets the route
--- (auto, steam or relay) as the player would in Mod Settings; LMP_TEST_OUTAGE="from:to" makes
--- game B cut Steam (the fake Steam's "down" file) between those frames.
-local route_plan = {}
-for item in (os.getenv("LMP_TEST_ROUTES_" .. role) or ""):gmatch("[^,]+") do
-    local fr, rt = item:match("^(%d+):(%a+)$")
-    if fr then route_plan[tonumber(fr)] = rt end
-end
-local outage_from, outage_to = (os.getenv("LMP_TEST_OUTAGE") or ""):match("^(%d+):(%d+)$")
 local track_x0, track_x1                -- B: where A's avatar was at frame 440 and at the end
 local self_w = { get = function() return pawn end }
 local dt_w = { get = function() return 1 / 30 end }
@@ -473,9 +464,9 @@ do
         -- then opens the door again: B's joins meanwhile must be refused, and B must get in after.
         if role == "A" and closed_secs and E.S.role == "host" then
             if not closed_at then
-                closed_at = rt(); E.net_set(nil, nil, nil, false); print("[harness A] not accepting new players")
+                closed_at = rt(); E.net_set(nil, false); print("[harness A] not accepting new players")
             elseif closed_at > 0 and rt() - closed_at > closed_secs then
-                closed_at = 0; E.net_set(nil, nil, nil, true); print("[harness A] accepting new players again")
+                closed_at = 0; E.net_set(nil, true); print("[harness A] accepting new players again")
             end
         end
         -- Before B joins, A shelves book 6 in the second bookcase: it is in the save B loads, and the
@@ -685,15 +676,6 @@ for f = 1, frames do
         -- A book the other player throws must not leave its floor copy hanging in mid-air.
         if role == "B" and f >= 262 and f <= 285 and books[3].copy then midair_copy = midair_copy + 1 end
     end
-    if route_plan[f] then
-        LMP_ENV.net_set(route_plan[f])
-        print(("[harness %s] route set to %s at frame %d"):format(role, route_plan[f], f))
-    end
-    if role == "B" and outage_from then -- on B's frames, so it is ordered with B's route changes
-        local down = (os.getenv("LMP_FAKE_STEAM") or ".") .. "/down"
-        if f == tonumber(outage_from) then io.open(down, "w"):close(); print("[harness B] Steam is down") end
-        if f == tonumber(outage_to) then os.remove(down); print("[harness B] Steam is back") end
-    end
     tickfn(self_w, dt_w)
     if role == "B" then
         for i = 4, 5 do
@@ -780,7 +762,7 @@ if role == "B" then
         tostring(case.PlacingBookInfo[6] == books[5]), books[5].loc.X, books[5].loc.Y, books[5].loc.Z, spell_n[2], case.inserts,
         case.returns or 0, books[4].modmoves_spell or 0, books[5].modmoves_spell or 0))
     print(("[harness B] avatar steps mean=%.2f max=%.2f smooth=%s (largest at frame %s)"):format(mean, mx, tostring(mean > 2 and mx < mean * 1.3), tostring(max_step_f)))
-    if track_x0 and (outage_from or os.getenv("LMP_TEST_TRACK")) then
+    if track_x0 and os.getenv("LMP_TEST_TRACK") then
         print(("[harness B] A kept moving: dx=%.0f expected=%d"):format(track_x1 - track_x0, (frames - 440) * 3))
     end
 end

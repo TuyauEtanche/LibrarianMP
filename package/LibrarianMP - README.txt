@@ -9,17 +9,14 @@ INSTALL
 3. Start Steam, then start the game as usual.
 
 PLAYING TOGETHER
-Load a level and your library is open to your friends: Steam friends and
-players on the same relay can join it. To join a friend instead, load any
-level and press Ctrl+F3 (a friend's game first, else an open game on the
-relay; if you already have players, press it twice). You then play in your
-friend's library: your own saves are backed up first
+Load a level and your library is open to your friends: players on the same
+relay can join it. To join a friend instead, load any level and press Ctrl+F3
+(an open game on the relay; if you already have players, press it twice). You
+then play in your friend's library: your own saves are backed up first
 (Mods\LibrarianMP\save-backups) and are never changed. Steam invites don't
 work: join from inside the game. The session lasts while the host plays.
-Traffic goes over Steam when it works and through the relay otherwise (it
-switches by itself without losing anything).
 
-Your name above your head is your Steam name. To change it, open
+Your name above your head is your Windows user name. To change it, open
    Librarian\Binaries\Win64\Mods\LibrarianMP\config.json
 in Notepad and put your name between the quotes after "name".
 

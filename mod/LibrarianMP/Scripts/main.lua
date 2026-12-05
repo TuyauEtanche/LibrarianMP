@@ -1,7 +1,7 @@
 -- LibrarianMP — online co-op for Librarian: Tidy Up the Arcane Library! (UE4SS Lua mod)
 --
 -- Every player runs their own copy of the game, loaded from the SAME save (the host's). This mod:
---   * connects by itself when a level loads (Steam friends and relay players in one session; the
+--   * connects by itself when a level loads (through the relay; the
 --     player who joins later gets the host's save, after their own saves are backed up);
 --   * sends your position to the other players and shows each of them as an avatar with a name tag;
 --   * tells the others when you pick a book up and where it ends up when you put it down. A book you
@@ -14,9 +14,9 @@
 -- character's tick (the game thread): changing objects from UE4SS's async loops is what crashed the
 -- Archipelago mod. Developer keys (Ctrl+F4 to Ctrl+F10) and traces need "dev_mode": true.
 
-local VERSION = "0.3.66"
+local VERSION = "0.3.67"
 -- The bridge DLL (bridge/dll.go) has its own version, bumped only when bridge/ changes.
-local NET_VERSION = "0.9.4"
+local NET_VERSION = "0.10.0"
 local MOD = "LibrarianMP"
 
 
@@ -67,6 +67,6 @@ for _, name in ipairs(MODULES) do
     chunk()
 end
 
--- The test harness drives the mod through its own functions (e.g. net_set to change the
--- connection route mid-game); only in developer mode.
+-- The test harness drives the mod through its own functions (e.g. net_set to close the door
+-- mid-game); only in developer mode.
 if MOD_ENV.cfg and MOD_ENV.cfg.dev_mode then LMP_ENV = MOD_ENV end

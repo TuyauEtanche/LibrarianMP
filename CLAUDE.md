@@ -13,7 +13,7 @@ skill **before** changing code in that area.
 | Lua in `mod/LibrarianMP/Scripts` (game thread, UE4SS safety, books, perf, config, roles) | `lmp-lua-mod` |
 | Menus, panels, the UI pak (`ui/`, `ui.lua`, docs/ui-kit.md) | `lmp-ui` |
 | A game class, function or property (instead of reading docs/game-classes.txt) | `lmp-game-api` |
-| `bridge/` (Go DLL, Steam, links, routes, updater, relaunch) | `lmp-bridge` |
+| `bridge/` (Go DLL, rooms, links, updater, relaunch) | `lmp-bridge` |
 | `relay/` | `lmp-relay` |
 | Running or debugging tests, adding a sim | `lmp-test` |
 | Versions, CHANGELOG, pushing to `test` | `lmp-ship` |
