@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.66
+Mod 0.3.66 (bridge DLL unchanged at 0.9.4, relay unchanged at 0.3.0, UI pak unchanged).
+- The status panel shows at the bottom-left. In 0.3.65 it was built but placed above the top of
+  the screen, so nobody saw it: the panel's position was set after its corner, and setting the
+  position moves the corner back to the top-left. Checked in the game.
+
 ## 0.3.65
 Mod 0.3.65, bridge DLL 0.9.4 (relay unchanged at 0.3.0). Plan step 5: the UI pak, the foundation
 of every menu to come, and a first status panel.

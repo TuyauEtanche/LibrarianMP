@@ -19,4 +19,10 @@ Widget details are in docs/ui-kit.md (read only the widgets you use); building t
   through the restart helpers (relaunch_ps.go `uiCopy`, `FB_RESTART`), or at start when none is there.
 - Anything the UI does per frame must be cheap and change widgets only when its text changes
   (`status_tick` compares a signature); a failed build retries after 5 s, never every frame.
+- Placing a widget in the viewport: call `SetPositionInViewport` first, then `SetAnchorsInViewport`
+  and `SetAlignmentInViewport`. `SetPositionInViewport` resets the anchors to the top-left, so
+  calling it last put the status panel above the top of the screen (0.3.65, fixed in 0.3.66).
+- The UI calls run inside `pcall`, so a failure leaves nothing in the log. When a widget doesn't
+  show, log each call's result and the widget's `IsInViewport`, `GetDesiredSize`,
+  `GetAnchorsInViewport` and `GetAlignmentInViewport` for one run (0.3.66 was found that way).
 

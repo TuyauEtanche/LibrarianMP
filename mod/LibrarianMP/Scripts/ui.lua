@@ -188,9 +188,12 @@ function status_build()
     pcall(function() line.Label:SetAutoWrapText(false) end)
     pcall(function()
         p:AddToViewport(50)
+        -- SetPositionInViewport resets the anchors to the top-left corner, so it goes first; the
+        -- anchors and alignment then make the position relative to the bottom-left (0.3.66: set
+        -- last, it put the panel above the top of the screen).
+        p:SetPositionInViewport({ X = 24, Y = -24 }, false)
         p:SetAnchorsInViewport({ Minimum = { X = 0, Y = 1 }, Maximum = { X = 0, Y = 1 } })
         p:SetAlignmentInViewport({ X = 0, Y = 1 })
-        p:SetPositionInViewport({ X = 24, Y = -24 }, false)
     end)
     ui_vis(p, VIS.hit_test_invisible)
     ui_vis(detail, VIS.collapsed)
