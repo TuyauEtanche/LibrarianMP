@@ -33,7 +33,7 @@ import (
 )
 
 const (
-	NetVersion  = "0.11.0" // the DLL (main.lua NET_VERSION)
+	NetVersion  = "0.12.0" // the DLL (main.lua NET_VERSION)
 	rotateBytes = 1 << 20
 )
 
@@ -51,7 +51,7 @@ type config struct {
 	Room     string     `json:"room"`
 	Name     string     `json:"name"`
 
-	MaxPlayers    int    `json:"max_players"`    // host: 2 to 8 (default 4)
+	MaxPlayers    int    `json:"max_players"`    // host: 2 or more (default 4); the effective capacity may be lower (limits.go)
 	LobbyName     string `json:"lobby_name"`     // host: shown in the relay's lobby list (default "<name>'s Library")
 	LobbyPassword string `json:"lobby_password"` // host: a public room's password
 	Hosting       *bool  `json:"hosting"`        // open a session when the level loads (default true); false: only join

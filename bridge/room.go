@@ -18,8 +18,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"math/rand"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -62,27 +62,29 @@ type lobbyInfo struct {
 
 // relayMsg is every field the relay's messages use (relay/coord.go lists them).
 type relayMsg struct {
-	T        string          `json:"t"`
-	ID       int             `json:"id"`
-	From     int             `json:"from"`
-	Req      int             `json:"req"`
-	Msg      string          `json:"msg"`
-	Code     string          `json:"code"`
-	Reason   string          `json:"reason"`
-	Lobby    string          `json:"lobby"`
-	Name     string          `json:"name"`
-	PID      string          `json:"pid"`
-	Pass     string          `json:"pass"`
-	Token    string          `json:"token"`
-	OK       bool            `json:"ok"`
-	HostID   int             `json:"host_id"`
-	HostName string          `json:"host_name"`
-	HostPID  string          `json:"host_pid"`
-	RoomCode string          `json:"room_code"`
-	WithCode bool            `json:"with_code"`
-	Beat     float64         `json:"heartbeat"`
-	Lobbies  []lobbyInfo     `json:"lobbies"`
-	D        json.RawMessage `json:"d"`
+	T          string          `json:"t"`
+	ID         int             `json:"id"`
+	From       int             `json:"from"`
+	Req        int             `json:"req"`
+	Msg        string          `json:"msg"`
+	Code       string          `json:"code"`
+	Reason     string          `json:"reason"`
+	Lobby      string          `json:"lobby"`
+	Name       string          `json:"name"`
+	PID        string          `json:"pid"`
+	Pass       string          `json:"pass"`
+	Token      string          `json:"token"`
+	OK         bool            `json:"ok"`
+	HostID     int             `json:"host_id"`
+	HostName   string          `json:"host_name"`
+	HostPID    string          `json:"host_pid"`
+	RoomCode   string          `json:"room_code"`
+	WithCode   bool            `json:"with_code"`
+	Build      string          `json:"build"`
+	Beat       float64         `json:"heartbeat"`
+	MaxPlayers int             `json:"max_players"` // welcome: the relay's ceiling per lobby
+	Lobbies    []lobbyInfo     `json:"lobbies"`
+	D          json.RawMessage `json:"d"`
 }
 
 // A player on the host's side of a link.
@@ -139,16 +141,9 @@ var netSet struct {
 	ver        int
 }
 
-func clampPlayers(n int) int {
-	if n < 2 || n > 8 {
-		return 4
-	}
-	return n
-}
-
 func setNetInit(maxPlayers int, private bool) {
 	netSet.mu.Lock()
-	netSet.maxPlayers, netSet.accepting, netSet.private, netSet.ver = clampPlayers(maxPlayers), true, private, 1
+	netSet.maxPlayers, netSet.accepting, netSet.private, netSet.ver = requestedPlayers(maxPlayers), true, private, 1
 	netSet.mu.Unlock()
 	cmds.mu.Lock()
 	cmds.q = nil // a new run: nothing asked of the last one carries over
@@ -158,7 +153,7 @@ func setNetInit(maxPlayers int, private bool) {
 func setNet(maxPlayers *int, accepting *bool, privacy *string) {
 	netSet.mu.Lock()
 	if maxPlayers != nil {
-		netSet.maxPlayers = clampPlayers(*maxPlayers)
+		netSet.maxPlayers = requestedPlayers(*maxPlayers)
 	}
 	if accepting != nil {
 		netSet.accepting = *accepting
@@ -290,6 +285,10 @@ func joinWhy(reason string) string {
 		return "you can't join this game"
 	case "closed":
 		return "the game is not taking new players"
+	case "game_build":
+		return "the game is on a different version than yours (or a version could not be checked)"
+	case "duplicate_id":
+		return "another player already uses your player id (a copied player-id.txt?)"
 	case "update_required":
 		return "the game needs a different mod version"
 	case "gone":
@@ -314,7 +313,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 	}
 	// The player's id for this run: it names the player to the host and the relay, and lets a
 	// player find its host's lobby again after the relay restarted.
-	me := uint64(rand.Int63()) | 1
+	me := playerID(filepath.Dir(filepath.Clean(curDir()))) // lasting across runs (player-id.txt)
 	if cfg.LobbyName == "" {
 		cfg.LobbyName = cfg.Name + "'s Library"
 	}
@@ -323,12 +322,27 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		cfg.LobbyPassword = "" // a config from before privacy: "anyone" left its password unused
 	}
 	ns := getNet()
-	netVer, maxPlayers, accepting, private := ns.ver, ns.maxPlayers, ns.accepting, ns.private
+	netVer, reqPlayers, accepting, private := ns.ver, ns.maxPlayers, ns.accepting, ns.private
+	relayCeil := 0                                            // the relay's LMP_MAX_PLAYERS from its welcome (0: not known yet)
+	maxPlayers, _ := effectiveCapacity(reqPlayers, relayCeil) // the effective capacity: join checks and listing use only this
+	var lastCap [3]int
+	// publishCapacity recomputes the effective capacity and tells the mod when any of the three changed.
+	publishCapacity := func() {
+		var why string
+		maxPlayers, why = effectiveCapacity(reqPlayers, relayCeil)
+		if cur := [3]int{reqPlayers, relayCeil, maxPlayers}; cur != lastCap {
+			lastCap = cur
+			log.Printf("room: capacity requested %d, relay ceiling %d, safety ceiling %d, effective %d", reqPlayers, relayCeil, SafetyCeiling, maxPlayers)
+			toLua(mustLine(map[string]any{"t": "capacity", "requested": reqPlayers, "relay": relayCeil,
+				"ceiling": SafetyCeiling, "effective": maxPlayers, "limited_by": why}))
+		}
+	}
 	locked := isLocked(private, cfg.LobbyPassword)
 	pid := strconv.FormatUint(me, 10)
 
+	publishCapacity()
 	hello := mustLine(map[string]any{"t": "hello", "proto": 4, "pass": cfg.Password, "name": cfg.Name,
-		"ver": cfg.modVer, "net": NetVersion, "build": "", "pid": pid})
+		"ver": cfg.modVer, "net": NetVersion, "build": buildID(), "pid": pid})
 	rl := startRelayLink(r, cfg, hello)
 
 	const (
@@ -427,6 +441,16 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		}
 		return mem
 	}
+	// seats is how many players besides the host hold a seat: hub peers, members whose link is
+	// opening (not hub peers until their hello) and players accepted but not linked yet. except is
+	// the player being decided. Join checks use this, never h.count() alone.
+	seats := func(except uint64) int {
+		n := len(members)
+		if h != nil && h.count() > n {
+			n = h.count()
+		}
+		return n + adm.held(func(k uint64) bool { return members[k] != nil }, except, now)
+	}
 	startHub := func() {
 		h = newHub(cfg.Name, func(addr uint64, line []byte) {
 			if mem := members[addr]; mem != nil {
@@ -523,7 +547,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			refuse("closed")
 			return
 		}
-		if h.count()+1 >= maxPlayers {
+		if atCapacity(seats(key), maxPlayers) {
 			refuse("full")
 			return
 		}
@@ -696,6 +720,8 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		switch m.T {
 		case "welcome":
 			relayUp, relayDown = true, ""
+			relayCeil = m.MaxPlayers
+			publishCapacity()
 			if m.Beat > 0 {
 				beatEvery = time.Duration(m.Beat * float64(time.Second))
 			}
@@ -760,19 +786,17 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 				rl.sendJSON(map[string]any{"t": "join_ans", "req": m.Req, "ok": false, "reason": "closed"})
 				return
 			}
-			key, reason := parseKey(m.PID), ""
-			switch {
-			case key == 0 || key == me:
-				reason = "refused"
-			case members[key] != nil: // coming back
-			case !accepting:
-				reason = "closed"
-			case private && !m.WithCode:
-				reason = "bad_code" // the relay checks it too: the host decides every join
-			case h.count()+1 >= maxPlayers:
-				reason = "full"
-			case locked && subtle.ConstantTimeCompare([]byte(m.Pass), []byte(cfg.LobbyPassword)) != 1:
-				reason = "password"
+			key := parseKey(m.PID)
+			mem := members[key]
+			reason := joinReason(joinCheck{key: key, me: me, build: m.Build, myBuild: buildID(),
+				known: mem != nil, live: mem != nil && mem.relayOK, accepting: accepting, private: private,
+				withCode: m.WithCode, count: seats(key), capacity: maxPlayers, locked: locked, pass: m.Pass,
+				lobbyPass: cfg.LobbyPassword})
+			if reason == "duplicate_id" || reason == "game_build" {
+				log.Printf("room: refused %q (pid %s): %s (their build %.12s, ours %.12s)", m.Name, m.PID, reason, m.Build, buildID())
+			}
+			if reason == "" {
+				adm.reserve(key, now)
 			}
 			rl.sendJSON(map[string]any{"t": "join_ans", "req": m.Req, "ok": reason == "", "reason": reason})
 		case "join_peer":
@@ -911,7 +935,8 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			if ns.private != private && roomCode != "" {
 				roomInfo(roomCode, ns.private)
 			}
-			netVer, maxPlayers, accepting, private = ns.ver, ns.maxPlayers, ns.accepting, ns.private
+			netVer, reqPlayers, accepting, private = ns.ver, ns.maxPlayers, ns.accepting, ns.private
+			publishCapacity()
 			locked = isLocked(private, cfg.LobbyPassword)
 			log.Printf("room: max players %d, accepting %v, private %v", maxPlayers, accepting, private)
 			updateLobby()

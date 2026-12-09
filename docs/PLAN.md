@@ -66,7 +66,7 @@ old "ask before changing Decisions" rule):
 
 | Old decision | Now |
 | --- | --- |
-| Max players 2 to 8, default 4 (earlier drafts: "hard cap 4 for v1") | No fixed maximum. Default 4, host-settable to any supported value of 2 or more, bounded by the effective-capacity rule (§9.1). Historical, current code: the bridge, config and relay clamp to 2 to 8 (§3); replacing that is milestone M1. |
+| Max players 2 to 8, default 4 (earlier drafts: "hard cap 4 for v1") | No fixed maximum. Default 4, host-settable to any whole number of 2 or more, bounded by the effective-capacity rule (§9.1) and the provisional safety ceiling of 8. Historical: the bridge, config and relay clamped to 2 to 8 until 0.3.73 (M1). |
 | Relay only; Steam networking removed in 0.3.67 | Relay stays the baseline online transport. Steam networking is an investigation (§7.4), not a commitment; Steam matchmaking and gameplay transport are separate concerns. |
 | Every session goes through a relay | Online does. LAN needs a path that works without a public relay (§7.2). |
 
@@ -104,11 +104,11 @@ game (UE4SS Lua mod) <-- JSON-lines files in Mods/LibrarianMP/ipc --> bridge DLL
 | --- | --- | --- |
 | In-process networking, sequenced resumable links | Implemented | `link.go`, `link_*_test.go`, `restart` sim |
 | Relay lobby registry, list, brokering, version check, privacy, room codes | Implemented | `relay/coord.go`, 0.3.70; `code` sim |
-| Version / protocol refusal | Partial | Relay checks mod ver, net ver, protocol; the bridge sends `"build": ""` (`room.go:331`), so the **game-build check never fires**. Mod-version mismatch behaviour on the host side: Unverified |
+| Version / protocol refusal | Built in 0.3.73 (M1); real-game run pending | The hello carries the SHA-256 of the game executable as `build`; the relay and the host both refuse a mismatch, an empty build or `unknown` (`game_build`) before any save moves. Mod-version mismatch behaviour on the host side: Unverified |
 | Host / client roles; client ignores world events until replay | Implemented | `hub.go` header, `S.role`, `S.joined` |
 | Join flow: host forces a save, joiner backs up own saves, installs host save in slot 30 (`coop_slot`), loads it, replay then "joined" | Implemented | `savegame.lua`, `savesync.lua`, `hub.go` replay |
-| Player identity | Partial | The bridge derives `pid` from a per-run number (`room.go:328`); no lasting id (`player-id.txt` is planned, not present). Names are display-only |
-| Configurable player limit (default 4, host-set, bounded by §9.1) | Partial | Default 4 and live `net_set` exist. Gaps (current implementation, not the target): `clampPlayers` (`room.go:142`) silently turns anything outside 2 to 8 into 4; `config.lua`, `main.go` and README document 2 to 8; relay `LMP_MAX_PLAYERS` defaults to 8; no UI message when a ceiling lowers the request; no LAN limit (no LAN transport yet) |
+| Player identity | Built in 0.3.73 (M1) | `pid` is the lasting number in `Mods/LibrarianMP/player-id.txt` (repaired when missing or corrupt). A join with a pid already used by a live member or the host is refused (`duplicate_id`); a member whose connection is gone can come back. Names are display-only; the pid is an identity, not authentication |
+| Configurable player limit (default 4, host-set, bounded by §9.1) | Built in 0.3.73 (M1); sizes above 4 untested | Effective capacity = lowest of `max_players`, relay `LMP_MAX_PLAYERS`, safety ceiling 8 (`limits.json`, provisional), computed in the bridge and shown by the status panel (`n/capacity`, "untested size" above 4, requested vs allowed). Gaps: Create tab and pause-panel control (M5, M8); no LAN limit (no LAN transport yet) |
 | Player sync (position, rotation, animation) | Partial | `pose` messages from the tick hook, 0.15 s interpolation. Avatar models: `3d`, placeholder, billboards, meshes. Animation / movement-state fidelity: Unverified |
 | Book pickup, carry (stacks), drop, throw, shelve, glow, spell auto-shelving | Implemented (peer-driven) | `books.lua`; each game applies the action locally and broadcasts it. Applies remote shelving through the game's own `InsertBook` / `ReturnBookToCase` |
 | Book identity | Partial | `book:<AssetIdx>\|<Chapter>` plus actor-name suffix for duplicates (`book_key`, `pick_book`). Uniqueness over all 3,072 books: **Unverified** (§15) |
@@ -258,7 +258,7 @@ The mod makes no Steam API calls today (Documented); Steam invites were dropped 
 spike that proves access, and document operational and distribution needs first.
 
 ### 7.5 Protocol responsibilities
-- Handshake: mod version, net version, protocol, game build id (fix the empty `build`), session
+- Handshake: mod version, net version, protocol, game build id (SHA-256 of the game executable, built in M1), session
   id, `pid`, name. A mismatch is refused with a reason code and a plain message, never a desync.
 - Delivery: reliable ordered for permanent changes (pickup, drop, shelve, progress, ability
   results); latest-wins and rate-limited for pose. Never stream all 3,072 books: only changes and
@@ -328,7 +328,7 @@ by each game from one launch message and settled by the host's "placed" (existin
 
 | Entity | Identity | Notes |
 | --- | --- | --- |
-| Player | `pid`: lasting random id from `Mods/LibrarianMP/player-id.txt` (to build), plus a per-session numeric `id` assigned by the hub (1 is the host) | Names display-only; `pid` is not authenticated, good enough between friends |
+| Player | `pid`: lasting random id from `Mods/LibrarianMP/player-id.txt` (built in M1), plus a per-session numeric `id` assigned by the hub (1 is the host) | Names display-only; `pid` is not authenticated, good enough between friends |
 | Session | Session id (new) + relay lobby id + room code (`XXX-XXX`, stable for the session) | Session id also names the coop save |
 | Cooperative library | Library id + generation counter incremented per host save | Basis for save validation, later migration of host |
 | Book | Logical book id (to define, §8.2); today `book:<AssetIdx>\|<Chapter>` | Plus: state, holder `id`, slot ref, revision (monotonic per book) |
@@ -347,9 +347,11 @@ Three different values, never confused:
 - **Implementation safety ceiling**: a value protecting the transport and frame budget (message
   rates, buffers, avatar count). It has one source of truth (a single definition that the Lua mod,
   the bridge and the relay all read or are tested against; no independently chosen constants that
-  can drift apart). **Open decision:** its value is not chosen and the method is not fixed; today's
-  2 to 8 clamp is a placeholder, not agreed. M1 investigates and measures supported capacity
-  before any infrastructure default (including the relay's `LMP_MAX_PLAYERS` default) changes.
+  can drift apart). **Decided (owner, 2026-12-09):** the ceiling is 8,
+  host included, and **provisional**: not a measured or validated limit. The default stays 4.
+  Capacities above 4 are labelled untested in the UI and docs, and the ceiling is not raised
+  without real multiplayer tests at that size. The one source is `/limits.json`; `bridge/limits.go`,
+  `relay/limits.go` and `config.lua` repeat it and a test in each fails when they differ.
 
 **Effective capacity = min(`max_players`, relay `LMP_MAX_PLAYERS` when a relay is used, safety ceiling).**
 Four values are kept apart: host-requested capacity, relay operator capacity, safety ceiling,
@@ -462,7 +464,7 @@ Multiplayer menu stage 1 (0.3.72).
 1. [x] **M0: Verify and record** (done 2026-12-09; findings in docs/game-notes.md; the unlock store and autosave trigger stay open for M3 and M4). Run the full suite and the two-game manual pass; answer the
    §15 questions that are cheap (book-id uniqueness, counters on remote shelving, player-level
    reconnect, what the game does at a new game / save). No feature code.
-2. [ ] **M1: Configurable player capacity and identity.** Default capacity 4; host-configurable
+2. [ ] **M1: Configurable player capacity and identity** (built in 0.3.73, awaiting the owner's real-game checks; not ticked yet). Default capacity 4; host-configurable
    session capacity (any integer of 2 or more up to the effective limit, §9.1); one effective-limit
    computation enforced consistently at relay, host, menu and game integration; relay-operator
    ceiling handling (`LMP_MAX_PLAYERS`; investigate and measure supported capacity first, no
@@ -540,11 +542,11 @@ connection, closed-door, relay restart, private room and carry-stack cases only.
 | P4 | Progress counters | Shelving raises books-placed and rows for all players | A (sim), M | Unverified |
 | A1 | Simultaneous ability use | Host commits once per book; presentation on all games; no duplicates | A (`spells` sim), M | No |
 | W1 | All 3,072 books represented | Every book maps to one logical id; no duplicates or misses; startup under budget | A (id table test), G | No |
-| N0 | Default capacity 4 | One host + three clients connect; a fifth total participant is refused with "Full" | A (sim, Ghost), M | No |
-| N0b | Custom capacity 6 | One host + five clients connect; a seventh total participant is refused; the listing shows 6 | A (Go, sim), M | No (code clamps to 2 to 8 and relay defaults to 8 today) |
-| N0c | Lowered capacity 2 | One host + one client connect; a third total participant is refused | A (Go, sim) | No |
+| N0 | Default capacity 4 | One host + three clients connect; a fifth total participant is refused with "Full" | A (sim, Ghost), M | Sim `cap4` (A); manual two-game run pending |
+| N0b | Custom capacity 6 | One host + five clients connect; a seventh total participant is refused; the listing shows 6 | A (Go, sim), M | Sim `cap6` and Go (A); untested with real games, so sizes above 4 stay labelled untested |
+| N0c | Lowered capacity 2 | One host + one client connect; a third total participant is refused | A (Go, sim) | Sim `cap2` and Go (A) |
 | N0d | Capacity changed during an active session | Raising or lowering disconnects no one; new joins follow the updated capacity (lowered below the current count: nobody removed, joins refused until the count falls below the capacity, then allowed again; count and effective capacity both shown) | A (sim), M | No |
-| N0e | Host exceeds the relay ceiling | A request above `LMP_MAX_PLAYERS` is clamped to the ceiling, the requested value is kept, and the UI shows requested and allowed with the reason; never exceeds the lowest limit | A (Go), M | No |
+| N0e | Host exceeds the relay ceiling | A request above `LMP_MAX_PLAYERS` is clamped to the ceiling, the requested value is kept, and the UI shows requested and allowed with the reason; never exceeds the lowest limit | A (Go), M | Go (relay clamp, safety ceiling) and sim `cap12` (A); relay-ceiling display manual |
 | N0f | LAN capacity | A relay-less LAN host enforces its `max_players` bounded by the safety ceiling only (no relay ceiling); a LAN session through a relay is also bound by that relay's ceiling; discovery advertises the effective value | A, M | Missing (no LAN) |
 | N1 | Four participants (one host + three clients) interact at once (baseline for performance and regression) | No divergence at the end (drift check clean); frame time within the 1 ms mod budget; message rate under the ceilings. Larger sessions repeat N1 at their size and stay labelled untested until they pass | A (`stack` extended), M | No |
 | N2 | LAN connection | Direct IP and discovery work without internet or relay | M, V | Missing |
@@ -567,7 +569,7 @@ scans, actor searches per event, messages per second per player) stay enforced b
 | ~~Counters on remote shelving unverified~~ | Verified in M0: counters and rows match on both games | Keep the check in M2 |
 | Import may lose data | Save may hold state the mod can't reproduce | §6.2 investigation; if blocked, Fresh may ship first as a recorded release exception, import stays required |
 | Game-build check inert (`build` empty) | Incompatible builds join and desync | M1 |
-| Limit is clamped to 2 to 8 in code and docs (current implementation) | A manually chosen number outside that is silently replaced by 4; relay ceiling 8 | M1 |
+| Safety ceiling 8 is a placeholder, not a measured limit | Sessions above 4 run untested; the ceiling must not rise without real multiplayer tests at that size (owner decision, 2026-12-09) | M1 (labelled), later tests |
 | Safety ceiling value undecided | No agreed maximum protecting transport and frame budget; "any number" must not mean unlimited | Decide in M1 from N1 measurements; document in §9.1 |
 | Sessions above 4 are untested | Load, shelf contention and frame budget grow with players | Label as untested; N1 at larger sizes before advertising |
 | LAN needs a listening socket in the game process | Firewall prompts, Proton limits; none built | M7 spike |

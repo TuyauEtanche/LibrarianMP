@@ -16,7 +16,7 @@ import (
 const (
 	// Version is the relay's own version; RelayProto is the coordinator protocol it speaks. A
 	// client whose hello names another proto is refused with code "relay_version".
-	Version    = "0.5.0"
+	Version    = "0.6.0"
 	RelayProto = 4
 )
 
@@ -40,7 +40,7 @@ type config struct {
 
 func defaultConfig() config {
 	return config{
-		Addr: ":7777", Name: "LibrarianMP Relay", MaxLobbies: 20, MaxPlayers: 8,
+		Addr: ":7777", Name: "LibrarianMP Relay", MaxLobbies: 20, MaxPlayers: SafetyCeiling,
 		AuthLimit: 5, HealthAddr: ":8080", LogLevel: "info",
 		MaxMsg: 64 * 1024, SendBuffer: 2048, IdleTimeout: 60 * time.Second,
 		BeatEvery: 10 * time.Second, JoinWait: 10 * time.Second, FailDelay: time.Second,

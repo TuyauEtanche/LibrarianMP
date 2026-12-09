@@ -25,7 +25,10 @@ Widget details are in docs/ui-kit.md (read only the widgets you use); building t
 - Player-count UI (Create's max-players control, status panel, lobby cards, player lists) never
   assumes 4 or a fixed 2 to 8: show `n/max_players` from the effective capacity (plan §9.1), size
   lists from it, label sizes above 4 untested, and say why when a relay ceiling lowers a request.
-  Today's menu may still clamp to 2 to 8 (current implementation, plan M1).
+  The status panel does this today (`capacity_text` in ui.lua, from `S.capacity`; strings in
+  STRINGS en/fr): "2/4 players", "(untested size)" above `TESTED_PLAYERS`, and a detail line when the
+  relay or the safety limit lowered the request. The Create tab's size control (M5) must use the same
+  helper and `valid_max_players`.
 - Anything the UI does per frame must be cheap and change widgets only when its text changes
   (`status_tick` compares a signature); a failed build retries after 5 s, never every frame.
 - Placing a widget in the viewport: call `SetPositionInViewport` first, then `SetAnchorsInViewport`

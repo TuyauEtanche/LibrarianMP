@@ -1,0 +1,5 @@
+{
+  "safety_ceiling": 8,
+  "default_players": 4,
+  "note": "Single source for the player limits (plan 9.1). bridge/limits.go, relay/limits.go and mod config.lua repeat these numbers; their tests fail when one differs."
+}

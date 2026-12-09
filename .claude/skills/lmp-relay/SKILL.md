@@ -23,5 +23,5 @@ description: Rules for LibrarianMP's relay lobby coordinator (relay/): its versi
   `cd relay && go test ./...` (also run by `scripts/test.sh`).
 - The relay forwards and brokers; it never validates or holds gameplay state (host-authoritative,
   docs/PLAN.md §4.3, §7.1). The effective limit is the lowest of the host's `max_players` (default four), the operator's
-  `LMP_MAX_PLAYERS` (a ceiling that clamps host requests; not a product limit; default 8 today; M1 measures capacity before any change)
+  `LMP_MAX_PLAYERS` (a ceiling that clamps host requests; not a product limit; default 8 = the provisional safety ceiling in limits.json, never above it; values under 2 or over 8 are corrected at start; not measured, only 4 is tested)
   and the safety ceiling (plan §9.1). Don't change protocol 4 without a stated need in the plan.

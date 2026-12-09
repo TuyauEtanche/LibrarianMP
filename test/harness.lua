@@ -456,6 +456,44 @@ local spell_from = {}                  -- A: where each spell book leaves the ha
 local max_step, max_step_f
 local steps = {}                     -- B: per-frame movement of A's avatar while A walks
 local prev_av
+-- LMP_TEST_CAP (the cap, build, dup and cap12 sims in scripts/test.sh): no book scenario. Role A hosts a
+-- private room and writes its code to LMP_TEST_CODEFILE; every other role (J1, J2...) joins it by
+-- code, one after another 3 s apart, once (it stops after a refusal), and reports what happened.
+if os.getenv("LMP_TEST_CAP") then
+    local function rt() return lmp_t and lmp_t("now") / 1000 or os.clock() end
+    local E, t0 = LMP_ENV, rt()
+    local codefile = os.getenv("LMP_TEST_CODEFILE")
+    local n = tonumber(role:match("^J(%d+)$") or "0")
+    local code_written, last_try, refusal = false, -1e9, nil
+    local stagger = tonumber(os.getenv("LMP_TEST_STAGGER") or "") or 3 -- seconds between joiners (0: all at once)
+    while rt() - t0 < secs do
+        if role == "A" then
+            if E.S.room_code and not code_written then
+                code_written = true
+                local f = assert(io.open(codefile, "w")); f:write(E.S.room_code); f:close()
+            end
+        else
+            local nt = E.S.last_notice
+            if nt and nt.text:find("could not join") then refusal = nt.text end
+            if not refusal and E.S.role == "host" and E.S.my_id and rt() - t0 > stagger * (n - 1) + 2 and rt() - last_try > 4 then
+                local f = io.open(codefile, "r")
+                local code = f and f:read("a"); if f then f:close() end
+                if code and code ~= "" then last_try = rt(); E.join_game(nil, code) end
+            end
+        end
+        tickfn(self_w, dt_w); sleep(1 / 30)
+    end
+    local peers = 0
+    for _ in pairs(E.S.peers) do peers = peers + 1 end
+    local P = E.UI and E.UI.panel
+    print(("[harness %s] cap: joined=%s peers=%d opened=%d refusal=%s"):format(role, tostring(E.S.role == "client" and E.S.joined and true or false),
+        peers, #opened, tostring(refusal)))
+    print(("[harness %s] cap state: role=%s started=%s notice=%s tries=%s"):format(role, tostring(E.S.role), tostring(E.S.started),
+        tostring(E.S.last_notice and E.S.last_notice.text), tostring(last_try > 0)))
+    print(("[harness %s] cap panel: %s | %s"):format(role, tostring(P and P.line.Label.text), tostring(P and P.detail.Label.text)))
+    print(("[harness %s] cap done"):format(role))
+    return
+end
 -- Both games host their own library when the level loads (the first tick). B then joins A's game
 -- with Ctrl+F3, as a player would (again every 2 s while it finds nothing: A may not be listed yet).
 -- Tick, without running the script, until this game sees the other one and B has loaded A's save

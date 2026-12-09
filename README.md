@@ -60,7 +60,7 @@ You never have to edit this file; the friend package comes set up. Settings that
 | `name` | your name tag; empty = your Windows user name |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
 | `password` | relay password |
-| `max_players`, `lobby_name` | the lobby you host: size (default 4; 2 or more, up to what your relay allows, see `LMP_MAX_PLAYERS`; today the bridge still clamps to 2 to 8), name (default "\<name>'s Library") |
+| `max_players`, `lobby_name` | the lobby you host: size, host included (default 4; any whole number of 2 or more; the session really allows the lowest of this, the relay's `LMP_MAX_PLAYERS` and the mod's safety limit of 8, which is provisional; only 4 is tested, larger sizes are labelled "untested size"; anything invalid becomes 4), name (default "\<name>'s Library") |
 | `privacy` | `public`: your room is listed on the relay; `private`: listed nowhere, players join with its room code. Without it, the room is public |
 | `lobby_password` | a public room's password (players give it to join) |
 | `who_can_join` | older setting, read only when `privacy` is missing: `anyone` ignores `lobby_password`, `password` asks for it |

@@ -93,8 +93,9 @@ func main() {
 	if c.Pass == "" {
 		log.Fatal("LMP_PASSWORD is required: set it in .env (a long random password)")
 	}
-	if c.MaxPlayers < 2 {
-		c.MaxPlayers = 2
+	if n := relayCeiling(c.MaxPlayers); n != c.MaxPlayers {
+		log.Printf("LMP_MAX_PLAYERS %d is outside 2 to %d (the safety ceiling): using %d", c.MaxPlayers, SafetyCeiling, n)
+		c.MaxPlayers = n
 	}
 
 	var ln net.Listener

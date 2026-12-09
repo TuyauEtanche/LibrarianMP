@@ -5,7 +5,7 @@
 -- ------------------------------------------------------------------ config
 DEFAULTS = {
     server = "", tls = false, password = "", room = "library", name = "",
-    config_version = 6,      -- the config.json format (old files are migrated, see CONFIG_VERSION)
+    config_version = 7,      -- the config.json format (old files are migrated, see CONFIG_VERSION)
     dev_mode = false,        -- developer keys (Ctrl+F4 to Ctrl+F10), traces and dev-only keys below
     hosting = true,          -- open your library to other players when a level loads; false: play alone
                              -- (you can still join a game with Ctrl+F3)
@@ -24,7 +24,8 @@ DEFAULTS = {
     trace = false,           -- dev_mode: write LibrarianMP-trace.log from the start (Ctrl+F9 toggles it)
     auto_update = true,      -- look for a newer release on GitHub at start and offer it (Ctrl+F11);
                              -- "test": look every 90 s and install + restart with no questions
-    max_players = 4,         -- host: players in the session, 2 to 8
+    max_players = 4,         -- host: players in the session, host included: 2 or more (default 4); the real limit
+                             -- is the lowest of this, the relay's ceiling and SAFETY_CEILING (S.capacity)
     lobby_name = "",         -- host: the name in the relay's lobby list ("" = "<name>'s Library")
     privacy = "public",      -- host: "public" (listed on the relay) or "private" (not listed: join by room code)
     lobby_password = "",     -- host: a public room's password ("" = none)
@@ -43,8 +44,31 @@ DEFAULTS = {
 -- "dev_mode" is on); the file is backed up first. Version 6 (mod 0.3.70): who_can_join becomes
 -- privacy ("public" or "private"; a room is private only when the player chooses it). A password
 -- that who_can_join "password" asked for stays as lobby_password on a public room; "anyone" with a
--- leftover lobby_password drops it, since it was not asked for.
-CONFIG_VERSION = 6
+-- leftover lobby_password drops it, since it was not asked for. Version 7 (mod 0.3.73): max_players
+-- is no longer clamped to 2 to 8: a whole number of 2 or more stays (the effective capacity is
+-- worked out at run time, plan 9.1); anything else becomes 4.
+CONFIG_VERSION = 7
+
+-- Player capacity (plan 9.1). These repeat /limits.json; test/config_test.lua fails when they differ.
+DEFAULT_PLAYERS = 4
+SAFETY_CEILING = 8      -- provisional: not a measured limit (plan 9.1)
+TESTED_PLAYERS = 4      -- sizes above this are labelled untested until a real multiplayer test at that size
+
+--- A usable max_players: a whole number of 2 or more, else DEFAULT_PLAYERS.
+function valid_max_players(v)
+    if math.type(v) == "float" and v == math.floor(v) then v = math.tointeger(v) end
+    if math.type(v) == "integer" and v >= 2 then return v end
+    return DEFAULT_PLAYERS
+end
+
+--- The lowest of the three limits (plan 9.1): the host's request, the relay's ceiling (nil or 0:
+--- none known) and the safety ceiling. Also says which one lowered it: "relay", "safety" or nil.
+function effective_capacity(requested, relay)
+    local eff, why = valid_max_players(requested), nil
+    if eff > SAFETY_CEILING then eff, why = SAFETY_CEILING, "safety" end
+    if type(relay) == "number" and relay >= 2 and eff > relay then eff, why = relay, "relay" end
+    return eff, why
+end
 REMOVED_KEYS = { "autoconnect", "net", "join_button", "menu_delay", "menu_start", "real_shelving",
     "steam_host", "host_after", "live_drops", "landing", "mode", "route", "allow_relay", "steam_appid" }
 DEV_KEYS = {} -- config keys kept only while dev_mode is on (none today)
@@ -86,6 +110,8 @@ function migrate_config(t)
     if t.who_can_join == "anyone" then t.lobby_password = nil end
     t.who_can_join = nil
     if t.privacy ~= "private" then t.privacy = "public" end
+    -- Until version 7 the mod and bridge clamped max_players to 2 to 8; a valid number now stays as it is.
+    if t.max_players ~= nil then t.max_players = valid_max_players(t.max_players) end
     t.config_version = CONFIG_VERSION
     return true
 end
@@ -107,6 +133,7 @@ do
     for k, v in pairs(DEFAULTS) do cfg[k] = v end
     if type(parsed) == "table" then for k, v in pairs(parsed) do cfg[k] = v end end
     if not parsed then log("config.json missing or unreadable: using defaults") end
+    cfg.max_players = valid_max_players(cfg.max_players) -- a hand-edited bad value falls back to 4
     if cfg.dev_mode ~= true then cfg.dev_mode = false; cfg.trace = false end
     if type(cfg.name) ~= "string" or cfg.name:match("^%s*$") then cfg.name = os.getenv("USERNAME") or "Librarian" end
 end

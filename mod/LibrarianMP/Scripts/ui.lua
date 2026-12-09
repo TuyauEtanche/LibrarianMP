@@ -31,14 +31,18 @@ end
 -- ------------------------------------------------------------------ strings (English, French)
 STRINGS = {
     en = {
-        hosting = "Hosting", players1 = "1 player", playersN = "%d players",
+        hosting = "Hosting", players1 = "1 player", playersN = "%d players", playersOf = "%d/%d players",
+        untested = "untested size", cap_limited = "Capacity %d requested, %d allowed by %s",
+        by_relay = "this relay", by_safety = "the mod's safety limit",
         in_lib = "In %s's library", joining = "Joining %s's library...", connecting = "Connecting...",
         offline = "Not connected", ok = "OK", busy = "...", fail = "!",
         pak_old = "LibrarianMP's menus were updated: restart the game to use them.",
         pak_installed = "LibrarianMP's menus are installed: restart the game once to see them.",
     },
     fr = {
-        hosting = "Partie ouverte", players1 = "1 joueur", playersN = "%d joueurs",
+        hosting = "Partie ouverte", players1 = "1 joueur", playersN = "%d joueurs", playersOf = "%d/%d joueurs",
+        untested = "taille non testée", cap_limited = "Capacité demandée : %d, autorisée : %d par %s",
+        by_relay = "ce relais", by_safety = "la limite de sécurité du mod",
         in_lib = "Dans la bibliothèque de %s", joining = "Connexion à la bibliothèque de %s...",
         connecting = "Connexion...", offline = "Non connecté", ok = "OK", busy = "...", fail = "!",
         pak_old = "Les menus de LibrarianMP ont été mis à jour : redémarrez le jeu pour les utiliser.",
@@ -155,14 +159,33 @@ COLORS = {
 }
 RANK = { green = 0, grey = 1, amber = 2, red = 3 }
 
+--- What the host says about the session size (plan 9.1): the count over the effective capacity
+--- ("2/4 players"), "untested size" above TESTED_PLAYERS, and, when the relay or the safety limit
+--- lowered the request, both numbers and who lowered it. Returns count text, detail text or nil.
+function capacity_text(n, cap)
+    if type(cap) ~= "table" or type(cap.effective) ~= "number" then
+        return n == 1 and tr("players1") or tr("playersN", n), nil
+    end
+    local count = tr("playersOf", n, cap.effective)
+    if cap.effective > TESTED_PLAYERS then count = count .. " (" .. tr("untested") .. ")" end
+    local note
+    if cap.limited_by and cap.requested and cap.requested > cap.effective then
+        note = tr("cap_limited", cap.requested, cap.effective, tr(cap.limited_by == "relay" and "by_relay" or "by_safety"))
+    end
+    return count, note
+end
+
 -- What the panel says now: colour, line, detail; nil = no panel (solo play or no level).
 function status_view()
     local n = 1
     for _ in pairs(S.peers) do n = n + 1 end
     local count = n == 1 and tr("players1") or tr("playersN", n)
+    local cap_note
     local net = S.net
     if net == "off" or net == "idle" or net == nil then return nil end
+    if S.role == "host" then count, cap_note = capacity_text(n, S.capacity) end -- only the host knows the limits
     local detail = S.net_msg or ""
+    if cap_note then detail = cap_note .. (detail ~= "" and (" | " .. detail) or "") end
     if cfg.dev_mode then detail = "DEV " .. VERSION .. (detail ~= "" and (" | " .. detail) or "") end
     if S.role == "host" and S.my_id then
         return "green", tr("ok") .. "  " .. tr("hosting") .. " - " .. count, detail

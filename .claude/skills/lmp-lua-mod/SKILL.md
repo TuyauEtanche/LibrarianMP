@@ -86,7 +86,10 @@ To look up a game class or function, use the lmp-game-api skill; for how a game 
   every machine; `book_key` (`AssetIdx|Chapter`) was also unique there. Use `UniqueIDName` for the
   ledger. Actor-name suffixes differ per machine: never use them across games. Never use a title.
 - The player limit defaults to four including the host and is host-settable to any integer of 2 or more, bounded
-  by the effective capacity (plan §9.1); read that one value, never a literal 4. Today's 2 to 8 in
-  `config.lua` and `net.lua` comments is the current clamp, not the target (plan M1).
+  by the effective capacity (plan §9.1); read that one value, never a literal 4. That value is `S.capacity.effective`
+  (the bridge's `capacity` message: requested, relay, ceiling, effective, limited_by); `config.lua`
+  holds `valid_max_players`, `effective_capacity`, `DEFAULT_PLAYERS`, `SAFETY_CEILING` (8, provisional)
+  and `TESTED_PLAYERS` (4); `limits.json` is their one source and test/config_test.lua checks it.
+  Sizes above `TESTED_PLAYERS` are labelled untested wherever a size is shown.
 - Save work (`savegame.lua`): a cooperative library must never write into a single-player slot, and
   only the host writes the canonical save. Today's host path does not meet this yet (plan §10).

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests: Go unit tests, then five sims (relay, closed, restart, code, stack), each two simulated games (test/harness.lua) talking through a local relay.
+# Tests: Go unit tests, then twelve sims (relay, closed, restart, code, stack, then cap4, cap6, cap2, cap12, build, dup, burst), most of them two simulated games (test/harness.lua) talking through a local relay.
 # Both games run under lua5.4 with the bridge loaded in-process as a Lua C module (the DLL, built
 # here as a Linux .so), as in the real game. Needs Go, gcc and lua5.4.
 set -euo pipefail
@@ -127,7 +127,7 @@ PY
     grep -q "undefined global" "$W/$r.out" && { grep "undefined global" "$W/$r.out"; fail=1; }
     # The status panel (UI pak, fake ModActor): built once (5 widgets), says the session in words.
     sp=$(grep -h "harness $r\] status panel" "$W/$r.out"); echo "$sp"
-    want="Hosting - 2 players"; [ $r = B ] && want="'s library - 2 players"
+    want="Hosting - 2/4 players"; [ $r = B ] && want="'s library - 2 players"
     case "$sp" in *"$want | widgets=5 shown=true"*) ;; *) echo "$r: status panel wrong"; fail=1 ;; esac
     grep "LibrarianMP\] slow frame\|over budget" "$W/$r.out" | head -3 || true
     # The green placement preview is switched off after another player's placement.
@@ -293,4 +293,73 @@ sim_stack() {
   grep -h "link .*broken\|open refused: gap" "$W/A/Mods/LibrarianMP/ipc/bridge.log" "$W/B/Mods/LibrarianMP/ipc/bridge.log" && fail=1
   [ $fail = 0 ] && echo "game simulation (stack): OK" || { echo "game simulation (stack): FAILED"; exit 1; }
 }
-for m in ${SIMS:-relay closed restart code stack}; do if [ $m = stack ]; then sim_stack; else sim $m; fi; done
+# sim_cap <name> <joiners> <host max_players or ""> [dup|build]: the capacity, build and player-id
+# checks. Game A hosts a private room; J1..Jn each join it by code, 3 s apart (harness LMP_TEST_CAP).
+#   cap4   default capacity: A and 3 joiners get in, the 4th joiner is refused with "full"
+#   cap6   max_players 6 (untested size): A and 5 joiners get in, the 6th is refused
+#   cap2   max_players 2: A and 1 joiner get in, the 2nd is refused
+#   cap12  max_players 12: the safety ceiling (8) applies; the host sees both numbers
+#   build  the joiner's game build differs from the host's: refused before any save moves
+#   burst  5 joiners ask at the same instant for 3 seats: exactly 3 get in, the others are refused "full"
+#   dup    two joiners share one player id: the second is refused, never replacing the first
+sim_cap() {
+  NAME=$1; N=$2; MAXP=$3; KIND=${4:-}; W="$T/sim-$NAME"; rm -rf "$W"; mkdir -p "$W"; secs=$((3 * N + 16))
+  [ "$NAME" = burst ] && secs=60 # three joins load the host's save at once: slower than one by one
+  roles="A"; for i in $(seq $N); do roles="$roles J$i"; done
+  for r in $roles; do
+    mkdir -p "$W/$r/Mods/LibrarianMP/ipc"
+    extra=; [ $r = A ] && extra=',"privacy":"private"'
+    [ $r = A ] && [ -n "$MAXP" ] && extra="$extra"',"max_players":'$MAXP
+    echo '{"servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-'$NAME'","name":"Player'$r'","dev_mode":true,"config_version":7,"auto_update":"off","net_lib":"'$DLL'"'$extra'}' \
+      > "$W/$r/Mods/LibrarianMP/config.json"
+    [ "$KIND" = dup ] && case $r in J1|J2) echo 4242424243 > "$W/$r/Mods/LibrarianMP/player-id.txt" ;; esac
+    b=; if [ "$KIND" = build ]; then b=LMP_BUILD=host-build; [ $r = J1 ] && b=LMP_BUILD=other-build; fi
+    st=; [ "$NAME" = burst ] && st=LMP_TEST_STAGGER=0
+    (cd "$W/$r" && env $b $st LMP_TEST_CAP=1 LMP_TEST_CODEFILE="$W/code.txt" LMP_TEST_LIB="$DLL" timeout $((secs + 25)) lua5.4 "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $secs > "$W/$r.out" 2>&1 &)
+  done
+  for i in $(seq 1200); do
+    all=1; for r in $roles; do grep -q "harness $r\] cap done" "$W/$r.out" 2>/dev/null || all=0; done
+    [ $all = 1 ] && break; sleep 0.1
+  done
+  fail=0; joined=0; refused=0
+  for r in $roles; do
+    line=$(grep -h "harness $r\] cap:" "$W/$r.out" || true); echo "$line"
+    [ -n "$line" ] || { echo "$r: no result"; fail=1; continue; }
+    grep -q "undefined global" "$W/$r.out" && { grep "undefined global" "$W/$r.out"; fail=1; }
+    [ $r = A ] && continue
+    case "$line" in *"joined=true"*) joined=$((joined + 1)) ;; *) refused=$((refused + 1)); case "$line" in *"opened=0"*) ;; *) echo "$r: a refused player already moved a save"; fail=1 ;; esac ;; esac
+  done
+  hp=$(grep -h "harness A\] cap panel" "$W/A.out" || true); echo "$hp"
+  want_j=; want_why=; want_panel=
+  case $NAME in
+    cap4)  want_j=3; want_why="is full"; want_panel="OK  Hosting - 4/4 players | " ;;
+    cap6)  want_j=5; want_why="is full"; want_panel="OK  Hosting - 6/6 players (untested size) | " ;;
+    burst) want_j=3; want_why="is full"; want_panel="OK  Hosting - 4/4 players | " ;;
+    cap2)  want_j=1; want_why="is full"; want_panel="OK  Hosting - 2/2 players | " ;;
+    cap12) want_j=1; want_why=; want_panel="OK  Hosting - 2/8 players (untested size) | " ;;
+    build) want_j=0; want_why="different version"; want_panel="OK  Hosting - 1/4 players" ;;
+    dup)   want_j=1; want_why="already uses your player id"; want_panel="OK  Hosting - 2/4 players" ;;
+  esac
+  [ "$joined" = "$want_j" ] || { echo "$NAME: $joined joined, expected $want_j"; fail=1; }
+  [ -z "$want_why" ] || [ "$refused" = $((N - want_j)) ] || { echo "$NAME: $refused refused, expected $((N - want_j))"; fail=1; }
+  [ -z "$want_why" ] || grep -h "harness J.*\] cap:" "$W"/J*.out | grep -q "refusal=.*$want_why" || { echo "$NAME: no refusal saying '$want_why'"; fail=1; }
+  [ $NAME != cap12 ] || case "$hp" in *"Capacity 12 requested, 8 allowed by the mod's safety limit"*) ;; *) echo "cap12: the host is not told its request was lowered"; fail=1 ;; esac
+  case "$hp" in *"$want_panel"*) ;; *) echo "$NAME: host panel is not '$want_panel'"; fail=1 ;; esac
+  # (the relay refuses a build mismatch itself; the host's own build check is covered by the Go tests)
+  [ $NAME = dup ] && ! grep -q "refused .*duplicate_id" "$W/A/Mods/LibrarianMP/ipc/bridge.log" && { echo "dup: the host did not log the refusal"; fail=1; }
+  [ $fail = 0 ] && echo "game simulation ($NAME): OK" || { echo "game simulation ($NAME): FAILED"; exit 1; }
+}
+
+for m in ${SIMS:-relay closed restart code stack cap4 cap6 cap2 cap12 build dup burst}; do
+  case $m in
+    stack) sim_stack ;;
+    cap4) sim_cap cap4 4 "" ;;
+    cap6) sim_cap cap6 6 6 ;;
+    cap2) sim_cap cap2 2 2 ;;
+    cap12) sim_cap cap12 1 12 ;;
+    build) sim_cap build 1 "" build ;;
+    dup) sim_cap dup 2 "" dup ;;
+    burst) sim_cap burst 5 "" ;;
+    *) sim $m ;;
+  esac
+done

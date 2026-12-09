@@ -85,6 +85,12 @@ function handle(pawn, m)
         end
     elseif t == "notice" then
         notice_message(m)
+    elseif t == "capacity" then
+        -- requested (my max_players), relay (the relay's ceiling, 0 = unknown), ceiling (safety),
+        -- effective (the lowest of the three: the one value to show and to size anything by) and
+        -- limited_by ("relay", "safety" or "": what lowered the request).
+        S.capacity = { requested = m.requested, relay = m.relay, ceiling = m.ceiling, effective = m.effective,
+            limited_by = (m.limited_by ~= "" and m.limited_by) or nil }
     elseif t == "room" then
         -- The room this game hosts: its code (XXXXXX, shown as XXX-XXX) and privacy.
         S.room_code, S.room_privacy = m.code, m.privacy
@@ -202,10 +208,11 @@ function connect_now()
     return S.started
 end
 
--- The host changes max_players (2 to 8; lowering it removes no one, it only stops new joins) or
+-- The host changes max_players (2 or more; lowering it removes no one, it only stops new joins) or
 -- accepting (false closes the door without ending the session) at any time. Either may be nil.
+-- What is allowed comes back as S.capacity (the bridge works out the effective value).
 function net_set(max_players, accepting)
-    if max_players ~= nil then cfg.max_players = max_players end
+    if max_players ~= nil then max_players = valid_max_players(max_players); cfg.max_players = max_players end
     ipc.send({ t = "net_set", max_players = max_players, accepting = accepting })
 end
 

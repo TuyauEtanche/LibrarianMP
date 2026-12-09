@@ -11,7 +11,9 @@ What it does:
   (`LMP_AUTH_LIMIT`).
 - **Version check:** the hello carries the mod, bridge (`net`) and game build versions. A relay
   that speaks another protocol is refused (`relay_version`); lobbies from another bridge version
-  or game build are listed as incompatible and refuse joins (`update_required`).
+  are listed as incompatible and refuse joins (`update_required`). The game build is the SHA-256 of
+  the game executable: a different build, or none / `unknown` (the game could not read its
+  executable), is never compatible (`game_build`), checked before any save moves.
 - **Lobby registry and list:** hosts send a heartbeat every 10 s; three missed drops the lobby, as
   does the host disconnecting. Clients get the list, and live changes if they subscribe.
 - **Privacy and room codes:** every lobby gets a 6-character room code (`XXX-XXX`, no look-alike
@@ -41,7 +43,7 @@ Environment variables (see `.env.example`); only `LMP_PASSWORD` is required.
 | `LMP_RELAY_NAME` | `LibrarianMP Relay` | Name shown in the Lobby Browser |
 | `LMP_MOTD` | empty | Message shown in the Lobby Browser |
 | `LMP_MAX_LOBBIES` | `20` | Lobbies at once |
-| `LMP_MAX_PLAYERS` | `8` | Your ceiling per lobby (not the host's `max_players`, default 4): a host's request above it is clamped to it. Raise it only if the relay can carry larger sessions; larger than 4 is untested |
+| `LMP_MAX_PLAYERS` | `8` | Your ceiling per lobby (not the host's `max_players`, default 4): a host's request above it is clamped to it, and the host is told. Held to 2 up to the mod's safety ceiling (8, `limits.json`; provisional, not measured): lower or higher values are corrected at start and logged. Only 4 players has been tested: treat anything larger as untested |
 | `LMP_MAX_MESSAGE_BYTES` | `65536` | Longest message accepted |
 | `LMP_SEND_BUFFER` | `2048` | Queued messages per client |
 | `LMP_AUTH_LIMIT` | `5` | Failed password attempts per IP per minute |

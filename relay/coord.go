@@ -27,7 +27,7 @@ package main
 //	   A member coming back after a relay restart adds "host_pid": the code must then also belong
 //	   to that host's lobby. Such a request costs no wrong-code attempt: whether the code or the
 //	   pid was wrong, the answer is the same "bad_code", so it tells a guesser nothing.
-//	{"t":"join_ans","req":N,"ok":true|false,"reason":"full|banned|password|closed"}   (host only)
+//	{"t":"join_ans","req":N,"ok":true|false,"reason":"full|banned|password|closed|bad_code|duplicate_id|game_build"}   (host only)
 //	{"t":"tun","to":<peer id>,"d":<any JSON>}    through the relay (host -> a member, member -> host)
 //	{"t":"kick","id":<peer id>}                  host only
 //	{"t":"leave_lobby"}
@@ -175,7 +175,7 @@ func (s *server) handlePeer(conn net.Conn, sc *bufio.Scanner, h helloMsg, remote
 	s.mu.Lock()
 	s.nextID++
 	p := &peer{id: s.nextID, name: h.Name, pid: clip(h.PID, 24), ver: clip(h.Ver, 24), net: clip(h.Net, 24),
-		build: clip(h.Build, 24), out: make(chan []byte, s.cfg.SendBuffer), ip: hostOf(conn.RemoteAddr())}
+		build: clip(h.Build, 64), out: make(chan []byte, s.cfg.SendBuffer), ip: hostOf(conn.RemoteAddr())}
 	s.peers[p.id] = p
 	s.mu.Unlock()
 	done := startWriter(conn, p.out)
@@ -353,7 +353,9 @@ func compat(p *peer, l *lobby) string {
 	if p.net != h.net {
 		return "net_version"
 	}
-	if p.build != "" && h.build != "" && p.build != h.build {
+	// An unknown build (empty, or "unknown": the game could not read its own executable) never
+	// matches: nobody joins it and it joins nobody.
+	if p.build == "" || p.build == "unknown" || p.build != h.build {
 		return "game_build"
 	}
 	return ""
@@ -456,6 +458,8 @@ func (s *server) joinRequest(p *peer, m *inMsg) {
 		fail("busy")
 	case !l.accepting:
 		fail("closed")
+	case compat(p, l) == "game_build":
+		fail("game_build") // a different game build: the mod versions may match
 	case compat(p, l) != "":
 		fail("update_required")
 	case l.players >= l.max:
@@ -498,7 +502,7 @@ func (s *server) joinAnswer(p *peer, m *inMsg) {
 	if !m.OK {
 		reason := m.Reason
 		switch reason {
-		case "full", "banned", "password", "closed", "bad_code":
+		case "full", "banned", "password", "closed", "bad_code", "duplicate_id", "game_build":
 		default:
 			reason = "refused"
 		}

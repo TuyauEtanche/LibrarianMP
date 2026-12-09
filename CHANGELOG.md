@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.73
+Mod 0.3.73, bridge DLL 0.12.0, relay 0.6.0.
+- The size of a session is yours to choose: `max_players` is no longer held to 2 to 8. Any whole
+  number of 2 or more is kept (anything else becomes 4), and what the session really allows is the
+  lowest of your number, the relay's ceiling (`LMP_MAX_PLAYERS`) and the mod's safety limit (8).
+  The limit is provisional: only 4 players has been tested, so any larger session is labelled
+  "untested size". The status panel now reads "Hosting - 2/4 players", and says so when the relay or
+  the safety limit lowered what you asked for ("Capacity 12 requested, 8 allowed by ..."). Raising
+  or lowering it during a session removes nobody; it only decides who may still join.
+- config.json moves to format 7 (your settings and passwords are kept; a copy of the old file is
+  saved).
+- Your player id now lasts: it is saved in `Mods/LibrarianMP/player-id.txt` (made once). A second
+  player using an id that is already in use is refused ("another player already uses your player id")
+  instead of taking the first one's place; a player whose connection really dropped can come back.
+- The game build is checked before anything is sent: both games must be the same build (a
+  fingerprint of the game's executable). A different or unreadable build is refused with its own
+  message instead of "needs a different mod version". The relay now refuses a player or host that
+  sends no build, so update the relay and the mod together.
+- Players asking to join at the same moment can no longer both take the last seat: a seat is held from
+  the host's "yes" until the player is in (or 30 s pass).
+
 ## 0.3.72
 Mod 0.3.72 (bridge DLL unchanged at 0.11.0) (relay unchanged at 0.5.0).
 - A Multiplayer menu, first stage: Ctrl+F2 opens it in a level (the main menu's button comes

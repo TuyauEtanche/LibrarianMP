@@ -21,9 +21,21 @@ Each rule below was found the hard way (most by link_chaos_test.go or a real ses
   keeps Steam sockets as an optional spike: build the transport seam when the second transport is
   written, and keep `link.go` and the hub transport-independent. The player limit defaults to four
   including the host and is host-settable to any integer of 2 or more, bounded by the effective
-  capacity (plan §9.1: host's `max_players`, relay `LMP_MAX_PLAYERS`, safety ceiling; the lowest wins). Today `clampPlayers` still clamps
-  to 2 to 8 (current implementation, replaced in plan M1). The hello's `build` is sent empty
-  today, so the relay's game-build check never fires (plan M1).
+  capacity (plan §9.1: host's `max_players`, relay `LMP_MAX_PLAYERS`, safety ceiling; the lowest wins). The numbers live in `limits.go`
+  (`DefaultPlayers` 4, `SafetyCeiling` 8, provisional; they repeat /limits.json and a test fails when
+  they differ); `effectiveCapacity` is the one computation. `runRoom` keeps the host's request apart
+  from the effective value, learns the relay's ceiling from its welcome and tells the mod with a
+  `capacity` line; every join check and listing uses the effective value only (`atCapacity`,
+  `joinReason` in joincheck.go: the host decides every join, build and pid included). A seat is
+  held from the host's yes (`adm.reserve`, 30 s) through the relay's introduction to the link: join
+  checks count `seats()` (hub peers, members, promised seats), never `h.count()` alone, or joins decided
+  together all take the last seat (found in the M1 review; the `burst` sim and a Go test guard it).
+  Identity: `pid` is the number in `Mods/LibrarianMP/player-id.txt` (identity.go, made once, repaired
+  when missing or corrupt); a join with a pid that a live member or the host already uses is refused
+  `duplicate_id`, only a member whose relay connection is gone can come back. The hello's `build` is
+  the SHA-256 of the game executable (`LMP_BUILD` overrides it in tests; `unknown` when unreadable,
+  which never matches): the relay and the host both refuse a mismatch with `game_build`, before any
+  save moves.
 - The bridge runs `runRoom` (room.go): every game hosts its own session (the hub) when its level
   loads (`hosting` on) and becomes a client only on the player's `net_join` (Ctrl+F3, later the
   Lobby Browser); leaving or losing that game (`endSession`) hosts again. There is no automatic

@@ -1,6 +1,6 @@
 ---
 name: lmp-test
-description: How to run and debug LibrarianMP's tests (scripts/test.sh, and the selective scripts/test-changed.sh): the five sims, test hooks, flaky sims, Ghost, and getting lua5.4 in a cloud session. Use when running tests, adding a sim or test, or chasing a test failure.
+description: How to run and debug LibrarianMP's tests (scripts/test.sh, and the selective scripts/test-changed.sh): the twelve sims, test hooks, flaky sims, Ghost, and getting lua5.4 in a cloud session. Use when running tests, adding a sim or test, or chasing a test failure.
 ---
 
 # LibrarianMP tests
@@ -22,7 +22,13 @@ description: How to run and debug LibrarianMP's tests (scripts/test.sh, and the 
   over in a file by `LMP_TEST_CODEFILE`) and `stack` (A
   carries all books for 26 s: lines and game work per second on B stay flat, pick-ups applied once;
   `LMP_TEST_STACK=1`), each under `lua5.4` with the bridge in-process (the DLL built as a Linux
-  .so). The `net_set` hook (closing the door) works under `dev_mode` only. A flaky sim is a bug
+  .so). Seven more sims (`sim_cap`, `LMP_TEST_CAP=1`: no book scenario; A hosts a private room, games
+  J1..Jn join it by code 3 s apart and report `cap:` lines) check the player limit and identity:
+  `cap4` (3 joiners in, the 4th refused "full"), `cap6`, `cap2`, `cap12` (safety ceiling: the host
+  sees "Capacity 12 requested, 8 allowed"), `build` (`LMP_BUILD` differs: refused before any save
+  moves) `dup` (two joiners share a `player-id.txt`: the second is refused) and `burst` (5 joiners at the same instant, `LMP_TEST_STAGGER=0`, for 3 seats: exactly 3 get in; it fails on the old h.count()-only check). The Windows shell
+  has no Go or lua5.4: run the suite in WSL (`wsl -d Ubuntu -- bash <repo>/scripts/test.sh`, with
+  `WSLENV=SIMS:KEEP` to pass `SIMS`/`KEEP`). The `net_set` hook (closing the door) works under `dev_mode` only. A flaky sim is a bug
   until shown otherwise: loop it (`SIMS="relay relay ..."` with `KEEP=1`) and read both
   bridge.log files; 0.3.48 found two real races that way.
   Ghost (`tools/ghost`) is a real-relay client for manual runs. Both connect when their level loads; the harness waits until they see each other
@@ -49,7 +55,7 @@ description: How to run and debug LibrarianMP's tests (scripts/test.sh, and the 
 
 ## Completion requirement
 
-The full `bash scripts/test.sh` (Go tests, Lua unit tests, the native bridge build and all five
+The full `bash scripts/test.sh` (Go tests, Lua unit tests, the native bridge build and all
 sims) must pass before a code task is complete; a selective run never counts (CLAUDE.md, "Testing and
 workflow").
 
