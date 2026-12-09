@@ -459,7 +459,7 @@ Multiplayer menu stage 1 (0.3.72).
 
 **Suggested order of work** (tick as they land):
 
-1. [ ] **M0: Verify and record.** Run the full suite and the two-game manual pass; answer the
+1. [x] **M0: Verify and record** (done 2026-12-09; findings in docs/game-notes.md; the unlock store and autosave trigger stay open for M3 and M4). Run the full suite and the two-game manual pass; answer the
    §15 questions that are cheap (book-id uniqueness, counters on remote shelving, player-level
    reconnect, what the game does at a new game / save). No feature code.
 2. [ ] **M1: Configurable player capacity and identity.** Default capacity 4; host-configurable
@@ -479,7 +479,7 @@ Multiplayer menu stage 1 (0.3.72).
    mismatch refused.
 3. [ ] **M2: Authority for books and shelves.** Host ledger and revisions; request / commit /
    reject for pickup, drop, throw settle, shelve; `reserved` state; quiet local undo; player leaves
-   → books dropped by the ledger; progress counters verified or fixed (§8.5). *Deps:* M0, M1.
+   → books dropped by the ledger; progress counters verified or fixed (§8.5). Key the ledger on `UniqueIDName` (M0), with a quiet startup check that warns once on an empty or duplicate id. *Deps:* M0, M1.
    *Deliver:* an Authority module (Lua, host side) over the existing hub, extended replay with
    revisions, new messages documented in lmp-lua-mod. *Accept:* no duplicate holders or slot
    conflicts under simultaneous requests; counters equal on all games. *Test:* new sims `race`
@@ -563,8 +563,8 @@ scans, actor searches per event, messages per second per player) stay enforced b
 | --- | --- | --- |
 | Authority is absent today | Races duplicate books or conflict on a slot; old "first wins" was never built | M2 |
 | Host's single-player save is modified by hosting | Breaks decision 5; players may lose progress | M4; tell the owner before wide release |
-| Book id uniqueness unverified | A wrong key moves the wrong book; hub keys may collide | M0 check, id-table test W1 |
-| Counters / progression on remote shelving unverified | "Shared progress" may be wrong | M0, M2 |
+| ~~Book id uniqueness unverified~~ | Verified in M0: `UniqueIDName` is a unique GUID per book, equal on both games; actor names are not stable | Use `UniqueIDName` for the ledger (M2); id-table test W1 |
+| ~~Counters on remote shelving unverified~~ | Verified in M0: counters and rows match on both games | Keep the check in M2 |
 | Import may lose data | Save may hold state the mod can't reproduce | §6.2 investigation; if blocked, Fresh may ship first as a recorded release exception, import stays required |
 | Game-build check inert (`build` empty) | Incompatible builds join and desync | M1 |
 | Limit is clamped to 2 to 8 in code and docs (current implementation) | A manually chosen number outside that is silently replaced by 4; relay ceiling 8 | M1 |

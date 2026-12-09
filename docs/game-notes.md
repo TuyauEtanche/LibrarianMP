@@ -124,5 +124,22 @@ From the CXX header dump (signatures only; triggers are not in the headers):
 - There is no class for unlocks or discoveries. The persisted candidates are
   `PlayerExtraData.CollectedItems`, `SkillData`, `LeftUpgradeNum` and `TutorialShownState`.
 
-Still open: what the New Game path resets, the autosave trigger, and whether `UniqueIDName` is
-filled on spawned books (readable in game: print it for a few books).
+Manual pass results (two games, 2026-12-09):
+- VERIFIED book identity: all 3,072 books on both games log a 32-hex-digit `UniqueIDName` (a GUID),
+  unique per book and identical on both machines for every book. The `AssetIdx|Chapter` key is also
+  unique across the 3,072 (no `copy#2`). The actor-name suffix is NOT stable: the two games number
+  the same books in opposite orders (6144 to 9215 on one, 9215 to 6144 on the other), and some
+  suffixes are 2147xxxxxx. Never use the actor name as an id. Use `UniqueIDName` for the M2 ledger.
+  (Whether the game keeps the same GUIDs across a New Game or another save is untested.)
+- VERIFIED counters: a remote shelving and un-shelving moves the inserted-book and row counters
+  on both games equally, with the correct good/bad glow; row completion and un-completion match.
+- VERIFIED reconnect: after a relay restart both games are back with no visible gap. A joiner who
+  quits shows as gone to the host only when it reopens (the hub waits for its 20 s timeout, and a
+  returning player may be seen as a duplicate session): no reconnect by `pid` yet (M6).
+- VERIFIED New Game from the main menu: the game loads the previous save first; the mod's UI
+  disappears and returns after about 5 s, then a joiner can join. Return to Title keeps the
+  connection but hides the UI.
+- Autosave works; its trigger was not identified.
+
+Still open: what the New Game path resets, the autosave trigger, where unlocks and discoveries are
+stored (no class for them; see the candidates above).
