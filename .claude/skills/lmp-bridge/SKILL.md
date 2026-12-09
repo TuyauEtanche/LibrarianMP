@@ -64,8 +64,7 @@ Each rule below was found the hard way (most by link_chaos_test.go or a real ses
   `New-Object`, .NET types; `test/fallback_update_test.lua` checks), and pick releases and URLs in Lua.
 - The DLL name carries its version (`LibrarianMP-Net-<ver>.dll`) because a running game keeps the
   loaded DLL locked. Changing bridge/: bump `NetVersion` and `NET_VERSION` together
-  (`scripts/build.sh` checks they match). Mod-only changes bump `VERSION` in main.lua alone and
-  ship no new DLL.
+  (`scripts/build.sh` checks they match; the steps are in lmp-ship).
 - Restarting the game (bridge/relaunch_windows.go): never wait in a child of the game, since Steam
   counts the game's children as the game and ignores a launch while they live. The helper is
   created through WMI (Win32_Process.Create) so it sits outside the game's process tree. What it

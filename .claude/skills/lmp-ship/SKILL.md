@@ -36,5 +36,5 @@ The owner merges `test` into `main` for full releases (friends update from `main
 
 ## Never commit
 
-Real relay addresses, passwords, LAN IPs or player names. They live in `local/friend-config.json`
-and `relay/.env` (both gitignored). Never commit decompiled game code either.
+Secrets, player data and decompiled game code: the "Always" rules in CLAUDE.md list exactly what
+and where it lives instead. Check the diff against them before pushing.

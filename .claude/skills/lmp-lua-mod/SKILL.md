@@ -28,17 +28,16 @@ To look up a game class or function, use the lmp-game-api skill; for how a game 
   machine. `PlacingBookInfo` is the slot array (0-based slot index in game calls).
 - A book's `AttachedActor` is its bookcase. `InsertBook`'s `MoveToBookCase` (slide, attachment,
   glow, floor copy) runs only for a book the local character owns (`OwningCharacter`), so
-  `game_shelve` lends the book to the local pawn for the `InsertBook` call (0.3.57). Prefer the
-  game's own functions to copies of their effects in Lua: they are cheaper and stay correct.
-  Others' spells: one "spell" message, flown by `ReturnBookToCase` (0.3.58). Others' throws: one
-  "throw" message (start pose, mesh linear and angular velocity), flown by the receiver's physics,
-  then "placed" snaps it (0.3.59); "fly" streaming is only the fallback. Call
-  `SetSimulate(false)` only on a falling book: on a loose book off the floor (a top shelf) the game
-  sends the book back to its spawn point ("went past the boundaries of the map"). How the game's books
-  and bookcases behave: docs/game-notes.md (0.3.56; never commit decompiled Blueprints).
-- Useful game functions (see docs/game-classes.txt): `BP_BookCase_C:InsertBook(slot, book)`,
-  `BookDetached(book)`, `SetPlacingBookInfo(slot, book)`; `GameManager:GetAllBookActorWithIndex`;
-  book `MoveToBookCase`, `SetActorVisible`.
+  `game_shelve` lends the book to the local pawn for the `InsertBook` call (0.3.57). Others'
+  spells: one "spell" message, flown by `ReturnBookToCase` (0.3.58). Others' throws: one "throw"
+  message (start pose, mesh linear and angular velocity), flown by the receiver's physics, then
+  "placed" snaps it (0.3.59); "fly" streaming is only the fallback. Call `SetSimulate(false)` only
+  on a falling book: on a loose book off the floor (a top shelf) the game sends the book back to
+  its spawn point ("went past the boundaries of the map"). How the game's books and bookcases
+  behave: docs/game-notes.md (0.3.56; decompiled Blueprints: see CLAUDE.md, "Always").
+- Useful game functions (look up others with the lmp-game-api skill):
+  `BP_BookCase_C:InsertBook(slot, book)`, `BookDetached(book)`, `SetPlacingBookInfo(slot, book)`;
+  `GameManager:GetAllBookActorWithIndex`; book `MoveToBookCase`, `SetActorVisible`.
 - Echo guard: game calls made to apply remote events run inside `applying(...)` so our own hooks
   don't send them back.
 - Never sweep every book or bookcase in response to another player's action: the library has 3,072

@@ -1,6 +1,6 @@
 ---
 name: lmp-test
-description: How to run and debug LibrarianMP's tests (scripts/test.sh): the four sims, test hooks, flaky sims, Ghost, and getting lua5.4 in a cloud session. Use when running tests, adding a sim or test, or chasing a test failure.
+description: How to run and debug LibrarianMP's tests (scripts/test.sh, and the selective scripts/test-changed.sh): the four sims, test hooks, flaky sims, Ghost, and getting lua5.4 in a cloud session. Use when running tests, adding a sim or test, or chasing a test failure.
 ---
 
 # LibrarianMP tests
@@ -26,9 +26,6 @@ description: How to run and debug LibrarianMP's tests (scripts/test.sh): the fou
   Ghost (`tools/ghost`) is a real-relay client for manual runs. Both connect when their level loads; the harness waits until they see each other
   before its script starts, and paces frames on real time through the DLL's `now`/`sleep` (never
   busy-wait on `os.clock`: it counts CPU time, which the bridge's threads push ahead).
-- No `lua5.4` in a cloud session? Build one from `third_party/lua-5.4.7` with a 15-line `main()`
-  that sets `arg` and runs the script (gcc is there); no package install needed.
-
 
 ## Selective development checks
 
@@ -49,15 +46,9 @@ description: How to run and debug LibrarianMP's tests (scripts/test.sh): the fou
 
 ## Completion requirement
 
-Selective checks are for the development loop, not a replacement for integration
-testing. Before declaring a code task complete, run the full suite:
-
-`bash scripts/test.sh`
-
-A successful selective run does not satisfy this completion requirement. The full
-suite includes Go tests, Lua unit tests, the native bridge build, and all four
-multiplayer simulations. If it fails, investigate and resolve the failure before
-declaring the task complete.
+The full `bash scripts/test.sh` (Go tests, Lua unit tests, the native bridge build and all four
+sims) must pass before a code task is complete; a selective run never counts (CLAUDE.md, "Testing and
+workflow").
 
 ## Efficient test output
 
@@ -66,4 +57,3 @@ declaring the task complete.
 - Failed runs show the last 60 lines and preserve the complete log for diagnosis.
 - Use the printed log path to inspect more context; do not rerun a successful test
   merely to recover its output.
-- Run `bash scripts/change-report.sh` for a concise working-tree and version report.
