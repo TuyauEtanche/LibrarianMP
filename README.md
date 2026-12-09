@@ -61,8 +61,9 @@ You never have to edit this file; the friend package comes set up. Settings that
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
 | `password` | relay password |
 | `max_players`, `lobby_name` | the lobby you host: size (2 to 8, default 4), name (default "\<name>'s Library") |
-| `who_can_join` | who can join your library: `anyone` on the relay (default) or `password` (players give `lobby_password`) |
-| `lobby_password` | the password asked when `who_can_join` is `password` |
+| `privacy` | `public`: your room is listed on the relay; `private`: listed nowhere, players join with its room code. Without it, the room is public |
+| `lobby_password` | a public room's password (players give it to join) |
+| `who_can_join` | older setting, read only when `privacy` is missing: `anyone` ignores `lobby_password`, `password` asks for it |
 | `hosting` | `true` (default): your library is open to others when a level loads; `false`: play alone (Ctrl+F3 still joins) |
 | `auto_update` | `true` (default): look for a newer release and offer it; `false`: off; `"test"`: development builds (see below) |
 | `save_sync` | a joiner loads the host's save (own saves backed up first); default `true` |

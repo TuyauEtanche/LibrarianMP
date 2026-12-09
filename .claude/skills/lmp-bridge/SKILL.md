@@ -22,8 +22,12 @@ Each rule below was found the hard way (most by link_chaos_test.go or a real ses
   Lobby Browser); leaving or losing that game (`endSession`) hosts again. There is no automatic
   join-or-host search any more: never add one back. Players join through the relay's lobby list
   (`join_req`, brokered by the host: `join_ask`/`join_ans`/`join_peer`). A player's id (`pid` to
-  the relay, the hub's key) is random per run. Host options: `who_can_join` (`anyone` or
-  `password` = locked), and `max_players`/`accepting` changeable live through `net_set`; refusals
+  the relay, the hub's key) is random per run. Host options: `privacy` (`public`, listed, locked
+  when `lobby_password` is set; or `private`, code only: the host refuses a join without
+  `with_code` too), and `max_players`/`accepting`/`privacy` changeable live through `net_set`. An
+  old config (no `privacy`) is public, and `who_can_join: anyone` ignores its password. The room
+  code reaches the mod as `{"t":"room"}` and is kept for the whole hosting session (reopening after
+  a relay restart asks for it back). `net_join` takes `lobby` or `code`, and `pass`; refusals
   (`full`, `closed`...) reach the player as `lx` and break the link at once (link.go).
 - Joining (hub.go): hello gets a welcome only; the joiner loads the host's save (savegame.lua), then
   sends `ready`; the hub replays its keyed state (`replay` ... `replay_end`) and only then
@@ -41,7 +45,8 @@ Each rule below was found the hard way (most by link_chaos_test.go or a real ses
   stream that became a flood, 0.3.48); a peer that still needs lines dropped from a full buffer
   breaks the link (`gap`) instead of asking forever.
 - Relay restart: `_down` forgets every relay id (the relay numbers from 1 again). The player asks the
-  host's new lobby (found by the host's `pid`) to take it back, gets a new token and sends it as
+  host's new lobby to take it back with `join_req` `room_code` + `host_pid` (never through the
+  list: private rooms aren't in it), gets a new token and sends it as
   `lo` `res`; the host admits it in `hostOpen` (`mem.tok` becomes the new token so a repeat is
   accepted). Grace: 90 s (`relayGrace`).
 - Every `lo` reaching the host goes through `hostOpen` (room.go): `res` continues a session (from

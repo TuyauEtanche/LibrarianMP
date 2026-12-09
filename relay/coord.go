@@ -1,6 +1,6 @@
 package main
 
-// The coordinator protocol (hello with "proto":3). The relay keeps a registry of lobbies that
+// The coordinator protocol (hello with "proto":4). The relay keeps a registry of lobbies that
 // hosts open, lists the ones accepting players, brokers joins and forwards game traffic between a
 // lobby's host and its clients (a star around the host). It keeps no game state: the host is the
 // source of truth.
@@ -8,15 +8,25 @@ package main
 // "pid" is the player's id, chosen by its bridge for the run (a random number): it names a player
 // across relay connections, so a player can find its host's lobby again after the relay restarted.
 //
+// Every lobby has a room code (6 characters from codeAlphabet, shown as XXX-XXX), unique among
+// open lobbies and kept until the lobby closes. A private lobby is never listed: only a join that
+// brings its code reaches it. A host that opens its lobby again (after a relay restart, later a
+// host migration) asks for its old code back with "room_code", and gets it unless another open
+// lobby has it.
+//
 // Every line is JSON. Client -> relay:
 //
-//	{"t":"hello","proto":3,"pass":..,"name":..,"ver":<mod>,"net":<bridge>,"build":<game build>,"pid":<id>}
+//	{"t":"hello","proto":4,"pass":..,"name":..,"ver":<mod>,"net":<bridge>,"build":<game build>,"pid":<id>}
 //	{"t":"list","sub":true}                      lobbies now (and on every change while sub is set)
-//	{"t":"lobby_open","name":..,"host":..,"players":1,"max":4,"locked":false,"accepting":true}
-//	{"t":"lobby_update", any of name/players/max/locked/accepting}   (also counts as a heartbeat)
+//	{"t":"lobby_open","name":..,"host":..,"players":1,"max":4,"locked":false,"accepting":true,
+//	 "privacy":"public|private","room_code":<optional: the code to keep>}
+//	{"t":"lobby_update", any of name/players/max/locked/accepting/privacy}   (also a heartbeat)
 //	{"t":"lobby_beat"}                           heartbeat, every 10 s; 3 missed drops the lobby
 //	{"t":"lobby_close"}
-//	{"t":"join_req","lobby":id,"pass":<lobby password>,"pid":..,"name":..}
+//	{"t":"join_req","lobby":id or "room_code":code,"pass":<lobby password>,"pid":..,"name":..}
+//	   A member coming back after a relay restart adds "host_pid": the code must then also belong
+//	   to that host's lobby. Such a request costs no wrong-code attempt: whether the code or the
+//	   pid was wrong, the answer is the same "bad_code", so it tells a guesser nothing.
 //	{"t":"join_ans","req":N,"ok":true|false,"reason":"full|banned|password|closed"}   (host only)
 //	{"t":"tun","to":<peer id>,"d":<any JSON>}    through the relay (host -> a member, member -> host)
 //	{"t":"kick","id":<peer id>}                  host only
@@ -24,8 +34,11 @@ package main
 //
 // Relay -> client:
 //
-//	welcome, lobbies, lobby_opened, lobby_closed, join_ask (to the host), join_result,
-//	join_peer (to the host: who joined, with the one-time token), member_left, kicked, tun, error.
+//	welcome, lobbies (public lobbies only), lobby_opened (with room_code), lobby_closed,
+//	join_ask (to the host; with_code: the join brought the room code), join_result (ok: with
+//	room_code; refused: also "bad_code" for a wrong code or a private lobby without it, and
+//	"rate_limited" after too many wrong codes), join_peer (to the host: who joined, with the
+//	one-time token), member_left, kicked, tun, error.
 
 import (
 	"bufio"
@@ -34,8 +47,41 @@ import (
 	"encoding/json"
 	"net"
 	"sort"
+	"strings"
 	"time"
 )
+
+// codeAlphabet has no look-alike characters (no 0/O, 1/I/L).
+const codeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+const codeLen = 6
+
+// normCode turns what a player typed ("abc-def", "ABC DEF") into a code, or "" if it is not one.
+func normCode(c string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(c) {
+		switch {
+		case r == '-' || r == ' ':
+		case strings.ContainsRune(codeAlphabet, r) && b.Len() < codeLen+1:
+			b.WriteRune(r)
+		default:
+			return ""
+		}
+	}
+	if b.Len() != codeLen {
+		return ""
+	}
+	return b.String()
+}
+
+func newCode() string {
+	b := make([]byte, codeLen)
+	rand.Read(b)
+	for i := range b {
+		b[i] = codeAlphabet[int(b[i])%len(codeAlphabet)]
+	}
+	return string(b)
+}
 
 type peer struct {
 	id              int
@@ -57,17 +103,28 @@ type lobby struct {
 	max       int
 	locked    bool
 	accepting bool
+	private   bool   // listed nowhere: reached only with the code
+	code      string // the room code
 	lastBeat  time.Time
 	members   map[int]*peer
 }
 
 type pendingJoin struct {
-	req    int
-	client *peer
-	lobby  *lobby
-	pid    string
-	name   string
-	timer  *time.Timer
+	req      int
+	client   *peer
+	lobby    *lobby
+	pid      string
+	name     string
+	timer    *time.Timer
+	withCode bool // the request came with the lobby's room code
+}
+
+// code is the room code to echo in the join's answer: only to a player who brought it.
+func (pj *pendingJoin) code() string {
+	if pj.withCode {
+		return pj.lobby.code
+	}
+	return ""
 }
 
 type inMsg struct {
@@ -80,6 +137,9 @@ type inMsg struct {
 	Max       *int
 	Locked    *bool
 	Accepting *bool
+	Privacy   *string
+	RoomCode  string `json:"room_code"`
+	HostPID   string `json:"host_pid"`
 	Pass      string
 	PID       string
 	Req       int
@@ -183,6 +243,9 @@ func (s *server) onMessage(p *peer, m *inMsg) {
 		if m.Accepting != nil {
 			l.accepting = *m.Accepting
 		}
+		if m.Privacy != nil {
+			l.private = *m.Privacy == "private"
+		}
 		l.lastBeat = time.Now()
 		s.notifyList()
 	case "lobby_beat":
@@ -259,16 +322,28 @@ func (s *server) openLobby(p *peer, m *inMsg) {
 	if m.Accepting != nil {
 		l.accepting = *m.Accepting
 	}
+	if m.Privacy != nil {
+		l.private = *m.Privacy == "private"
+	}
 	for {
 		l.id = token(4)
 		if s.lobbies[l.id] == nil {
 			break
 		}
 	}
+	if c := normCode(m.RoomCode); c != "" && s.codes[c] == nil {
+		l.code = c // the host keeps its code (the relay restarted, or the host moved)
+	}
+	for l.code == "" {
+		if c := newCode(); s.codes[c] == nil {
+			l.code = c
+		}
+	}
 	s.lobbies[l.id] = l
+	s.codes[l.code] = l
 	p.hosting = l
-	p.send(map[string]any{"t": "lobby_opened", "lobby": l.id, "max": l.max})
-	s.logf("#%d opened lobby %s %q (max %d, locked=%v)", p.id, l.id, l.name, l.max, l.locked)
+	p.send(map[string]any{"t": "lobby_opened", "lobby": l.id, "max": l.max, "room_code": l.code})
+	s.logf("#%d opened lobby %s %q (max %d, locked=%v, private=%v)", p.id, l.id, l.name, l.max, l.locked, l.private)
 	s.notifyList()
 }
 
@@ -287,7 +362,7 @@ func compat(p *peer, l *lobby) string {
 func (s *server) listFor(p *peer) []map[string]any {
 	ls := make([]*lobby, 0, len(s.lobbies))
 	for _, l := range s.lobbies {
-		if l.accepting {
+		if l.accepting && !l.private {
 			ls = append(ls, l)
 		}
 	}
@@ -322,14 +397,61 @@ func (s *server) notifyList() {
 	}
 }
 
+// codeLimited says whether ip made too many wrong-code attempts in the last minute (s.mu held).
+func (s *server) codeLimited(ip string, failed bool) bool {
+	now := time.Now()
+	recent := s.codeFails[ip][:0]
+	for _, t := range s.codeFails[ip] {
+		if now.Sub(t) < time.Minute {
+			recent = append(recent, t)
+		}
+	}
+	if failed {
+		recent = append(recent, now)
+	}
+	if len(recent) == 0 {
+		delete(s.codeFails, ip)
+	} else {
+		s.codeFails[ip] = recent
+	}
+	return s.cfg.AuthLimit > 0 && len(recent) >= s.cfg.AuthLimit
+}
+
 func (s *server) joinRequest(p *peer, m *inMsg) {
 	fail := func(reason string) {
-		p.send(map[string]any{"t": "join_result", "ok": false, "lobby": m.Lobby, "reason": reason})
+		p.send(map[string]any{"t": "join_result", "ok": false, "lobby": m.Lobby, "room_code": m.RoomCode,
+			"reason": reason})
 	}
-	l := s.lobbies[m.Lobby]
+	var l *lobby
+	withCode := false
+	if m.RoomCode != "" {
+		resume := m.HostPID != ""
+		if !resume && s.codeLimited(p.ip, false) {
+			fail("rate_limited")
+			return
+		}
+		c := normCode(m.RoomCode)
+		l = s.codes[c]
+		if l != nil && resume && l.hostPeer.pid != m.HostPID {
+			l = nil
+		}
+		if l == nil || (m.Lobby != "" && l.id != m.Lobby) {
+			if !resume {
+				s.codeLimited(p.ip, true)
+			}
+			s.debugf("%s: #%d tried a wrong room code", p.ip, p.id)
+			fail("bad_code")
+			return
+		}
+		withCode = true
+	} else {
+		l = s.lobbies[m.Lobby]
+	}
 	switch {
 	case l == nil:
 		fail("gone")
+	case l.private && !withCode:
+		fail("bad_code")
 	case p.hosting != nil || p.member != nil:
 		fail("busy")
 	case !l.accepting:
@@ -340,7 +462,7 @@ func (s *server) joinRequest(p *peer, m *inMsg) {
 		fail("full")
 	default:
 		s.nextReq++
-		pj := &pendingJoin{req: s.nextReq, client: p, lobby: l, pid: clip(m.PID, 24)}
+		pj := &pendingJoin{req: s.nextReq, client: p, lobby: l, pid: clip(m.PID, 24), withCode: withCode}
 		if m.Name != nil {
 			pj.name = clip(*m.Name, 32)
 		}
@@ -355,12 +477,13 @@ func (s *server) joinRequest(p *peer, m *inMsg) {
 			defer s.mu.Unlock()
 			if s.pending[pj.req] == pj {
 				delete(s.pending, pj.req)
-				pj.client.send(map[string]any{"t": "join_result", "ok": false, "lobby": l.id, "reason": "timeout"})
+				pj.client.send(map[string]any{"t": "join_result", "ok": false, "lobby": l.id, "room_code": pj.code(),
+					"reason": "timeout"})
 			}
 		})
 		s.pending[pj.req] = pj
 		l.hostPeer.send(map[string]any{"t": "join_ask", "req": pj.req, "id": p.id, "name": pj.name,
-			"pid": pj.pid, "pass": m.Pass, "ver": p.ver, "net": p.net, "build": p.build})
+			"pid": pj.pid, "pass": m.Pass, "ver": p.ver, "net": p.net, "build": p.build, "with_code": withCode})
 	}
 }
 
@@ -375,18 +498,18 @@ func (s *server) joinAnswer(p *peer, m *inMsg) {
 	if !m.OK {
 		reason := m.Reason
 		switch reason {
-		case "full", "banned", "password", "closed":
+		case "full", "banned", "password", "closed", "bad_code":
 		default:
 			reason = "refused"
 		}
-		c.send(map[string]any{"t": "join_result", "ok": false, "lobby": l.id, "reason": reason})
+		c.send(map[string]any{"t": "join_result", "ok": false, "lobby": l.id, "room_code": pj.code(), "reason": reason})
 		return
 	}
 	tok := token(16)
 	l.members[c.id] = c
 	c.member = l
 	c.send(map[string]any{"t": "join_result", "ok": true, "lobby": l.id, "name": l.name, "host_id": p.id,
-		"host_name": l.host, "host_pid": p.pid, "token": tok})
+		"host_name": l.host, "host_pid": p.pid, "token": tok, "room_code": l.code})
 	p.send(map[string]any{"t": "join_peer", "req": pj.req, "id": c.id, "name": pj.name, "pid": pj.pid, "token": tok})
 	s.logf("#%d joined lobby %s through the relay", c.id, l.id)
 }
@@ -416,6 +539,7 @@ func (s *server) removeMember(l *lobby, t *peer, reason string) {
 
 func (s *server) closeLobby(l *lobby, reason string) {
 	delete(s.lobbies, l.id)
+	delete(s.codes, l.code)
 	l.hostPeer.hosting = nil
 	l.hostPeer.send(map[string]any{"t": "lobby_closed", "lobby": l.id, "reason": reason})
 	for _, m := range l.members {
@@ -426,7 +550,8 @@ func (s *server) closeLobby(l *lobby, reason string) {
 		if pj.lobby == l {
 			pj.timer.Stop()
 			delete(s.pending, req)
-			pj.client.send(map[string]any{"t": "join_result", "ok": false, "lobby": l.id, "reason": "gone"})
+			pj.client.send(map[string]any{"t": "join_result", "ok": false, "lobby": l.id, "room_code": pj.code(),
+				"reason": "gone"})
 		}
 	}
 	s.logf("lobby %s closed (%s)", l.id, reason)

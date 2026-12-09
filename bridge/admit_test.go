@@ -41,3 +41,17 @@ func TestAdmissionTokenExpires(t *testing.T) {
 		t.Fatal("expired tokens were kept")
 	}
 }
+
+func TestRoomCodeAndPrivacy(t *testing.T) {
+	for in, want := range map[string]string{"abc-def": "ABCDEF", "ABC DEF": "ABCDEF", "ab0-def": "", "abc-de": "", "": ""} {
+		if got := normRoomCode(in); got != want {
+			t.Errorf("normRoomCode(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if privacyOf("private") != "private" || privacyOf("") != "public" || privacyOf("password") != "public" {
+		t.Error("privacyOf")
+	}
+	if isLocked(true, "pw") || !isLocked(false, "pw") || isLocked(false, "") {
+		t.Error("isLocked: a password locks public rooms only")
+	}
+}

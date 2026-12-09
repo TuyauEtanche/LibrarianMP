@@ -78,6 +78,8 @@ type relayMsg struct {
 	HostID   int             `json:"host_id"`
 	HostName string          `json:"host_name"`
 	HostPID  string          `json:"host_pid"`
+	RoomCode string          `json:"room_code"`
+	WithCode bool            `json:"with_code"`
 	Beat     float64         `json:"heartbeat"`
 	Lobbies  []lobbyInfo     `json:"lobbies"`
 	D        json.RawMessage `json:"d"`
@@ -104,9 +106,10 @@ type clientConn struct {
 	announced bool
 
 	// The relay restarted: the player asks the host's new lobby for a new introduction.
+	roomCode    string // the room's code, to find the host's lobby again after a relay restart
 	needRejoin  bool
-	rejoinLobby string // the lobby asked (waiting for the answer)
-	rejoinDone  bool   // introduced again; waiting for the link to take the token to the host
+	rejoinAsked bool // asked the relay to take us back (waiting for the answer)
+	rejoinDone  bool // introduced again; waiting for the link to take the token to the host
 	lastRejoin  time.Time
 	lostAt      time.Time // when the relay went away
 }
@@ -132,6 +135,7 @@ var netSet struct {
 	mu         sync.Mutex
 	maxPlayers int
 	accepting  bool
+	private    bool
 	ver        int
 }
 
@@ -142,22 +146,25 @@ func clampPlayers(n int) int {
 	return n
 }
 
-func setNetInit(maxPlayers int) {
+func setNetInit(maxPlayers int, private bool) {
 	netSet.mu.Lock()
-	netSet.maxPlayers, netSet.accepting, netSet.ver = clampPlayers(maxPlayers), true, 1
+	netSet.maxPlayers, netSet.accepting, netSet.private, netSet.ver = clampPlayers(maxPlayers), true, private, 1
 	netSet.mu.Unlock()
 	cmds.mu.Lock()
 	cmds.q = nil // a new run: nothing asked of the last one carries over
 	cmds.mu.Unlock()
 }
 
-func setNet(maxPlayers *int, accepting *bool) {
+func setNet(maxPlayers *int, accepting *bool, privacy *string) {
 	netSet.mu.Lock()
 	if maxPlayers != nil {
 		netSet.maxPlayers = clampPlayers(*maxPlayers)
 	}
 	if accepting != nil {
 		netSet.accepting = *accepting
+	}
+	if privacy != nil {
+		netSet.private = *privacy == "private"
 	}
 	netSet.ver++
 	netSet.mu.Unlock()
@@ -166,13 +173,14 @@ func setNet(maxPlayers *int, accepting *bool) {
 type netSettings struct {
 	maxPlayers int
 	accepting  bool
+	private    bool
 	ver        int
 }
 
 func getNet() netSettings {
 	netSet.mu.Lock()
 	defer netSet.mu.Unlock()
-	return netSettings{netSet.maxPlayers, netSet.accepting, netSet.ver}
+	return netSettings{netSet.maxPlayers, netSet.accepting, netSet.private, netSet.ver}
 }
 
 // What the player asks of the session: join a game (Ctrl+F3 today, the Lobby Browser later) or
@@ -180,6 +188,8 @@ func getNet() netSettings {
 type command struct {
 	join  bool
 	lobby string // a relay lobby id; "": any open game
+	code  string // a room code (instead of lobby)
+	pass  string // the room's password
 	leave bool
 }
 
@@ -210,22 +220,52 @@ func notice(code, msg string, n int) {
 	toLua(mustLine(map[string]any{"t": "notice", "code": code, "msg": msg, "n": n}))
 }
 
-// whoCanJoin: "anyone" or "password" (a lobby password). Older configs only had lobby_password.
-func whoCanJoin(who, pass string) string {
-	switch who {
-	case "anyone":
-		return who
-	case "password":
-		if pass == "" {
-			log.Printf("room: who_can_join is \"password\" but lobby_password is empty: anyone can join")
-			return "anyone"
+// privacyOf: "public" or "private". A config from before privacy (who_can_join, or only
+// lobby_password) is public: its password, if any, still locks the room.
+func privacyOf(privacy string) string {
+	if privacy == "private" {
+		return privacy
+	}
+	return "public"
+}
+
+func privacyName(private bool) string {
+	if private {
+		return "private"
+	}
+	return "public"
+}
+
+// isLocked: a public room with a password. A private room needs its code instead (the plan keeps
+// passwords to public rooms).
+func isLocked(private bool, pass string) bool {
+	return !private && pass != ""
+}
+
+// roomCodeAlphabet is the relay's (relay/coord.go): no look-alike characters.
+const roomCodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+// normRoomCode turns what the player typed ("abc-def") into a room code, or "" if it is not one.
+func normRoomCode(c string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(c) {
+		switch {
+		case r == '-' || r == ' ':
+		case strings.ContainsRune(roomCodeAlphabet, r) && b.Len() < 7:
+			b.WriteRune(r)
+		default:
+			return ""
 		}
-		return who
 	}
-	if pass != "" {
-		return "password"
+	if b.Len() != 6 {
+		return ""
 	}
-	return "anyone"
+	return b.String()
+}
+
+// roomInfo tells the mod the room's code and privacy (shown to the host, and hidden by default).
+func roomInfo(code string, private bool) {
+	toLua(mustLine(map[string]any{"t": "room", "code": code, "privacy": privacyName(private)}))
 }
 
 func relayError(code, msg string) string {
@@ -254,12 +294,15 @@ func joinWhy(reason string) string {
 		return "the game needs a different mod version"
 	case "gone":
 		return "the game has ended"
+	case "bad_code":
+		return "no open room has this code: check it with the host"
+	case "rate_limited":
+		return "too many wrong codes: try again in a minute"
 	case "timeout":
 		return "the host did not answer"
 	}
 	return "the host refused (" + reason + ")"
 }
-
 
 func runRoom(r *run, cfg config, sendCh chan []byte) {
 	if len(cfg.Servers) == 0 {
@@ -276,13 +319,15 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		cfg.LobbyName = cfg.Name + "'s Library"
 	}
 	hostingOn := cfg.Hosting == nil || *cfg.Hosting
-	who := whoCanJoin(cfg.WhoCanJoin, cfg.LobbyPassword)
-	locked := who == "password"
+	if cfg.Privacy == "" && cfg.WhoCanJoin == "anyone" {
+		cfg.LobbyPassword = "" // a config from before privacy: "anyone" left its password unused
+	}
 	ns := getNet()
-	netVer, maxPlayers, accepting := ns.ver, ns.maxPlayers, ns.accepting
+	netVer, maxPlayers, accepting, private := ns.ver, ns.maxPlayers, ns.accepting, ns.private
+	locked := isLocked(private, cfg.LobbyPassword)
 	pid := strconv.FormatUint(me, 10)
 
-	hello := mustLine(map[string]any{"t": "hello", "proto": 3, "pass": cfg.Password, "name": cfg.Name,
+	hello := mustLine(map[string]any{"t": "hello", "proto": 4, "pass": cfg.Password, "name": cfg.Name,
 		"ver": cfg.modVer, "net": NetVersion, "build": "", "pid": pid})
 	rl := startRelayLink(r, cfg, hello)
 
@@ -296,6 +341,8 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 	var now time.Time
 	var (
 		joinRelayLobb string // the relay lobby being joined
+		joinCode      string // or the room code being joined
+		roomCode      string // the code of the room this bridge hosts (kept for the whole session)
 		relayUp       bool
 		relayLostAt   time.Time // the relay connection last went down
 		relayDown     string
@@ -307,6 +354,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		lastPlayers   int
 		lastMax       int
 		lastAccepting bool
+		lastPrivate   bool
 		cl            *clientConn
 		h             *hub
 		welcomed      bool
@@ -325,9 +373,11 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		if state != stHost || h == nil || lobbyID == "" {
 			return
 		}
-		if n := h.count() + 1; n != lastPlayers || maxPlayers != lastMax || accepting != lastAccepting {
-			lastPlayers, lastMax, lastAccepting = n, maxPlayers, accepting
-			rl.sendJSON(map[string]any{"t": "lobby_update", "players": n, "max": maxPlayers, "accepting": accepting})
+		if n := h.count() + 1; n != lastPlayers || maxPlayers != lastMax || accepting != lastAccepting ||
+			private != lastPrivate {
+			lastPlayers, lastMax, lastAccepting, lastPrivate = n, maxPlayers, accepting, private
+			rl.sendJSON(map[string]any{"t": "lobby_update", "players": n, "max": maxPlayers, "accepting": accepting,
+				"privacy": privacyName(private), "locked": locked})
 		}
 	}
 	openLobby := func() {
@@ -335,8 +385,10 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			return
 		}
 		lobbyAsked = now
+		// room_code: the code this session already had (the relay restarted), so it stays the same.
 		rl.sendJSON(map[string]any{"t": "lobby_open", "name": cfg.LobbyName, "host": cfg.Name, "players": 1,
-			"max": maxPlayers, "locked": locked, "accepting": accepting})
+			"max": maxPlayers, "locked": locked, "accepting": accepting,
+			"privacy": privacyName(private), "room_code": roomCode})
 	}
 	dropMember := func(key uint64) {
 		mem := members[key]
@@ -403,7 +455,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		if lobbyID != "" {
 			rl.sendJSON(map[string]any{"t": "lobby_close"})
 		}
-		lobbyID, h = "", nil
+		lobbyID, roomCode, h = "", "", nil
 		adm = newAdmission()
 	}
 	// hostOpen handles an open ("lo") from a player who is not yet a member, or a repeat or resume
@@ -553,11 +605,18 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		h = nil
 		status("disconnected", why)
 	}
-	joinRelay := func(li lobbyInfo) {
+	joinRelay := func(li lobbyInfo, pass string) {
 		log.Printf("relay: joining %s's lobby %s", li.Host, li.ID)
 		status("connecting", "relay: joining "+li.Host+"'s session")
-		joinRelayLobb = li.ID
-		rl.sendJSON(map[string]any{"t": "join_req", "lobby": li.ID, "pid": pid, "name": cfg.Name})
+		joinRelayLobb, joinCode = li.ID, ""
+		rl.sendJSON(map[string]any{"t": "join_req", "lobby": li.ID, "pid": pid, "name": cfg.Name, "pass": pass})
+		setState(stJoining)
+	}
+	joinByCode := func(code, pass string) {
+		log.Printf("relay: joining a room by its code")
+		status("connecting", "relay: joining a room by its code")
+		joinRelayLobb, joinCode = "", code
+		rl.sendJSON(map[string]any{"t": "join_req", "room_code": code, "pid": pid, "name": cfg.Name, "pass": pass})
 		setState(stJoining)
 	}
 	// openRelayLobby is the relay lobby to join when the player asks for any game: someone else's,
@@ -579,16 +638,32 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		return best, found
 	}
 	// join handles the player's "join a game": the lobby asked for, else an open game on the relay.
-	join := func(target string) {
+	join := func(c command) {
+		target := c.lobby
 		if state == stJoining {
 			notice("busy", "already joining a game", 0)
+			return
+		}
+		if c.code != "" {
+			code := normRoomCode(c.code)
+			switch {
+			case code == "":
+				notice("bad_code", "a room code is 6 letters and digits, like ABC-DEF", 0)
+			case !relayUp:
+				notice("none", "joining by code needs the relay, and it is not connected", 0)
+			case code == roomCode && state == stHost:
+				notice("none", "that is your own room's code", 0)
+			default:
+				leaveForJoin("joining a room by its code")
+				joinByCode(code, c.pass)
+			}
 			return
 		}
 		if target != "" {
 			for _, li := range lobbies {
 				if li.ID == target {
 					leaveForJoin("joining " + li.Host + "'s game")
-					joinRelay(li)
+					joinRelay(li, c.pass)
 					return
 				}
 			}
@@ -605,7 +680,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		}
 		if li, ok := openRelayLobby(); ok {
 			leaveForJoin("joining " + li.Host + "'s game")
-			joinRelay(li)
+			joinRelay(li, c.pass)
 			return
 		}
 		notice("none", "no open game found: ask a friend to load their library first", 0)
@@ -640,11 +715,11 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			byRelay = map[int]uint64{}
 			if cl != nil { // ask the host's lobby again when the relay is back
 				cl.member = false
-				cl.relayID, cl.needRejoin, cl.rejoinDone, cl.rejoinLobby, cl.lostAt = 0, true, false, "", now
+				cl.relayID, cl.needRejoin, cl.rejoinDone, cl.rejoinAsked, cl.lostAt = 0, true, false, false, now
 				cl.link.relayTok = ""
 			}
-			if state == stJoining && joinRelayLobb != "" {
-				joinRelayLobb = ""
+			if state == stJoining && (joinRelayLobb != "" || joinCode != "") {
+				joinRelayLobb, joinCode = "", ""
 				endSession("could not join: lost the relay (" + m.Msg + ")")
 			}
 			if state == stIdle {
@@ -656,8 +731,15 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		case "lobbies":
 			lobbies = m.Lobbies
 		case "lobby_opened":
-			lobbyID, lastBeat, lastPlayers, lastMax, lastAccepting = m.Lobby, now, 1, maxPlayers, accepting
-			log.Printf("relay: lobby %s open", lobbyID)
+			lobbyID, lastBeat, lastPlayers, lastMax, lastAccepting, lastPrivate = m.Lobby, now, 1, maxPlayers, accepting, private
+			if m.RoomCode != roomCode {
+				if roomCode != "" {
+					log.Printf("relay: our room code was taken while the relay was away: the room has a new code")
+				}
+				roomCode = m.RoomCode
+				roomInfo(roomCode, private)
+			}
+			log.Printf("relay: lobby %s open (private %v)", lobbyID, private)
 			updateLobby()
 		case "lobby_closed":
 			switch {
@@ -685,6 +767,8 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 			case members[key] != nil: // coming back
 			case !accepting:
 				reason = "closed"
+			case private && !m.WithCode:
+				reason = "bad_code" // the relay checks it too: the host decides every join
 			case h.count()+1 >= maxPlayers:
 				reason = "full"
 			case locked && subtle.ConstantTimeCompare([]byte(m.Pass), []byte(cfg.LobbyPassword)) != 1:
@@ -701,8 +785,13 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 				members[key].relayOK = false
 			}
 		case "join_result":
-			if state == stClient && cl != nil && cl.needRejoin && m.Lobby == cl.rejoinLobby {
-				cl.rejoinLobby = ""
+			if state == stClient && cl != nil && cl.needRejoin && cl.rejoinAsked {
+				cl.rejoinAsked = false
+				if m.OK && parseKey(m.HostPID) != cl.key { // not our host's room: leave it, ask again
+					log.Printf("relay: the room with our host's code is someone else's: asking again")
+					rl.sendJSON(map[string]any{"t": "leave_lobby"})
+					return
+				}
 				if !m.OK {
 					log.Printf("relay: the host's lobby refused us again: %s", m.Reason)
 					if m.Reason == "banned" || m.Reason == "password" {
@@ -715,13 +804,16 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 				cl.link.relayTok = m.Token
 				return
 			}
-			if state != stJoining || m.Lobby != joinRelayLobb {
+			if state != stJoining || (joinCode == "" && m.Lobby != joinRelayLobb) ||
+				(joinCode != "" && m.RoomCode != joinCode) {
 				return
 			}
-			joinRelayLobb = ""
+			joinRelayLobb, joinCode = "", ""
 			if !m.OK {
 				log.Printf("relay: join refused: %s", m.Reason)
-				skipRelay[m.Lobby] = now.Add(10 * time.Second)
+				if m.Lobby != "" {
+					skipRelay[m.Lobby] = now.Add(10 * time.Second)
+				}
 				endSession("could not join: " + joinWhy(m.Reason))
 				return
 			}
@@ -730,6 +822,9 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 				key = uint64(1)<<63 | uint64(m.HostID)
 			}
 			startClient(key, m.HostName, m.HostID, m.Token)
+			if cl != nil {
+				cl.roomCode = m.RoomCode
+			}
 		case "tun":
 			switch {
 			case state == stHost && h != nil:
@@ -753,7 +848,8 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		}
 	}
 
-	log.Printf("room: ready as %s (%s), hosting %v (who can join: %s, max %d)", cfg.Name, pid, hostingOn, who, maxPlayers)
+	log.Printf("room: ready as %s (%s), hosting %v (private %v, password %v, max %d)", cfg.Name, pid, hostingOn, private,
+		locked, maxPlayers)
 	if hostingOn {
 		host()
 	} else {
@@ -812,14 +908,18 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 		}
 
 		if ns := getNet(); ns.ver != netVer {
-			netVer, maxPlayers, accepting = ns.ver, ns.maxPlayers, ns.accepting
-			log.Printf("room: max players %d, accepting %v", maxPlayers, accepting)
+			if ns.private != private && roomCode != "" {
+				roomInfo(roomCode, ns.private)
+			}
+			netVer, maxPlayers, accepting, private = ns.ver, ns.maxPlayers, ns.accepting, ns.private
+			locked = isLocked(private, cfg.LobbyPassword)
+			log.Printf("room: max players %d, accepting %v, private %v", maxPlayers, accepting, private)
 			updateLobby()
 		}
 		for _, c := range takeCommands() {
 			switch {
 			case c.join:
-				join(c.lobby)
+				join(c)
 			case c.leave && (state == stClient || state == stJoining):
 				name := "the"
 				if cl != nil {
@@ -861,7 +961,7 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 				if joinRelayLobb != "" {
 					skipRelay[joinRelayLobb] = now.Add(10 * time.Second)
 				}
-				joinRelayLobb = ""
+				joinRelayLobb, joinCode = "", ""
 				endSession("could not join: the game did not answer")
 			}
 		case stClient:
@@ -871,15 +971,12 @@ func runRoom(r *run, cfg config, sendCh chan []byte) {
 				cl.needRejoin = false
 			}
 			if cl.needRejoin && !cl.rejoinDone && relayUp && now.Sub(cl.lastRejoin) >= 3*time.Second {
-				cl.rejoinLobby = ""
-				for _, li := range lobbies { // the host's lobby has a new id: find it by the host
-					if parseKey(li.HostPID) == cl.key && li.Compatible {
-						cl.rejoinLobby, cl.lastRejoin = li.ID, now
-						log.Printf("relay: asking %s's lobby %s to take us back", li.Host, li.ID)
-						rl.sendJSON(map[string]any{"t": "join_req", "lobby": li.ID, "pid": pid, "name": cfg.Name})
-						break
-					}
-				}
+				// The host's lobby has a new id: find it by its room code (kept across the restart) and
+				// the host's pid. A private room is not listed, so the list can't find it.
+				cl.rejoinAsked, cl.lastRejoin = true, now
+				log.Printf("relay: asking %s's room to take us back", cl.hostName)
+				rl.sendJSON(map[string]any{"t": "join_req", "room_code": cl.roomCode, "host_pid": strconv.FormatUint(cl.key, 10),
+					"pid": pid, "name": cfg.Name})
 			}
 			if cl.needRejoin && now.Sub(cl.lostAt) > relayGrace {
 				log.Printf("room: the relay did not bring the host back")

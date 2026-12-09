@@ -219,7 +219,7 @@ class Ghost:
         host, _, port = self.a.server.rpartition(":")
         r, self.w = await asyncio.open_connection(host or "127.0.0.1", int(port))
         self.reset_link()
-        self.send_relay({"t": "hello", "proto": 3, "pass": self.a.password, "name": GHOST_NAME, "ver": "ghost",
+        self.send_relay({"t": "hello", "proto": 4, "pass": self.a.password, "name": GHOST_NAME, "ver": "ghost",
                          "net": self.net, "build": "", "pid": GHOST_KEY})
         self.send_relay({"t": "list", "sub": True})
         pinger = asyncio.get_running_loop().create_task(self.keepalive())

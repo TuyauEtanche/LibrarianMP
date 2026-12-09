@@ -80,10 +80,14 @@ function handle(pawn, m)
         if m.state == "disconnected" then
             for _, p in pairs(S.peers) do destroy_avatar(p) end
             S.peers, S.my_id, S.role, S.joined, S.in_replay = {}, nil, nil, false, false
+            S.room_code, S.room_privacy = nil, nil
             release_held(pawn, nil)
         end
     elseif t == "notice" then
         notice_message(m)
+    elseif t == "room" then
+        -- The room this game hosts: its code (XXXXXX, shown as XXX-XXX) and privacy.
+        S.room_code, S.room_privacy = m.code, m.privacy
     elseif t == "lag" and m.from and m.from ~= S.my_id then
         perf_peer_lag(m)
     elseif t == "welcome" then

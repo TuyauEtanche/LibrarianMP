@@ -16,8 +16,8 @@ import (
 const (
 	// Version is the relay's own version; RelayProto is the coordinator protocol it speaks. A
 	// client whose hello names another proto is refused with code "relay_version".
-	Version    = "0.4.0"
-	RelayProto = 3
+	Version    = "0.5.0"
+	RelayProto = 4
 )
 
 type config struct {
@@ -60,12 +60,16 @@ type server struct {
 
 	failMu sync.Mutex
 	fails  map[string][]time.Time
+
+	codes     map[string]*lobby      // open lobbies by room code (guarded by mu)
+	codeFails map[string][]time.Time // wrong room codes per IP in the last minute (guarded by mu)
 }
 
 func newServer(cfg config) *server {
 	return &server{
 		cfg: cfg, peers: map[int]*peer{},
 		lobbies: map[string]*lobby{}, pending: map[int]*pendingJoin{}, fails: map[string][]time.Time{},
+		codes: map[string]*lobby{}, codeFails: map[string][]time.Time{},
 	}
 }
 
