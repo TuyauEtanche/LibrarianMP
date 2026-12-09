@@ -218,6 +218,12 @@ PY
       || { echo "A's room was not private"; fail=1; }
     grep -q "connect: no open game found" "$W/B.out" || { echo "B found A's private room in the list"; fail=1; }
     grep -q "connect: could not join: no open room has this code" "$W/B.out" || { echo "B's wrong code was not refused"; fail=1; }
+    # B uses the Multiplayer menu (mod/.../menu.lua): the code field shows the code with its dash, a
+    # refusal is shown in the menu, and the menu closes once B is in A's library.
+    grep -q "menu: wrong code typed, field shows ZZZ-ZZZ" "$W/B.out" || { echo "the menu's code field did not format the code"; fail=1; }
+    grep -q "menu: wrong code says: Could not join: no open room has this code" "$W/B.out" || { echo "the menu did not show the refusal"; fail=1; }
+    grep -qE "menu: joined with A's room code, field shows [A-Z0-9]{3}-[A-Z0-9]{3}$" "$W/B.out" || { echo "B did not join through the menu"; fail=1; }
+    grep -q "menu open after joining=false" "$W/B.out" || { echo "the menu stayed open after joining"; fail=1; }
     grep -q "relay: join refused: bad_code" "$bl" || { echo "the relay did not refuse the wrong code"; fail=1; }
     [ "$(grep -c "relay: joining PlayerA's lobby" "$bl")" = 0 ] || { echo "B joined A by lobby id"; fail=1; }
   fi

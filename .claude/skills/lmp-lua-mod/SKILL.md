@@ -55,7 +55,7 @@ To look up a game class or function, use the lmp-game-api skill; for how a game 
 
 ## Mod layout
 - `main.lua` holds `VERSION` and `NET_VERSION` (the build scripts read them there) and loads the
-  modules (core, config, ui, net, avatars, books, debug, perf, savegame, updater, game) into ONE shared
+  modules (core, config, ui, net, avatars, books, debug, perf, savegame, updater, menu, game) into ONE shared
   environment: a module's top-level names are seen by every module, so write top-level functions
   and tables without `local`; locals inside functions stay local. Top-level statements may only use
   what earlier modules defined. The harness flags reads of names nobody defined.

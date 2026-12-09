@@ -14,7 +14,7 @@
 -- character's tick (the game thread): changing objects from UE4SS's async loops is what crashed the
 -- Archipelago mod. Developer keys (Ctrl+F4 to Ctrl+F10) and traces need "dev_mode": true.
 
-local VERSION = "0.3.71"
+local VERSION = "0.3.72"
 -- The bridge DLL (bridge/dll.go) has its own version, bumped only when bridge/ changes.
 local NET_VERSION = "0.11.0"
 local MOD = "LibrarianMP"
@@ -22,12 +22,12 @@ local MOD = "LibrarianMP"
 
 -- ------------------------------------------------------------------ modules
 -- The mod is split into modules (core, config, ui, net, avatars, books, debug, perf, savegame,
--- updater, game) that share ONE environment, MOD_ENV: each module's top-level names (functions, tables,
+-- updater, menu, game) that share ONE environment, MOD_ENV: each module's top-level names (functions, tables,
 -- flags) live there and every module sees them, as when this was one file. Names nobody defined
 -- still fall through to the real globals (UE4SS's API), so a typo shows up as a nil global (the
 -- test harness reports those). Modules load in order; a top-level statement may only use what an
 -- earlier module defined, while function bodies may use anything.
-local MODULES = { "core", "config", "ui", "net", "avatars", "books", "debug", "perf", "savegame", "updater", "game" }
+local MODULES = { "core", "config", "ui", "net", "avatars", "books", "debug", "perf", "savegame", "updater", "menu", "game" }
 
 local here = debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]+$")
 local function module_path(name)

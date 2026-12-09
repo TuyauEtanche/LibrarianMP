@@ -21,6 +21,7 @@ end
 -- A short message on screen (game thread only).
 function notify_net(text)
     log("connect: " .. text)
+    S.last_notice = { text = text, t = S.clock or 0 } -- the Multiplayer menu shows what a join said
     pcall(function()
         local gm = FindFirstOf("LibrarianGameMode")
         if valid(gm) then gm:ShowNotification(FText("LibrarianMP: " .. text), 4.0) end
@@ -233,10 +234,12 @@ end
 -- ------------------------------------------------------------------ the ModActor's events
 function ui_tick(dt)
     UI.clock = (UI.clock or 0) + ((type(dt) == "number" and dt > 0) and dt or 0)
-    local ok, err = pcall(status_tick, UI.clock)
-    if not ok then
-        UI.errors = UI.errors + 1
-        if UI.errors <= 10 then log("UI error: " .. tostring(err)) end
+    for _, f in ipairs({ status_tick, menu_tick }) do
+        local ok, err = pcall(f, UI.clock)
+        if not ok then
+            UI.errors = UI.errors + 1
+            if UI.errors <= 10 then log("UI error: " .. tostring(err)) end
+        end
     end
 end
 

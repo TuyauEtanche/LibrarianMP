@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.72
+Mod 0.3.72 (bridge DLL unchanged at 0.11.0) (relay unchanged at 0.5.0).
+- A Multiplayer menu, first stage: Ctrl+F2 opens it in a level (the main menu's button comes
+  later). Its Join by code tab takes a room code (the dash comes by itself, lower case works),
+  asks for the room's password when it has one, shows why a join failed, and closes once you are
+  in. The Server and Create tabs say "Coming soon". Needs the UI pak (already shipped). Ctrl+F3
+  still joins any open game.
+
 ## 0.3.71
 Mod 0.3.71 (bridge DLL unchanged at 0.11.0) (relay unchanged at 0.5.0).
 - config.json has a `privacy` setting (`public` or `private`) in place of `who_can_join`. Old files
