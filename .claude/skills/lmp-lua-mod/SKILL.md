@@ -82,8 +82,9 @@ To look up a game class or function, use the lmp-game-api skill; for how a game 
   action and broadcasts it, and the hub only stores and replays. Don't write code or docs that
   assume validation exists. Build it as a host-side module over the hub (the hub has no game
   model), with a revision per object, and test races with a two-game sim.
-- A book's identity key (`book_key`) is not proven unique over all 3,072 books; check before
-  relying on it for the ledger. Never use a title as an identity.
+- Book identity: M0 verified `UniqueIDName` (a GUID) is unique over all 3,072 books and the same on
+  every machine; `book_key` (`AssetIdx|Chapter`) was also unique there. Use `UniqueIDName` for the
+  ledger. Actor-name suffixes differ per machine: never use them across games. Never use a title.
 - The player limit defaults to four including the host and is host-settable to any integer of 2 or more, bounded
   by the effective capacity (plan §9.1); read that one value, never a literal 4. Today's 2 to 8 in
   `config.lua` and `net.lua` comments is the current clamp, not the target (plan M1).
