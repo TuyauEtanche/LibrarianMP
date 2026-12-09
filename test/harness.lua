@@ -458,6 +458,9 @@ do
     local function rt() return lmp_t and lmp_t("now") / 1000 or os.clock() end
     local t0, pressed = rt(), -1e9
     local closed_secs, closed_at = tonumber(os.getenv("LMP_TEST_CLOSED_SECS") or ""), nil
+    -- LMP_TEST_CODEFILE (the "code" sim): A's room is private. A writes its room code to the file; B
+    -- first asks for any game (a private room is not listed), then a wrong code, then A's code.
+    local codefile, code_step, code_written = os.getenv("LMP_TEST_CODEFILE"), 0, false
     local E = LMP_ENV
     while not (other_seen and E.S.joined) and rt() - t0 < 25 do
         -- LMP_TEST_CLOSED_SECS (A): the host stops accepting players for that long once it hosts,
@@ -483,10 +486,32 @@ do
             case:InsertBook(7, books[1])
             print("[harness A] shelved book1 while PlayerB is joining")
         end
+        if codefile and role == "A" and E.S.room_code and not code_written then
+            code_written = true
+            local f = assert(io.open(codefile, "w")); f:write(E.S.room_code); f:close()
+            print(("[harness A] room is %s, code written"):format(E.S.room_privacy or "?"))
+        end
         if role == "B" and E.S.role == "host" and rt() - pressed > 2 then
             pressed = rt()
-            keybinds[Key.F3]()
-            print("[harness B] pressed Ctrl+F3 (join a game)")
+            local f = codefile and io.open(codefile, "r")
+            local code = f and f:read("a"); if f then f:close() end
+            if not codefile or code_step >= 3 and code ~= "" and code then
+                if code and code ~= "" then
+                    E.join_game(nil, code:sub(1, 3) .. "-" .. code:sub(4):lower())
+                    print("[harness B] joined with A's room code")
+                else
+                    keybinds[Key.F3]()
+                    print("[harness B] pressed Ctrl+F3 (join a game)")
+                end
+            elseif code_step == 0 then
+                code_step = 1; keybinds[Key.F3]()
+                print("[harness B] pressed Ctrl+F3 (join a game; a private room is not listed)")
+            elseif code_step == 1 then
+                code_step = 2; E.join_game(nil, "ZZZ-ZZZ")
+                print("[harness B] joined with a wrong room code")
+            else
+                code_step = 3
+            end
         end
         tickfn(self_w, dt_w); sleep(1 / 30)
     end

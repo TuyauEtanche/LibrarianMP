@@ -28,7 +28,7 @@ local cfg, file, bak = load_config(old)
 for _, k in ipairs({ "mode", "steam_host", "autoconnect", "net", "real_shelving", "join_button", "who_can_join", "landing" }) do
     check(file[k] == nil, k .. " removed from the file")
 end
-check(file.config_version == 5, "config_version written")
+check(file.config_version == 6, "config_version written")
 check(file.name == "Ada" and file.password == "pw" and file.servers[1].server == "x:1", "settings kept")
 check(file.auto_update == "test", "other keys kept")
 check(bak == old, "the old file is kept as config.before-<version>.json")
@@ -41,27 +41,32 @@ check(file.host_after == nil and file.steam_host == nil, "the join-or-host searc
 
 -- A version 2 file with a lobby password: the lobby keeps asking for it.
 cfg, file = load_config('{"config_version":2,"lobby_password":"secret","host_after":1}')
-check(file.config_version == 5 and file.who_can_join == "password" and file.host_after == nil, "lobby_password becomes who_can_join password")
+check(file.config_version == 6 and file.privacy == "public" and file.lobby_password == "secret" and file.who_can_join == nil
+    and file.host_after == nil, "lobby_password stays on a public room")
 cfg, file = load_config('{"config_version":2,"lobby_password":""}')
-check(file.who_can_join == nil and cfg.who_can_join == "anyone", "no password: anyone can join")
+check(file.who_can_join == nil and cfg.privacy == "public" and cfg.lobby_password == "", "no password: a public room")
+cfg, file = load_config('{"config_version":5,"who_can_join":"anyone","lobby_password":"old"}')
+check(file.lobby_password == nil and file.privacy == "public", "anyone with a leftover password: the password goes")
+cfg, file = load_config('{"config_version":5,"who_can_join":"password","lobby_password":"pw"}')
+check(file.lobby_password == "pw" and file.privacy == "public" and file.who_can_join == nil, "password: a public room with it")
 
 -- A version 3 file: live_drops and landing go (0.3.62: falling books always show, throws always
 -- end where they rest for the thrower); the rest stays.
 cfg, file, bak = load_config('{"config_version":3,"live_drops":false,"landing":"physics","name":"Ada","interp_delay":0.2}')
-check(file.config_version == 5 and file.live_drops == nil and file.landing == nil, "live_drops and landing removed")
+check(file.config_version == 6 and file.live_drops == nil and file.landing == nil, "live_drops and landing removed")
 check(file.name == "Ada" and file.interp_delay == 0.2 and bak ~= nil, "version 3: other keys kept, copy made")
 check(cfg.live_drops == nil and cfg.landing == nil, "no default left for live_drops or landing")
 
 -- A version 4 file: the Steam keys go (0.3.67: every session goes through the relay), and a
 -- Steam-friends-only session asks for its password if it has one, else is open to anyone.
 cfg, file = load_config('{"config_version":4,"route":"steam","allow_relay":false,"steam_appid":1,"who_can_join":"friends","name":"Ada"}')
-check(file.config_version == 5 and file.route == nil and file.allow_relay == nil and file.steam_appid == nil, "Steam keys removed")
-check(file.who_can_join == "anyone" and file.name == "Ada", "friends without a password becomes anyone")
+check(file.config_version == 6 and file.route == nil and file.allow_relay == nil and file.steam_appid == nil, "Steam keys removed")
+check(file.who_can_join == nil and file.privacy == "public" and file.name == "Ada", "friends without a password: a public room")
 cfg, file = load_config('{"config_version":4,"who_can_join":"friends","lobby_password":"secret"}')
-check(file.who_can_join == "password" and file.lobby_password == "secret", "friends with a password becomes password")
+check(file.privacy == "public" and file.lobby_password == "secret", "friends with a password: a public room with it")
 
 -- trace in a current file does nothing without dev_mode; the file is left alone.
-local cur = '{"config_version":5,"trace":true}'
+local cur = '{"config_version":6,"trace":true,"privacy":"private"}'
 cfg, file, bak = load_config(cur)
 check(cfg.trace == false, "trace ignored without dev_mode")
 check(bak == nil and file.trace == true, "a current file is not rewritten")

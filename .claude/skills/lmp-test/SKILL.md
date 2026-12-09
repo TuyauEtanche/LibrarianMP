@@ -1,6 +1,6 @@
 ---
 name: lmp-test
-description: How to run and debug LibrarianMP's tests (scripts/test.sh, and the selective scripts/test-changed.sh): the four sims, test hooks, flaky sims, Ghost, and getting lua5.4 in a cloud session. Use when running tests, adding a sim or test, or chasing a test failure.
+description: How to run and debug LibrarianMP's tests (scripts/test.sh, and the selective scripts/test-changed.sh): the five sims, test hooks, flaky sims, Ghost, and getting lua5.4 in a cloud session. Use when running tests, adding a sim or test, or chasing a test failure.
 ---
 
 # LibrarianMP tests
@@ -17,7 +17,9 @@ description: How to run and debug LibrarianMP's tests (scripts/test.sh, and the 
   replay must leave its floor copy as is); while B loads A's save, A shelves book 1, which B must
   get from the replay, inserted once. Sims: `relay` (the plain run, with health lines every 4 s),
   `closed` (A takes no new players for 6 s: B finds no game or is refused, and hosts until it gets
-  in), `restart` (the relay is stopped for 3 s mid-play: nobody may be dropped) and `stack` (A
+  in), `restart` (the relay is stopped for 3 s mid-play: nobody may be dropped), `code` (A's room is
+  private: B finds nothing with Ctrl+F3, is refused a wrong code, gets in with A's code, handed
+  over in a file by `LMP_TEST_CODEFILE`) and `stack` (A
   carries all books for 26 s: lines and game work per second on B stay flat, pick-ups applied once;
   `LMP_TEST_STACK=1`), each under `lua5.4` with the bridge in-process (the DLL built as a Linux
   .so). The `net_set` hook (closing the door) works under `dev_mode` only. A flaky sim is a bug
@@ -47,7 +49,7 @@ description: How to run and debug LibrarianMP's tests (scripts/test.sh, and the 
 
 ## Completion requirement
 
-The full `bash scripts/test.sh` (Go tests, Lua unit tests, the native bridge build and all four
+The full `bash scripts/test.sh` (Go tests, Lua unit tests, the native bridge build and all five
 sims) must pass before a code task is complete; a selective run never counts (CLAUDE.md, "Testing and
 workflow").
 

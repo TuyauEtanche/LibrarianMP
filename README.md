@@ -151,7 +151,7 @@ gcc-mingw-w64-x86-64`). The tests need `gcc` and `lua5.4`.
 ```sh
 scripts/build.sh                          # bridge DLL into mod/LibrarianMP/bridge, relay into build/
 scripts/build.sh --ue4ss <ue4ss-folder>   # also dist/LibrarianMP-<version>-Install.zip (local use)
-scripts/test.sh                           # Go tests + four sims, each two games through a local relay
+scripts/test.sh                           # Go tests + five sims, each two games through a local relay
 ```
 
 The release zips players download (`-Install-with-UE4SS.zip`, `-Mod.zip`, `Ghost-Tools.zip`, the

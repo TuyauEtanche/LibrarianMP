@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.71
+Mod 0.3.71 (bridge DLL unchanged at 0.11.0) (relay unchanged at 0.5.0).
+- config.json has a `privacy` setting (`public` or `private`) in place of `who_can_join`. Old files
+  are updated by themselves (a copy is kept): a room is public, and a room password stays on it
+  unless `who_can_join` was `anyone`.
+- A game can join a room by its code (the Multiplayer menu will use it); there is a new test for
+  joining a private room, with a wrong code and then the right one.
+
 ## 0.3.70
 Mod 0.3.70, bridge DLL 0.11.0, relay 0.5.0 (protocol 4: redeploy the relay, older mods can't use
 it and this mod can't use an older relay). UI pak unchanged.

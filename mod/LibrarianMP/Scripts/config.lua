@@ -5,7 +5,7 @@
 -- ------------------------------------------------------------------ config
 DEFAULTS = {
     server = "", tls = false, password = "", room = "library", name = "",
-    config_version = 5,      -- the config.json format (old files are migrated, see CONFIG_VERSION)
+    config_version = 6,      -- the config.json format (old files are migrated, see CONFIG_VERSION)
     dev_mode = false,        -- developer keys (Ctrl+F4 to Ctrl+F10), traces and dev-only keys below
     hosting = true,          -- open your library to other players when a level loads; false: play alone
                              -- (you can still join a game with Ctrl+F3)
@@ -26,8 +26,8 @@ DEFAULTS = {
                              -- "test": look every 90 s and install + restart with no questions
     max_players = 4,         -- host: players in the session, 2 to 8
     lobby_name = "",         -- host: the name in the relay's lobby list ("" = "<name>'s Library")
-    who_can_join = "anyone", -- host: "anyone" on the relay, or "password" (lobby_password)
-    lobby_password = "",     -- host: the password asked when who_can_join is "password"
+    privacy = "public",      -- host: "public" (listed on the relay) or "private" (not listed: join by room code)
+    lobby_password = "",     -- host: a public room's password ("" = none)
     save_sync = true,        -- joining: load the host's save (own saves backed up first); hosting: send it
     coop_slot = 30,          -- the save slot a joiner's copy of the host's save goes into
     status_panel = true,     -- the status panel at the bottom-right in a session (needs the UI pak)
@@ -40,8 +40,11 @@ DEFAULTS = {
 -- session goes through the relay: "mode", "route", "allow_relay" and "steam_appid" go, and
 -- who_can_join "friends" (Steam friends only) becomes "password" with a lobby_password, else
 -- "anyone". Old files lose the keys that no longer do anything (dev-only ones stay while
--- "dev_mode" is on); the file is backed up first.
-CONFIG_VERSION = 5
+-- "dev_mode" is on); the file is backed up first. Version 6 (mod 0.3.70): who_can_join becomes
+-- privacy ("public" or "private"; a room is private only when the player chooses it). A password
+-- that who_can_join "password" asked for stays as lobby_password on a public room; "anyone" with a
+-- leftover lobby_password drops it, since it was not asked for.
+CONFIG_VERSION = 6
 REMOVED_KEYS = { "autoconnect", "net", "join_button", "menu_delay", "menu_start", "real_shelving",
     "steam_host", "host_after", "live_drops", "landing", "mode", "route", "allow_relay", "steam_appid" }
 DEV_KEYS = {} -- config keys kept only while dev_mode is on (none today)
@@ -79,6 +82,10 @@ function migrate_config(t)
     end
     -- Until version 5 "friends" meant Steam friends only.
     if t.who_can_join == "friends" then t.who_can_join = has_pass and "password" or "anyone" end
+    -- Until version 6 who_can_join said whether the lobby asked for its password.
+    if t.who_can_join == "anyone" then t.lobby_password = nil end
+    t.who_can_join = nil
+    if t.privacy ~= "private" then t.privacy = "public" end
     t.config_version = CONFIG_VERSION
     return true
 end
