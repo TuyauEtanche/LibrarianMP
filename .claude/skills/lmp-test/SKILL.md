@@ -1,6 +1,6 @@
 ---
 name: lmp-test
-description: How to run and debug LibrarianMP's tests (scripts/test.sh): the four sims, test hooks, flaky sims, Ghost, and getting lua5.4 in a cloud session. Use when running tests, adding a sim or test, or chasing a test failure.
+description: How to run and debug LibrarianMP's tests (scripts/test.sh, and the selective scripts/test-changed.sh): the four sims, test hooks, flaky sims, Ghost, and getting lua5.4 in a cloud session. Use when running tests, adding a sim or test, or chasing a test failure.
 ---
 
 # LibrarianMP tests
@@ -26,6 +26,35 @@ description: How to run and debug LibrarianMP's tests (scripts/test.sh): the fou
   Ghost (`tools/ghost`) is a real-relay client for manual runs. Both connect when their level loads; the harness waits until they see each other
   before its script starts, and paces frames on real time through the DLL's `now`/`sleep` (never
   busy-wait on `os.clock`: it counts CPU time, which the bridge's threads push ahead).
-- No `lua5.4` in a cloud session? Build one from `third_party/lua-5.4.7` with a 15-line `main()`
-  that sets `arg` and runs the script (gcc is there); no package install needed.
 
+## Selective development checks
+
+- Run it with `bash scripts/test-changed.sh`. It needs Bash 4.4+ (Linux, WSL, Git Bash, CI);
+  macOS's bash 3.2 is not supported and the script stops with a message.
+- On the owner's machine only, a Claude Stop hook also runs it (`.claude/hooks/stop-check.sh`,
+  wired in `settings.local.json`; both are local and not in the repo, so other clones and
+  cloud sessions don't have it). The hook fingerprints the working tree and skips repeating a
+  successful run for identical changes in the same Claude session. It blocks a stop at most 3
+  times in a row on failures, then lets Claude stop and report. A run past 570 s, or a busy
+  suite (exit 75: the lock is held or port 17999/17997 is in use, usually the owner testing),
+  never blocks.
+- Bridge changes run `go test ./...` in `bridge/`.
+- Relay changes run `go vet ./...` and `go test -count=1 ./...` in `relay/`.
+- Lua production changes and Lua unit-test changes run all four Lua unit tests.
+- Changes to the simulation harness, test/build scripts, vendored dependencies, or
+  unclassified files trigger the full suite.
+- Documentation-only changes skip tests.
+
+## Completion requirement
+
+The full `bash scripts/test.sh` (Go tests, Lua unit tests, the native bridge build and all four
+sims) must pass before a code task is complete; a selective run never counts (CLAUDE.md, "Testing and
+workflow").
+
+## Efficient test output
+
+- `scripts/test-changed.sh` stores complete output in `/tmp/lmp-tests.*.log`.
+- Successful runs show a concise summary and the log path.
+- Failed runs show the last 60 lines and preserve the complete log for diagnosis.
+- Use the printed log path to inspect more context; do not rerun a successful test
+  merely to recover its output.

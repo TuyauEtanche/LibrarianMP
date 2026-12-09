@@ -20,3 +20,6 @@ mod/LibrarianMP/models/*
 # go build output in bridge/
 bridge/bridge
 bridge/bridge.exe
+
+# Python bytecode (scripts/efficiency-*.py)
+__pycache__/

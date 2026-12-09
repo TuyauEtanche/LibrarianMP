@@ -14,7 +14,7 @@ Widget details are in docs/ui-kit.md (read only the widgets you use); building t
   (BPModLoaderMod spawns two on the title screen); `ui_watch` spawns it when BPModLoaderMod is absent.
 - Build screens in Lua from the nine generic widgets (`ui_create(kind, on)`), never with new
   Blueprint logic. A pak change that Lua depends on bumps `PakVersion` and `PAK_VERSION` together
-  (ui/BUILDING.md); the pak is rebuilt by TuyauEtanche only.
+  (ui/BUILDING.md).
 - A mounted pak is locked: the updater's new pak (Mods/LibrarianMP/ui) reaches Content/Paks/LogicMods
   through the restart helpers (relaunch_ps.go `uiCopy`, `FB_RESTART`), or at start when none is there.
 - Anything the UI does per frame must be cheap and change widgets only when its text changes

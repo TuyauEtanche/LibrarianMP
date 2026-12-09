@@ -325,20 +325,50 @@ do
 end
 
 -- ------------------------------------------------------------------ without BPModLoaderMod
+-- The ModActor's class. StaticFindObject finds it only once something has loaded it, and LoadAsset
+-- does not load it from the mounted pak: 0.3.68's install zip has no BPModLoaderMod, so a fresh
+-- install never had menus. The asset registry loads it, as BPModLoaderMod does (UE 5.1+ form).
+PAK_PACKAGE, PAK_ASSET = "/Game/Mods/LibrarianMP/ModActor", "ModActor_C"
+
+function ui_fname(s)
+    local n
+    if EFindName and EFindName.FNAME_Add ~= nil then pcall(function() n = FName(s, EFindName.FNAME_Add) end) end
+    if n == nil then n = FName(s) end
+    return n
+end
+
+-- Returns the class, or nil and why each way failed.
+function ui_find_class()
+    local cls, why = nil, {}
+    pcall(function() cls = StaticFindObject(PAK_ACTOR) end)
+    if valid(cls) then return cls end
+    local ok, err = pcall(function()
+        local h = StaticFindObject("/Script/AssetRegistry.Default__AssetRegistryHelpers")
+        if not valid(h) then error("no AssetRegistryHelpers") end
+        cls = h:GetAsset({ PackageName = ui_fname(PAK_PACKAGE), AssetName = ui_fname(PAK_ASSET) })
+    end)
+    if valid(cls) then return cls end
+    why[#why + 1] = "asset registry: " .. (ok and "no asset" or tostring(err))
+    ok, err = pcall(function() cls = LoadAsset(PAK_ACTOR) end)
+    if valid(cls) then return cls end
+    why[#why + 1] = "LoadAsset: " .. (ok and "nil" or tostring(err))
+    return nil, table.concat(why, "; ")
+end
+
 -- No ModActor has ticked for a while in a world with a player: spawn it ourselves (game thread).
 function ui_spawn()
     local pc = FindFirstOf("PlayerController")
     if not valid(pc) then return end
     local world; pcall(function() world = pc:GetWorld() end)
     if not valid(world) then return end
-    local cls; pcall(function() cls = StaticFindObject(PAK_ACTOR) end)
-    if not valid(cls) then pcall(function() cls = LoadAsset(PAK_ACTOR) end) end
+    local cls, why = ui_find_class()
     if not valid(cls) then
         UI.spawn_fails = UI.spawn_fails + 1
         if UI.spawn_fails >= 3 then
             UI.no_pak = true
             log(UI.pak_install == "installed" and "UI pak: restart the game to load the menus"
-                or "UI pak not found (Content/Paks/LogicMods/LibrarianMP.pak): menus are off")
+                or ("UI: could not load the ModActor from Content/Paks/LogicMods/LibrarianMP.pak (%s): menus are off")
+                    :format(tostring(why)))
         end
         return
     end

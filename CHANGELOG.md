@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.69
+Mod 0.3.69 (bridge DLL unchanged at 0.10.0, relay unchanged at 0.4.0, UI pak unchanged).
+- The menus show on a fresh install again. The install zip has no BPModLoaderMod, and the mod's own
+  loader couldn't load the menus' pak without it. It now loads the pak through the game's asset
+  registry, as BPModLoaderMod does. If that still fails, UE4SS.log says why.
+
 ## 0.3.68
 Mod 0.3.68 (bridge DLL unchanged at 0.10.0, relay unchanged at 0.4.0, UI pak unchanged).
 - The status panel moves to the bottom-right, above the books-held counter. At the bottom-left it

@@ -32,11 +32,26 @@ line and update the skill whose rules changed in the same commit.
 - **Only touch game objects on the game thread** (the character tick hook, `LMP_Tick`, or
   `ExecuteInGameThread`), never from async or keybind callbacks. The details are in lmp-lua-mod.
 - Every Lua module shares one environment. Top-level functions and tables have no `local`.
-- Prefer the game's own functions to Lua copies of their effects.
+- Prefer the game's own functions to Lua copies of their effects: they are cheaper and stay
+  correct.
 - Read only the latest CHANGELOG.md section, never the whole file.
 - Every change that ships bumps versions as lmp-ship says. Docs and tooling changes don't
   (put "(no release)" in the commit title).
 - Credit only TuyauEtanche in commits and PRs, never a real name or email.
 - Never commit real relay addresses, passwords, LAN IPs or player names. They live in
-  `local/friend-config.json` and `relay/.env` (both gitignored). Never commit decompiled game code.
+  `local/friend-config.json` and `relay/.env` (both gitignored). Never commit decompiled game
+  code, nor quote decompiled Blueprints beyond a signature (the repo is public).
 - When you ship a build, tell the owner the version number and the commit code.
+
+## Testing and workflow
+- During development run `bash scripts/test-changed.sh` (it picks the checks a change needs;
+  details in lmp-test). Before declaring any code task complete, run the full
+  `bash scripts/test.sh` and fix every failure: a selective run never replaces it.
+- Optional: `bash scripts/change-report.sh` shows branch, changed files and version consistency
+  in one call, when you need that state.
+- Before a substantial task, run `python3 scripts/efficiency-report.py --guidance` and apply what
+  is relevant. It reads this machine's transcripts only (elsewhere it prints one line). Its
+  thresholds are signals, not proof of waste: never skip investigation or tests to save tokens,
+  and never copy prompts, code or transcript content into reports or docs.
+- Read targeted excerpts (source, skill and plan sections), not whole files or trees. Keep
+  successful command output short.

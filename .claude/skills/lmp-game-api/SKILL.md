@@ -20,5 +20,4 @@ declares it (a parent shows up as its own section).
   matching section of `docs/game-notes.md` (it has `##` headings: grep them first).
 - Not in either file, or a question about Blueprint logic: hand it to the `dump-researcher` agent,
   which searches the full dumps outside the repo and returns a short answer.
-- Prefer the game's own functions to copies of their effects in Lua.
-- Never commit decompiled Blueprints or quote them beyond a signature: the repo is public.
+- Decompiled Blueprints: never commit or quote beyond a signature (CLAUDE.md, "Always").
