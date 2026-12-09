@@ -23,10 +23,30 @@ Agents (`.claude/agents/`) do heavy reading in their own context and return a sh
 `bridge-log-triage` for bridge.log files from a real session.
 
 ## The plan
-docs/PLAN.md sets the direction for all new work. Where it conflicts with these notes or a skill,
-the plan wins. Don't read it whole: read its "Suggested order of work", then the sections the
-current step names (it has `##` headings: grep them). When a step lands, tick it off there in one
-line and update the skill whose rules changed in the same commit.
+docs/PLAN.md is the authoritative roadmap and sets the direction for all new work. Where it
+conflicts with these notes or a skill, the plan wins. Don't read it whole: read its "Suggested
+order of work" (§13), then the sections the current step names (numbered `##` headings: grep
+them). Consult it before any significant feature; respect the agreed architecture; when work
+materially changes the plan, update it in the same commit, mark finished steps in one line, record
+newly found limits, and never silently drop an agreed requirement. Update the skill whose rules
+changed too.
+
+## Architecture in brief (the detail is in the plan)
+- LibrarianMP is an existing, working mod that evolves in increments. Inspect the current code
+  before adding or replacing anything; don't rewrite a working system to match a name or an
+  abstraction. Prefer small testable steps.
+- Player limit: 4 by default, host included, and the host can set any supported number of 2 or more by hand (not unlimited); the effective capacity is the lowest of the host's `max_players`, the relay's `LMP_MAX_PLAYERS` and a safety ceiling (plan §9.1); read that one value, never a literal 4, and label sizes above 4 untested. The host is authoritative for shared library state:
+  clients request, the host validates and commits, the relay only forwards and brokers. (Today
+  books and shelves are still peer-applied: authority is milestone M2, so don't describe it as
+  built.)
+- LAN and online share one gameplay protocol; only the transport differs. Matchmaking (finding a
+  room) is separate from the gameplay transport.
+- Cooperative progression has two modes, a fresh library and an imported single-player save. A
+  cooperative library is always a separate save: never overwrite or modify a single-player save,
+  and never ship an importer that can lose progress.
+- Don't assume game internals: look up the real class, function, property or save behaviour
+  (lmp-game-api, dump-researcher), keep verified facts apart from hypotheses, and record
+  uncertainty in the plan or docs/game-notes.md.
 
 ## Always
 - **Only touch game objects on the game thread** (the character tick hook, `LMP_Tick`, or

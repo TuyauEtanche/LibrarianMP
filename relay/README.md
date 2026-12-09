@@ -41,7 +41,7 @@ Environment variables (see `.env.example`); only `LMP_PASSWORD` is required.
 | `LMP_RELAY_NAME` | `LibrarianMP Relay` | Name shown in the Lobby Browser |
 | `LMP_MOTD` | empty | Message shown in the Lobby Browser |
 | `LMP_MAX_LOBBIES` | `20` | Lobbies at once |
-| `LMP_MAX_PLAYERS` | `8` | Cap per lobby; hosts can choose lower |
+| `LMP_MAX_PLAYERS` | `8` | Your ceiling per lobby (not the host's `max_players`, default 4): a host's request above it is clamped to it. Raise it only if the relay can carry larger sessions; larger than 4 is untested |
 | `LMP_MAX_MESSAGE_BYTES` | `65536` | Longest message accepted |
 | `LMP_SEND_BUFFER` | `2048` | Queued messages per client |
 | `LMP_AUTH_LIMIT` | `5` | Failed password attempts per IP per minute |

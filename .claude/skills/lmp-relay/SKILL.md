@@ -21,4 +21,7 @@ description: Rules for LibrarianMP's relay lobby coordinator (relay/): its versi
   which answers `bad_code` whether the code or the pid was wrong, so it reveals nothing.
 - `LMP_PASSWORD` is required. Never log message contents or lobby passwords. Relay tests:
   `cd relay && go test ./...` (also run by `scripts/test.sh`).
-
+- The relay forwards and brokers; it never validates or holds gameplay state (host-authoritative,
+  docs/PLAN.md §4.3, §7.1). The effective limit is the lowest of the host's `max_players` (default four), the operator's
+  `LMP_MAX_PLAYERS` (a ceiling that clamps host requests; not a product limit; default 8 today; M1 measures capacity before any change)
+  and the safety ceiling (plan §9.1). Don't change protocol 4 without a stated need in the plan.

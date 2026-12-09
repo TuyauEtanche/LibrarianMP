@@ -16,7 +16,14 @@ Each rule below was found the hard way (most by link_chaos_test.go or a real ses
   game's state. Keep lmpnet.c to calls that allocate nothing (type checks, tolstring on strings,
   pushinteger).
 - No Steam (removed in 0.3.67): the bridge never loads `steam_api64.dll`. Every session goes
-  through the relay; don't add a Steam route back without the owner asking.
+  through the relay; don't add a Steam route back without the owner asking. The plan (docs/PLAN.md
+  §7) now also wants a LAN path (direct IP, then discovery) under the same gameplay protocol, and
+  keeps Steam sockets as an optional spike: build the transport seam when the second transport is
+  written, and keep `link.go` and the hub transport-independent. The player limit defaults to four
+  including the host and is host-settable to any integer of 2 or more, bounded by the effective
+  capacity (plan §9.1: host's `max_players`, relay `LMP_MAX_PLAYERS`, safety ceiling; the lowest wins). Today `clampPlayers` still clamps
+  to 2 to 8 (current implementation, replaced in plan M1). The hello's `build` is sent empty
+  today, so the relay's game-build check never fires (plan M1).
 - The bridge runs `runRoom` (room.go): every game hosts its own session (the hub) when its level
   loads (`hosting` on) and becomes a client only on the player's `net_join` (Ctrl+F3, later the
   Lobby Browser); leaving or losing that game (`endSession`) hosts again. There is no automatic
