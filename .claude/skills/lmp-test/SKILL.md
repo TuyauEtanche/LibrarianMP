@@ -29,7 +29,8 @@ description: How to run and debug LibrarianMP's tests (scripts/test.sh, and the 
 
 ## Selective development checks
 
-- Run it with `bash scripts/test-changed.sh`.
+- Run it with `bash scripts/test-changed.sh`. It needs Bash 4.4+ (Linux, WSL, Git Bash, CI);
+  macOS's bash 3.2 is not supported and the script stops with a message.
 - On the owner's machine only, a Claude Stop hook also runs it (`.claude/hooks/stop-check.sh`,
   wired in `settings.local.json`; both are local and not in the repo, so other clones and
   cloud sessions don't have it). The hook fingerprints the working tree and skips repeating a

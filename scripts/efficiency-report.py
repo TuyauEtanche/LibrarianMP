@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -24,12 +25,37 @@ def project_dir_names(root):
     return [re.sub(r"[^A-Za-z0-9]", "-", p) for p in paths]
 
 
+def windows_profile_from_wsl():
+    """The current Windows user's profile folder as a WSL path, or None.
+    Asks Windows itself (cmd.exe through WSL interop) rather than guessing from
+    /mnt/c/Users, which would also list other accounts on the PC."""
+    if not os.environ.get("WSL_DISTRO_NAME"):
+        return None
+    try:
+        win = subprocess.run(
+            ["cmd.exe", "/d", "/c", "echo %USERPROFILE%"], capture_output=True,
+            text=True, timeout=10, cwd="/mnt/c").stdout.strip()
+        if not re.fullmatch(r"[A-Za-z]:\\[^%\r\n]+", win):
+            return None
+        path = subprocess.run(
+            ["wslpath", "-u", win], capture_output=True, text=True,
+            timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return Path(path) if path else None
+
+
 def config_dirs():
+    """Only the current user's Claude Code folders: an explicit
+    CLAUDE_CONFIG_DIR, this account's home, and under WSL the Windows account
+    running it. Never another user's folder: with none of these, no analysis."""
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         yield Path(os.environ["CLAUDE_CONFIG_DIR"])
+        return
     yield Path.home() / ".claude"
-    # WSL: the Windows user's Claude Code folder.
-    yield from sorted(Path("/mnt/c/Users").glob("*/.claude"))
+    profile = windows_profile_from_wsl()
+    if profile:
+        yield profile / ".claude"
 
 
 def default_project():

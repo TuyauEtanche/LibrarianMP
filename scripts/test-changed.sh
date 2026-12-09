@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
+# Runs only the checks the working-tree changes need (the lmp-test skill lists them).
+# Needs Bash 4.4 or later (mapfile -d ''): Linux, WSL, Git Bash and CI have it. macOS is not
+# supported (its /bin/bash is 3.2); a newer bash from Homebrew would work but is untested.
 set -euo pipefail
+
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  echo "test-changed.sh needs Bash 4.4 or later (this is $BASH_VERSION)." >&2
+  exit 1
+fi
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
