@@ -17,8 +17,8 @@ in everyone's game, so it counts toward everyone's progress.
    everything into that folder. Say yes if Windows asks to merge folders.
 3. Start the game from Steam as usual.
 
-If an experimental UE4SS build (one that supports Unreal Engine 5.5) is already installed, `LibrarianMP-<version>-Mod.zip` goes into
-`Librarian/Binaries/Win64` instead.
+If an experimental UE4SS build (one that supports Unreal Engine 5.5) is already installed,
+`LibrarianMP-<version>-Mod.zip` goes into `Librarian/Binaries/Win64` instead.
 
 ### Playing together
 
@@ -48,7 +48,8 @@ the key in a later version.)
 ### Uninstall
 
 Close the game and double-click `Uninstall LibrarianMP.bat` in the game folder. It removes only
-LibrarianMP's files, its menus in `Librarian/Content/Paks/LogicMods` included (and the UE4SS loader if no other UE4SS mod uses it). Your saves are never touched.
+LibrarianMP's files, its menus in `Librarian/Content/Paks/LogicMods` included (and the UE4SS
+loader if no other UE4SS mod uses it). Your saves are never touched.
 
 ### Settings (`Librarian/Binaries/Win64/Mods/LibrarianMP/config.json`)
 
@@ -99,7 +100,8 @@ needs the picture in their own `models` folder to see it.
 Logs: `Librarian/Binaries/Win64/UE4SS.log` (`[LibrarianMP]` lines) and
 `Mods/LibrarianMP/ipc/bridge.log`. Easiest: press **Ctrl+F12** in game to save a bug report, then
 send the newest zip in `Mods/LibrarianMP/reports/` (logs, versions and settings, passwords
-removed; nothing is uploaded). The mod also saves one by itself when the game lags for 10 s or more. If Windows Defender or Smart App Control asks about
+removed; nothing is uploaded). The mod also saves one by itself when the game lags for 10 s or
+more. If Windows Defender or Smart App Control asks about
 `LibrarianMP-Net-<version>.dll` or `dwmapi.dll`, allow it: the DLL is the mod's network connection
 and `dwmapi.dll` is UE4SS, the mod loader.
 
@@ -117,10 +119,12 @@ game (UE4SS Lua mod)  <-- files in Mods/LibrarianMP/ipc -->  bridge DLL (in the 
 
 - **mod/LibrarianMP/Scripts**: the Lua mod. `main.lua` holds the versions and loads the modules into
   one shared environment: `core` (state, helpers), `config` (defaults, migration), `ui` (on-screen
-  messages, the UI pak bridge, the status panel), `net` (bridge, messages), `avatars`, `books`, `debug` (traces and dumps, `dev_mode`
-  only), `savegame` (save sync in the game; file handling in `savesync.lua`), `updater` and `game`
-  (the character tick, hooks, keys, start-up). All game-object work happens in the character tick,
-  on the game thread.
+  messages, the UI pak bridge, the status panel), `net` (bridge, messages), `avatars`, `books`,
+  `debug` (traces and dumps, `dev_mode` only), `perf` (frame timing, the lag reports), `savegame`
+  (save sync in the game; file handling in `savesync.lua`), `updater` and `game` (the character
+  tick, hooks, keys, start-up). `ipc.lua` (the files shared with the bridge) and `json.lua` are
+  plain libraries loaded with `require`. All game-object work happens in the character tick, on
+  the game thread.
 - **bridge/**: Go, built as `LibrarianMP-Net-<ver>.dll` (cgo + MinGW-w64), a Lua C module the mod
   loads with `package.loadlib`; it runs as goroutines inside the game (`dll.go`, `lmpnet.c`). UE4SS
   exports no Lua API, so it links its own Lua 5.4.7 (`third_party/`). The mod and the bridge talk
@@ -145,9 +149,13 @@ gcc-mingw-w64-x86-64`). The tests need `gcc` and `lua5.4`.
 
 ```sh
 scripts/build.sh                          # bridge DLL into mod/LibrarianMP/bridge, relay into build/
-scripts/build.sh --ue4ss <ue4ss-folder>   # also dist/LibrarianMP-<version>-Install.zip
-scripts/test.sh                           # Go tests + two simulated games through a local relay
+scripts/build.sh --ue4ss <ue4ss-folder>   # also dist/LibrarianMP-<version>-Install.zip (local use)
+scripts/test.sh                           # Go tests + four sims, each two games through a local relay
 ```
+
+The release zips players download (`-Install-with-UE4SS.zip`, `-Mod.zip`, `Ghost-Tools.zip`, the
+relay binaries and `SHA256SUMS.txt`) come from `scripts/release-assets.sh`, which the release
+workflows run.
 
 For friend packages with your real relay settings, copy `mod/LibrarianMP/config.json` to
 `local/friend-config.json` and fill in `servers` and `password`. `local/` is gitignored.

@@ -1,9 +1,30 @@
 #!/usr/bin/env bash
-# Tests: Go unit tests, then two simulated games (test/harness.lua) talking through a local relay.
+# Tests: Go unit tests, then four sims (relay, closed, restart, stack), each two simulated games (test/harness.lua) talking through a local relay.
 # Both games run under lua5.4 with the bridge loaded in-process as a Lua C module (the DLL, built
 # here as a Linux .so), as in the real game. Needs Go, gcc and lua5.4.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# Serialize all full-suite runs: manual and automatic runs share this lock.
+# Exit 75 means another run owns the test environment; it is not a test failure.
+# Git Bash on Windows has no flock: skip the lock there rather than report "busy".
+if command -v flock >/dev/null; then
+  exec 9>"${TMPDIR:-/tmp}/lmp-regression-tests.lock"
+  if ! flock -n 9; then
+    echo "TEST BUSY: another regression suite is already running; skipping this run."
+    exit 75
+  fi
+fi
+
+# The sims need the relay ports. Something listening there is usually the owner testing by hand
+# (a run the lock above cannot see): report busy, not a failure.
+for port in 17999 17997; do
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    echo "TEST BUSY: port $port is in use (a manual test run?); skipping this run."
+    exit 75
+  fi
+done
+
 ROOT=$(pwd)
 (cd bridge && go test ./...)
 (cd relay && go vet ./... && go test -count=1 ./...)
