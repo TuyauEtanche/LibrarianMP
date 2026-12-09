@@ -17,6 +17,15 @@ Widget details are in docs/ui-kit.md (read only the widgets you use); building t
   (ui/BUILDING.md).
 - A mounted pak is locked: the updater's new pak (Mods/LibrarianMP/ui) reaches Content/Paks/LogicMods
   through the restart helpers (relaunch_ps.go `uiCopy`, `FB_RESTART`), or at start when none is there.
+- The Multiplayer menu is `menu.lua` (`menu_tick` runs from `ui_tick`; Ctrl+F2 until the main
+  menu's button exists). It changes the input mode (mouse up, keyboard to the code field) and
+  restores it on close; those calls are `pcall`ed and unverified in the real game, so check them
+  first when a menu misbehaves. A join's result reaches it through `S.last_notice`
+  (`notify_net`). The `code` sim drives it with fake widgets (`fire` in test/harness.lua).
+- Player-count UI (Create's max-players control, status panel, lobby cards, player lists) never
+  assumes 4 or a fixed 2 to 8: show `n/max_players` from the effective capacity (plan §9.1), size
+  lists from it, label sizes above 4 untested, and say why when a relay ceiling lowers a request.
+  Today's menu may still clamp to 2 to 8 (current implementation, plan M1).
 - Anything the UI does per frame must be cheap and change widgets only when its text changes
   (`status_tick` compares a signature); a failed build retries after 5 s, never every frame.
 - Placing a widget in the viewport: call `SetPositionInViewport` first, then `SetAnchorsInViewport`

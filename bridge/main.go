@@ -33,7 +33,7 @@ import (
 )
 
 const (
-	NetVersion = "0.10.0" // the DLL (main.lua NET_VERSION)
+	NetVersion  = "0.11.0" // the DLL (main.lua NET_VERSION)
 	rotateBytes = 1 << 20
 )
 
@@ -53,9 +53,10 @@ type config struct {
 
 	MaxPlayers    int    `json:"max_players"`    // host: 2 to 8 (default 4)
 	LobbyName     string `json:"lobby_name"`     // host: shown in the relay's lobby list (default "<name>'s Library")
-	LobbyPassword string `json:"lobby_password"` // host: the password asked when who_can_join is "password"
+	LobbyPassword string `json:"lobby_password"` // host: a public room's password
 	Hosting       *bool  `json:"hosting"`        // open a session when the level loads (default true); false: only join
-	WhoCanJoin    string `json:"who_can_join"`   // host: "anyone" or "password"
+	WhoCanJoin    string `json:"who_can_join"`   // before privacy: "anyone" ignores lobby_password (read when privacy is empty)
+	Privacy       string `json:"privacy"`        // host: "public" (listed; lobby_password locks it) or "private" (code only)
 }
 
 var (
@@ -225,9 +226,12 @@ func handleLocal(line []byte, gen *int) (rotated, consumed bool) {
 	var m struct {
 		T          string
 		Gen        int
-		MaxPlayers *int   `json:"max_players"`
-		Accepting  *bool  `json:"accepting"`
-		Lobby      string `json:"lobby"`
+		MaxPlayers *int    `json:"max_players"`
+		Accepting  *bool   `json:"accepting"`
+		Lobby      string  `json:"lobby"`
+		Code       string  `json:"code"`
+		Pass       string  `json:"pass"`
+		Privacy    *string `json:"privacy"`
 	}
 	if json.Unmarshal(line, &m) != nil {
 		return false, false
@@ -242,10 +246,11 @@ func handleLocal(line []byte, gen *int) (rotated, consumed bool) {
 	case "quit":
 		stopRun("mod asked the bridge to quit")
 	case "net_set": // the host changed a lobby setting
-		setNet(m.MaxPlayers, m.Accepting)
+		setNet(m.MaxPlayers, m.Accepting, m.Privacy)
 		return false, true
-	case "net_join": // the player wants to join a game (lobby: a relay lobby id; "": any open game)
-		pushCommand(command{join: true, lobby: m.Lobby})
+	case "net_join": // the player wants to join a game (lobby: a relay lobby id, or code: a room code;
+		// neither: any open game; pass: the room's password)
+		pushCommand(command{join: true, lobby: m.Lobby, code: m.Code, pass: m.Pass})
 		return false, true
 	case "net_leave": // the player leaves the game they joined (and hosts their own again)
 		pushCommand(command{leave: true})
@@ -322,7 +327,7 @@ func start(dir, sess, cfgPath string) (*run, error) {
 	})
 
 	cfg.modVer = modVersion() // read here: ipcDir changes when the mod starts a new session
-	setNetInit(cfg.MaxPlayers)
+	setNetInit(cfg.MaxPlayers, privacyOf(cfg.Privacy) == "private")
 	go runRoom(r, cfg, sendCh)
 	return r, nil
 }

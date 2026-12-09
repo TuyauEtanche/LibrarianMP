@@ -91,3 +91,38 @@ developer's code and stay out of this repo. `docs/game-classes.txt` lists the cl
 - When another player shelves a book that is also in your hands, `InsertBook` takes it out of your
   bag but leaves it drawn in your hands, which leaves a gap in the stack. Two players holding the
   same book is the plan's "Conflicts" item.
+
+## M0 findings (2026-12-09)
+
+Verified:
+- `InteractObjectBase` has `UniqueIDName` (docs/game-classes.txt). `ItemInfo.AssetIdx` is a book
+  kind, not a per-copy id: `GameManager:GetAllBookActorWithIndex(AssetIdx)` returns several actors.
+  The mod's `book_key` is `AssetIdx|Chapter`.
+- Remote shelving through `InsertBook` raises `BookInserted` / `RowFinished` (see Bookcases).
+- Saves: `%LOCALAPPDATA%\Librarian\Saved\SaveGames\Map%02d\Save%02d` or `AutoSave%02d`, each with
+  `GameData.sav` and `SlotData.sav`; save classes `LibrarianSaveGame`, `SkillSaveData`.
+- Reconnect: the bridge hub keys players by link address and drops one after 20 s of silence.
+  Only a relay restart is survived (90 s grace). There is no player-level reconnect by `pid`.
+
+Hypotheses (unverified):
+- `UniqueIDName` is probably empty or auto-named on runtime-spawned books.
+- Actor names (`BP_GrabbingBook_C_123`) are spawn-order names, not stable across saves.
+- `GameManager.InsertBookNumToSave` suggests the inserted count is saved; the other counters are unknown.
+
+From the CXX header dump (signatures only; triggers are not in the headers):
+- `ULibrarianSaveGame`: `GameplayData` (bag, containers, level, player transform), `GameProgressData`
+  (counters, play time, tutorial state), `BookCaseSaveData` and `BookSaveData` (TMaps keyed by FName,
+  probably `UniqueIDName`: hypothesis), `FurnitureSaveData`, `PlayerExtraData` (unspent skill points,
+  `SkillData`, `CollectedItems`, carried books). Slot metadata is in `ULibrarianSlotSaveGame`.
+- `GameManager` has no save function. Save and load are on `LibrarianGameInstanceBase`:
+  `SaveGameData(slot, isAutoSave)`, `LoadGameData(level, slot, isAutoSave)`, `GameSaveData` (the live
+  save object), `StartNewGame` (a bool property), `NextLoadSlotInfo`. What calls the autosave is
+  unknown (hypothesis: HUD or player-info autosave path).
+- `UniqueIDName` (FName) is inherited by books (`BP_GrabbingBook` > `BP_GrabbingItem` >
+  `GrabbingItemBase` > `InteractObjectBase`). Other book props: `ItemInfo` (`AssetIdx`, `Chapter`,
+  appearance), `ItemIdx`. Whether it is set per copy is unknown.
+- There is no class for unlocks or discoveries. The persisted candidates are
+  `PlayerExtraData.CollectedItems`, `SkillData`, `LeftUpgradeNum` and `TutorialShownState`.
+
+Still open: what the New Game path resets, the autosave trigger, and whether `UniqueIDName` is
+filled on spawned books (readable in game: print it for a few books).

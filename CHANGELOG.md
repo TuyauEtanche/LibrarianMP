@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.72
+Mod 0.3.72 (bridge DLL unchanged at 0.11.0) (relay unchanged at 0.5.0).
+- A Multiplayer menu, first stage: Ctrl+F2 opens it in a level (the main menu's button comes
+  later). Its Join by code tab takes a room code (the dash comes by itself, lower case works),
+  asks for the room's password when it has one, shows why a join failed, and closes once you are
+  in. The Server and Create tabs say "Coming soon". Needs the UI pak (already shipped). Ctrl+F3
+  still joins any open game.
+
+## 0.3.71
+Mod 0.3.71 (bridge DLL unchanged at 0.11.0) (relay unchanged at 0.5.0).
+- config.json has a `privacy` setting (`public` or `private`) in place of `who_can_join`. Old files
+  are updated by themselves (a copy is kept): a room is public, and a room password stays on it
+  unless `who_can_join` was `anyone`.
+- A game can join a room by its code (the Multiplayer menu will use it); there is a new test for
+  joining a private room, with a wrong code and then the right one.
+
+## 0.3.70
+Mod 0.3.70, bridge DLL 0.11.0, relay 0.5.0 (protocol 4: redeploy the relay, older mods can't use
+it and this mod can't use an older relay). UI pak unchanged.
+- Every room now has a room code (`XXX-XXX`, no look-alike characters) that stays the same for the
+  whole session, even when the relay restarts.
+- Rooms can be private: a private room is listed nowhere and only a player with its code gets in.
+  The host can switch it live. Nothing in the menus uses this yet: the Multiplayer menu comes next.
+- After a relay restart, players find their host's room again by its code, so private rooms
+  survive a restart too.
+
 ## 0.3.69
 Mod 0.3.69 (bridge DLL unchanged at 0.10.0, relay unchanged at 0.4.0, UI pak unchanged).
 - The menus show on a fresh install again. The install zip has no BPModLoaderMod, and the mod's own

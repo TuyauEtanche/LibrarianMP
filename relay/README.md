@@ -1,7 +1,7 @@
 # LibrarianMP relay
 
-A lightweight coordinator (relay 0.4.0, protocol 3). Hosts register lobbies with it, players browse
-the lobbies that accept players, and it introduces them and carries their traffic (a star around
+A lightweight coordinator (relay 0.5.0, protocol 4). Hosts register lobbies with it, players browse
+the public lobbies that accept players, and it introduces them and carries their traffic (a star around
 the host). It keeps no game state: the host's game is the source of truth. Every multiplayer
 session goes through a relay: without one, players can't meet.
 
@@ -14,15 +14,19 @@ What it does:
   or game build are listed as incompatible and refuse joins (`update_required`).
 - **Lobby registry and list:** hosts send a heartbeat every 10 s; three missed drops the lobby, as
   does the host disconnecting. Clients get the list, and live changes if they subscribe.
+- **Privacy and room codes:** every lobby gets a 6-character room code (`XXX-XXX`, no look-alike
+  characters), kept until it closes. A private lobby is listed nowhere and reached only with its
+  code; a public one by its list entry or its code. Wrong codes count against the same per-IP
+  limit as passwords (`LMP_AUTH_LIMIT`).
 - **Join brokering:** the relay asks the host, which accepts or refuses (full, banned, password,
-  closed), and returns the answer with both players' ids and a one-time token.
+  closed, bad_code), and returns the answer with both players' ids and a one-time token.
 - **Forwarding:** `tun` messages between a lobby's host and its members.
 - **Kick:** only the lobby's host can remove a member.
 - **Health:** `/healthz` for Docker; `/status` (lobby and player counts, no names) if
   `LMP_STATUS_PAGE=true`. Message contents are never logged.
 
 The protocol is described at the top of `coord.go`. A bridge that speaks another protocol is refused
-as `relay_version`: protocol 3 (relay 0.4.0) needs mod 0.3.67 or later, so redeploy the relay when
+as `relay_version`: protocol 4 (relay 0.5.0) needs mod 0.3.70 or later, so redeploy the relay when
 players update to it.
 
 ## Configuration
@@ -37,7 +41,7 @@ Environment variables (see `.env.example`); only `LMP_PASSWORD` is required.
 | `LMP_RELAY_NAME` | `LibrarianMP Relay` | Name shown in the Lobby Browser |
 | `LMP_MOTD` | empty | Message shown in the Lobby Browser |
 | `LMP_MAX_LOBBIES` | `20` | Lobbies at once |
-| `LMP_MAX_PLAYERS` | `8` | Cap per lobby; hosts can choose lower |
+| `LMP_MAX_PLAYERS` | `8` | Your ceiling per lobby (not the host's `max_players`, default 4): a host's request above it is clamped to it. Raise it only if the relay can carry larger sessions; larger than 4 is untested |
 | `LMP_MAX_MESSAGE_BYTES` | `65536` | Longest message accepted |
 | `LMP_SEND_BUFFER` | `2048` | Queued messages per client |
 | `LMP_AUTH_LIMIT` | `5` | Failed password attempts per IP per minute |

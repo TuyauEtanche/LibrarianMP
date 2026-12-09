@@ -16,14 +16,25 @@ Each rule below was found the hard way (most by link_chaos_test.go or a real ses
   game's state. Keep lmpnet.c to calls that allocate nothing (type checks, tolstring on strings,
   pushinteger).
 - No Steam (removed in 0.3.67): the bridge never loads `steam_api64.dll`. Every session goes
-  through the relay; don't add a Steam route back without the owner asking.
+  through the relay; don't add a Steam route back without the owner asking. The plan (docs/PLAN.md
+  §7) now also wants a LAN path (direct IP, then discovery) under the same gameplay protocol, and
+  keeps Steam sockets as an optional spike: build the transport seam when the second transport is
+  written, and keep `link.go` and the hub transport-independent. The player limit defaults to four
+  including the host and is host-settable to any integer of 2 or more, bounded by the effective
+  capacity (plan §9.1: host's `max_players`, relay `LMP_MAX_PLAYERS`, safety ceiling; the lowest wins). Today `clampPlayers` still clamps
+  to 2 to 8 (current implementation, replaced in plan M1). The hello's `build` is sent empty
+  today, so the relay's game-build check never fires (plan M1).
 - The bridge runs `runRoom` (room.go): every game hosts its own session (the hub) when its level
   loads (`hosting` on) and becomes a client only on the player's `net_join` (Ctrl+F3, later the
   Lobby Browser); leaving or losing that game (`endSession`) hosts again. There is no automatic
   join-or-host search any more: never add one back. Players join through the relay's lobby list
   (`join_req`, brokered by the host: `join_ask`/`join_ans`/`join_peer`). A player's id (`pid` to
-  the relay, the hub's key) is random per run. Host options: `who_can_join` (`anyone` or
-  `password` = locked), and `max_players`/`accepting` changeable live through `net_set`; refusals
+  the relay, the hub's key) is random per run. Host options: `privacy` (`public`, listed, locked
+  when `lobby_password` is set; or `private`, code only: the host refuses a join without
+  `with_code` too), and `max_players`/`accepting`/`privacy` changeable live through `net_set`. An
+  old config (no `privacy`) is public, and `who_can_join: anyone` ignores its password. The room
+  code reaches the mod as `{"t":"room"}` and is kept for the whole hosting session (reopening after
+  a relay restart asks for it back). `net_join` takes `lobby` or `code`, and `pass`; refusals
   (`full`, `closed`...) reach the player as `lx` and break the link at once (link.go).
 - Joining (hub.go): hello gets a welcome only; the joiner loads the host's save (savegame.lua), then
   sends `ready`; the hub replays its keyed state (`replay` ... `replay_end`) and only then
@@ -41,7 +52,8 @@ Each rule below was found the hard way (most by link_chaos_test.go or a real ses
   stream that became a flood, 0.3.48); a peer that still needs lines dropped from a full buffer
   breaks the link (`gap`) instead of asking forever.
 - Relay restart: `_down` forgets every relay id (the relay numbers from 1 again). The player asks the
-  host's new lobby (found by the host's `pid`) to take it back, gets a new token and sends it as
+  host's new lobby to take it back with `join_req` `room_code` + `host_pid` (never through the
+  list: private rooms aren't in it), gets a new token and sends it as
   `lo` `res`; the host admits it in `hostOpen` (`mem.tok` becomes the new token so a repeat is
   accepted). Grace: 90 s (`relayGrace`).
 - Every `lo` reaching the host goes through `hostOpen` (room.go): `res` continues a session (from

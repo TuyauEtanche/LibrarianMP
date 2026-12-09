@@ -55,7 +55,7 @@ To look up a game class or function, use the lmp-game-api skill; for how a game 
 
 ## Mod layout
 - `main.lua` holds `VERSION` and `NET_VERSION` (the build scripts read them there) and loads the
-  modules (core, config, ui, net, avatars, books, debug, perf, savegame, updater, game) into ONE shared
+  modules (core, config, ui, net, avatars, books, debug, perf, savegame, updater, menu, game) into ONE shared
   environment: a module's top-level names are seen by every module, so write top-level functions
   and tables without `local`; locals inside functions stay local. Top-level statements may only use
   what earlier modules defined. The harness flags reads of names nobody defined.
@@ -76,3 +76,16 @@ To look up a game class or function, use the lmp-game-api skill; for how a game 
   applies game state on `S.joined`. `join_game`/`leave_game`/`net_set` (net.lua) are what the UI
   will call.
 
+## Authority (docs/PLAN.md §4.3, §8)
+- Target: the host's game is authoritative for books, shelves, abilities and progression; clients
+  send requests and undo quietly on a rejection. **Today it isn't built**: each game applies its own
+  action and broadcasts it, and the hub only stores and replays. Don't write code or docs that
+  assume validation exists. Build it as a host-side module over the hub (the hub has no game
+  model), with a revision per object, and test races with a two-game sim.
+- A book's identity key (`book_key`) is not proven unique over all 3,072 books; check before
+  relying on it for the ledger. Never use a title as an identity.
+- The player limit defaults to four including the host and is host-settable to any integer of 2 or more, bounded
+  by the effective capacity (plan §9.1); read that one value, never a literal 4. Today's 2 to 8 in
+  `config.lua` and `net.lua` comments is the current clamp, not the target (plan M1).
+- Save work (`savegame.lua`): a cooperative library must never write into a single-player slot, and
+  only the host writes the canonical save. Today's host path does not meet this yet (plan §10).

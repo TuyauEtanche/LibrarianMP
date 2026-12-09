@@ -60,9 +60,10 @@ You never have to edit this file; the friend package comes set up. Settings that
 | `name` | your name tag; empty = your Windows user name |
 | `servers` | relay servers tried in order: `[{ "server": "host:port", "tls": bool }]` |
 | `password` | relay password |
-| `max_players`, `lobby_name` | the lobby you host: size (2 to 8, default 4), name (default "\<name>'s Library") |
-| `who_can_join` | who can join your library: `anyone` on the relay (default) or `password` (players give `lobby_password`) |
-| `lobby_password` | the password asked when `who_can_join` is `password` |
+| `max_players`, `lobby_name` | the lobby you host: size (default 4; 2 or more, up to what your relay allows, see `LMP_MAX_PLAYERS`; today the bridge still clamps to 2 to 8), name (default "\<name>'s Library") |
+| `privacy` | `public`: your room is listed on the relay; `private`: listed nowhere, players join with its room code. Without it, the room is public |
+| `lobby_password` | a public room's password (players give it to join) |
+| `who_can_join` | older setting, read only when `privacy` is missing: `anyone` ignores `lobby_password`, `password` asks for it |
 | `hosting` | `true` (default): your library is open to others when a level loads; `false`: play alone (Ctrl+F3 still joins) |
 | `auto_update` | `true` (default): look for a newer release and offer it; `false`: off; `"test"`: development builds (see below) |
 | `save_sync` | a joiner loads the host's save (own saves backed up first); default `true` |
@@ -150,7 +151,7 @@ gcc-mingw-w64-x86-64`). The tests need `gcc` and `lua5.4`.
 ```sh
 scripts/build.sh                          # bridge DLL into mod/LibrarianMP/bridge, relay into build/
 scripts/build.sh --ue4ss <ue4ss-folder>   # also dist/LibrarianMP-<version>-Install.zip (local use)
-scripts/test.sh                           # Go tests + four sims, each two games through a local relay
+scripts/test.sh                           # Go tests + five sims, each two games through a local relay
 ```
 
 The release zips players download (`-Install-with-UE4SS.zip`, `-Mod.zip`, `Ghost-Tools.zip`, the

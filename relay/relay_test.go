@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -49,7 +50,7 @@ func dialHello(t *testing.T, addr string, hello map[string]any) *tc {
 }
 
 func hello(name, net_ string) map[string]any {
-	return map[string]any{"t": "hello", "proto": 3, "pass": "pw", "name": name, "ver": "0.3.46", "net": net_, "build": "100", "pid": "S" + name}
+	return map[string]any{"t": "hello", "proto": 4, "pass": "pw", "name": name, "ver": "0.3.46", "net": net_, "build": "100", "pid": "S" + name}
 }
 
 func (c *tc) send(m map[string]any) {
@@ -112,12 +113,12 @@ func TestVersionAndPasswordChecks(t *testing.T) {
 	if m := c.next(); m["code"] != "relay_version" {
 		t.Fatalf("old proto: %v", m)
 	}
-	c = dialHello(t, addr, map[string]any{"t": "hello", "proto": 3, "pass": "pw", "name": "A"})
+	c = dialHello(t, addr, map[string]any{"t": "hello", "proto": 4, "pass": "pw", "name": "A"})
 	if m := c.next(); m["code"] != "bad_hello" {
 		t.Fatalf("missing net: %v", m)
 	}
 	for i := 0; i < 3; i++ {
-		c = dialHello(t, addr, map[string]any{"t": "hello", "proto": 3, "pass": "nope", "name": "A", "net": "0.7.0"})
+		c = dialHello(t, addr, map[string]any{"t": "hello", "proto": 4, "pass": "nope", "name": "A", "net": "0.7.0"})
 		if m := c.next(); m["code"] != "wrong_password" {
 			t.Fatalf("bad password: %v", m)
 		}
@@ -388,4 +389,106 @@ func (r *respRecorder) WriteHeader(c int)           { r.code = c }
 func mustReq(path string) *http.Request {
 	r, _ := http.NewRequest("GET", path, nil)
 	return r
+}
+
+func TestNormCode(t *testing.T) {
+	for in, want := range map[string]string{
+		"abc-def": "ABCDEF", "ABC DEF": "ABCDEF", "abcdef": "ABCDEF", "ABC-DE": "", "ABC-DEFG": "",
+		"AB0-DEF": "", "ABI-DEF": "", "": "",
+	} {
+		if got := normCode(in); got != want {
+			t.Errorf("normCode(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for i := 0; i < 200; i++ {
+		if c := newCode(); normCode(c) != c {
+			t.Fatalf("newCode made %q", c)
+		}
+	}
+}
+
+// A private lobby is listed nowhere and reached only with its code; a public one by either.
+func TestPrivacyAndRoomCodes(t *testing.T) {
+	_, addr := testServer(t, func(c *config) { c.AuthLimit = 3 })
+	host := connect(t, addr, "Host")
+	host.send(map[string]any{"t": "lobby_open", "name": "Secret", "max": 4, "privacy": "private"})
+	op := host.expect("lobby_opened")
+	id, code := op["lobby"].(string), op["room_code"].(string)
+	if normCode(code) != code {
+		t.Fatalf("room code %q", code)
+	}
+
+	a := connect(t, addr, "A")
+	a.send(map[string]any{"t": "list"})
+	if ls := a.expect("lobbies")["lobbies"].([]any); len(ls) != 0 {
+		t.Fatalf("a private lobby was listed: %v", ls)
+	}
+	a.send(map[string]any{"t": "join_req", "lobby": id, "pid": "1", "name": "Ann"})
+	if m := a.expect("join_result"); m["ok"] != false || m["reason"] != "bad_code" {
+		t.Fatalf("private by id: %v", m)
+	}
+	a.send(map[string]any{"t": "join_req", "room_code": "ZZZ-ZZZ", "pid": "1", "name": "Ann"})
+	if m := a.expect("join_result"); m["reason"] != "bad_code" || m["room_code"] != "ZZZ-ZZZ" {
+		t.Fatalf("wrong code: %v", m)
+	}
+	lower := strings.ToLower(code[:3] + "-" + code[3:])
+	a.send(map[string]any{"t": "join_req", "room_code": lower, "pid": "1", "name": "Ann"})
+	ask := host.expect("join_ask")
+	if ask["with_code"] != true {
+		t.Fatalf("join_ask: %v", ask)
+	}
+	host.send(map[string]any{"t": "join_ans", "req": ask["req"], "ok": true})
+	if m := a.expect("join_result"); m["ok"] != true || m["room_code"] != code || m["lobby"] != id {
+		t.Fatalf("join by code: %v", m)
+	}
+
+	// Going public lists it; the code stays.
+	host.send(map[string]any{"t": "lobby_update", "privacy": "public"})
+	b := connect(t, addr, "B")
+	b.send(map[string]any{"t": "list"})
+	if ls := b.expect("lobbies")["lobbies"].([]any); len(ls) != 1 {
+		t.Fatalf("public lobby not listed: %v", ls)
+	}
+	b.send(map[string]any{"t": "join_req", "lobby": id, "pid": "2", "name": "Bob"})
+	if ask := host.expect("join_ask"); ask["with_code"] != false {
+		t.Fatalf("join by id said with_code: %v", ask)
+	}
+
+	// Wrong codes are limited per IP (3 here, one already spent by A): the right code is refused too.
+	c := connect(t, addr, "C")
+	for i := 0; i < 2; i++ {
+		c.send(map[string]any{"t": "join_req", "room_code": "ZZZ-ZZZ", "pid": "3", "name": "C"})
+		if m := c.expect("join_result"); m["reason"] != "bad_code" {
+			t.Fatalf("wrong code %d: %v", i, m)
+		}
+	}
+	c.send(map[string]any{"t": "join_req", "room_code": code, "pid": "3", "name": "C"})
+	if m := c.expect("join_result"); m["reason"] != "rate_limited" {
+		t.Fatalf("limit: %v", m)
+	}
+
+	// A member coming back (host_pid given) is not limited, and needs the right host too.
+	for i := 0; i < 2; i++ {
+		c.send(map[string]any{"t": "join_req", "room_code": code, "host_pid": "SNobody", "pid": "3", "name": "C"})
+		if m := c.expect("join_result"); m["reason"] != "bad_code" {
+			t.Fatalf("resume, wrong host: %v", m)
+		}
+	}
+	c.send(map[string]any{"t": "join_req", "room_code": code, "host_pid": "SHost", "pid": "3", "name": "C"})
+	if ask := host.expect("join_ask"); ask["with_code"] != true {
+		t.Fatalf("resume: %v", ask)
+	}
+
+	// Opening again keeps the code (the relay restarted); a taken code is not handed out twice.
+	host2 := connect(t, addr, "Host2")
+	host2.send(map[string]any{"t": "lobby_open", "name": "Other", "room_code": code})
+	if m := host2.expect("lobby_opened"); m["room_code"] == code {
+		t.Fatalf("a code in use was handed out again: %v", m)
+	}
+	host.send(map[string]any{"t": "lobby_close"})
+	host.expect("lobby_closed")
+	host.send(map[string]any{"t": "lobby_open", "name": "Secret", "room_code": lower})
+	if m := host.expect("lobby_opened"); m["room_code"] != code {
+		t.Fatalf("code not kept: %v", m)
+	}
 }

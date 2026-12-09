@@ -313,7 +313,7 @@ function RegisterKeyBind(key, mods, fn) keybinds[key] = fn end
 local loadmap_hooks = {}
 function RegisterLoadMapPostHook(fn) loadmap_hooks[#loadmap_hooks + 1] = fn end
 function ExecuteInGameThread(fn) fn() end
-Key = { F3 = 13, F4 = 14, F5 = 15, F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4, F11 = 16, F12 = 17 }; ModifierKey = { CONTROL = 1 }
+Key = { F2 = 12, F3 = 13, F4 = 14, F5 = 15, F6 = 0, F7 = 1, F8 = 2, F9 = 3, F10 = 4, F11 = 16, F12 = 17 }; ModifierKey = { CONTROL = 1 }
 function FText(s) return s end
 function FName(s) return s end
 function StaticFindObject(path)
@@ -381,12 +381,14 @@ end
 local custom = {}
 function RegisterCustomEvent(name, fn) custom[name] = fn end
 function LoadAsset(path) return nil end
-local ui_made = 0
+local ui_made, status_widgets = 0, nil
 local function fake_widget(kind)
     local w = obj("WBP_" .. kind, { vis = 0 })
     w.Label = { SetText = function(self, t) self.text = t end, SetAutoWrapText = function() end }
     w.Box = { kids = {}, AddChild = function(self, c) self.kids[#self.kids + 1] = c end }
     w.Img = { SetColorAndOpacity = function(self, c) self.color = c end }
+    w.Input = { SetText = function(self, t) self.text = t end }
+    w.RemoveFromParent = function(self) self.in_viewport = false end
     w.SetVisibility = function(self, v) self.vis = v end
     w.AddToViewport = function(self) self.in_viewport = true end
     w.SetAnchorsInViewport = function() end
@@ -404,6 +406,11 @@ local mod_actor = obj("ModActor_C /Game/Maps/L_Library.L_Library:PersistentLevel
     end,
 })
 local function ctx(v) return { get = function() return v end } end
+-- A click, or text typed, in one of the mod's widgets: the ModActor's LMP_Event(Uid, Event, Value).
+local function fire(w, ev, v)
+    custom.LMP_Event(ctx(mod_actor), ctx(w.Uid), ctx({ ToString = function() return ev end }),
+        ctx({ ToString = function() return v or "" end }))
+end
 local warned = {}
 setmetatable(_G, { __index = function(_, k)
     if not warned[k] then warned[k] = true; print("[harness] WARNING: undefined global read: " .. tostring(k)) end
@@ -458,6 +465,10 @@ do
     local function rt() return lmp_t and lmp_t("now") / 1000 or os.clock() end
     local t0, pressed = rt(), -1e9
     local closed_secs, closed_at = tonumber(os.getenv("LMP_TEST_CLOSED_SECS") or ""), nil
+    -- LMP_TEST_CODEFILE (the "code" sim): A's room is private. A writes its room code to the file; B
+    -- first asks for any game (a private room is not listed), then opens the Multiplayer menu and
+    -- joins by code: a wrong one, then A's (typed in lower case, as a player might).
+    local codefile, code_step, code_written = os.getenv("LMP_TEST_CODEFILE"), 0, false
     local E = LMP_ENV
     while not (other_seen and E.S.joined) and rt() - t0 < 25 do
         -- LMP_TEST_CLOSED_SECS (A): the host stops accepting players for that long once it hosts,
@@ -483,13 +494,42 @@ do
             case:InsertBook(7, books[1])
             print("[harness A] shelved book1 while PlayerB is joining")
         end
+        if codefile and role == "A" and E.S.room_code and not code_written then
+            code_written = true
+            local f = assert(io.open(codefile, "w")); f:write(E.S.room_code); f:close()
+            print(("[harness A] room is %s, code written"):format(E.S.room_privacy or "?"))
+        end
         if role == "B" and E.S.role == "host" and rt() - pressed > 2 then
             pressed = rt()
-            keybinds[Key.F3]()
-            print("[harness B] pressed Ctrl+F3 (join a game)")
+            local f = codefile and io.open(codefile, "r")
+            local code = f and f:read("a"); if f then f:close() end
+            local M = E.MENU
+            if not codefile then
+                keybinds[Key.F3]()
+                print("[harness B] pressed Ctrl+F3 (join a game)")
+            elseif code_step == 0 then
+                code_step = 1; keybinds[Key.F3]()
+                print("[harness B] pressed Ctrl+F3 (join a game; a private room is not listed)")
+            elseif code_step == 1 then
+                code_step = 2; status_widgets = ui_made -- the menu's widgets are not the status panel's
+                keybinds[Key.F2]() -- opens the Multiplayer menu on the next tick
+                print("[harness B] pressed Ctrl+F2 (Multiplayer menu)")
+            elseif code_step == 2 and M.open then
+                code_step = 3
+                fire(M.w.tabs.code, "click"); fire(M.w.code_field, "change", "zzzZZZ"); fire(M.w.join, "click")
+                print(("[harness B] menu: wrong code typed, field shows %s"):format(M.shown))
+            elseif code_step == 3 and M.open and not M.joining then
+                code_step = 4
+                print(("[harness B] menu: wrong code says: %s"):format(M.msg))
+            elseif code_step == 4 and M.open and code and code ~= "" then
+                fire(M.w.code_field, "change", code:sub(1, 3):lower() .. code:sub(4):lower())
+                fire(M.w.join, "click")
+                print(("[harness B] menu: joined with A's room code, field shows %s"):format(M.shown))
+            end
         end
         tickfn(self_w, dt_w); sleep(1 / 30)
     end
+    if codefile and role == "B" then print(("[harness B] menu open after joining=%s"):format(tostring(E.MENU.open))) end
     print(("[harness %s] other game seen=%s role=%s joined=%s after %.1f s"):format(role, tostring(other_seen),
         tostring(E.S.role), tostring(E.S.joined), rt() - t0))
     -- A spell's flight in a replay is skipped like a throw's (its "shelved" follows): fed one as the
@@ -786,5 +826,5 @@ end
 do
     local P = LMP_ENV and LMP_ENV.UI and LMP_ENV.UI.panel
     print(("[harness %s] status panel: %s | widgets=%d shown=%s"):format(role,
-        tostring(P and P.line.Label.text), ui_made, tostring(P and P.shown)))
+        tostring(P and P.line.Label.text), status_widgets or ui_made, tostring(P and P.shown)))
 end

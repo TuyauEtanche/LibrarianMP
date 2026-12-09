@@ -1,416 +1,617 @@
-# LibrarianMP — Project Brief
-
-Last updated: 2026-12-05
-
-## How to use this brief
-
-You are continuing **LibrarianMP**, an existing online co-op mod for *Librarian: Tidy Up the Arcane Library!* (Steam app 4197610, Unreal Engine 5.5, UE4SS experimental build). Repo: [github.com/TuyauEtanche/LibrarianMP](https://github.com/TuyauEtanche/LibrarianMP). Improve and extend what is there, and remove code this design makes unused. Do not start over.
-
-- Read `CLAUDE.md` first, then the skill for the area you work in (`.claude/skills/`). They describe how the code works today. Read `README.md` and the latest `CHANGELOG.md` section when you need them, not whole.
-- Where this brief and the repo disagree (code, README or CLAUDE.md), this brief wins. Update the repo's docs and skills to match as you go.
-- Credit only **TuyauEtanche** in commits and PRs. Never a real name or email.
-- Ask before large deletions, and before changing anything listed under Decisions.
-
-**UX principles for every feature**
-
-- Zero setup for friends: extract the zip, launch, play. Sensible defaults everywhere.
-- Everything a player needs is in-game, usable with mouse, keyboard and controller. `config.json` stays editable but is never required.
-- Every status says what is wrong and what to do next, with a Retry or Fix button where possible. Never colour alone: always an icon and words too.
-- Never risk a player's own saves, and say so where it matters.
-- Don't interrupt play. Prompts are small and non-blocking unless a decision is needed. Anything that can wait for the main menu waits.
-- English and French text from the start, kept in one strings table rather than inline.
-
-## What already exists (extend, don't rebuild)
-
-The repo already has a working co-op core, around mod 0.3.38 with bridge DLL 0.3.0 and relay 0.1.0. Build on these:
-
-| Area | Built today | What changes |
-| --- | --- | --- |
-| Networking | Go bridge built as a Lua C module (`lmpnet`) loaded in-process, with its own Lua 5.4.7. An .exe fallback also exists. | The DLL becomes the only path (see Cleanup). |
-| Sessions | Every session goes through the relay (Steam networking removed in 0.3.67, see Decisions). The host's bridge runs the hub (`room.go`); links are sequenced and resume after a relay restart (`link.go`). | Keep. |
-| Relay | Go server in `relay/`: lobby coordinator (0.3.0) with Docker image; rooms removed. | Bridge joins by lobby list and brokering (step 3). Step 6 adds room privacy, room codes and join by code. |
-| Save sync | `savesync.lua`: the joiner gets the host's newest autosave, backs up their own saves to `save-backups/`, installs the host save in slot 30 (`coop_slot`). | The host forces a fresh save for each joiner. Started by the join flow. |
-| Updater | Checks GitHub releases at start, verifies `SHA256SUMS.txt`, backs up replaced files, keeps `config.json`, restarts through Steam. Open PR #9 adds a test channel. | Gets a real prompt (see Updater). |
-| Avatars | Avatars with name tags. Models: `3d`, `placeholder`, custom billboard PNGs and meshes. | Exposed in Mod Settings. |
-| Books | Pickup, carry with exact hand pose, bag books hidden, drop, throw (each game flies it, then it snaps to where it rests for the thrower), real shelving through `InsertBook`, placement glow, spell auto-shelving, 0.15 s interpolation. | Keep as is. Verify the counters (see In-game sync). |
-| Packaging | Install zip extracted over the game, `Uninstall LibrarianMP.bat`, a release bundled with UE4SS (experimental build, `package/ue4ss`: UE 5.5 needs it), release CI when the version is bumped. | Add the UI pak. Don't break other mods. |
-| Tests | `scripts/test.sh`: hub tests and two fake games through `test/harness.lua`; `tools/ghost` simulated player that joins a real relay. | Extend for every new feature. |
-| Debug | Ctrl+F4 to Ctrl+F11 keys, book trace log, menu/class/save discovery dumps. | Developer mode only (see Developer mode). |
-
-## Hosting
-
-A session is hosted on purpose, from **Multiplayer → Create** (see Multiplayer menu). The player who creates the room is the host. The game's own Play / Continue stays plain solo play: the mod connects nothing and nobody can join.
-
-- **Starts from Create.** Choosing Create loads the chosen library and opens the room; networking starts by itself, no key press. This replaces hosting on map load (step 4), `autoconnect` and Ctrl+F5.
-- **Player-facing word: "room".** Menus say room (Over the Hill's word); the code, relay and this plan keep "lobby" for the same thing.
-- **One place to find it.** There are no invites. A room is found in the joiner's Server tab (the relay's listing) or reached with its code in Join by code.
-- **Privacy**, the room's main setting:
-  - **Public:** listed in everyone's Server tab on the relay. Optional room password (lock icon).
-  - **Private:** registered on the relay but listed nowhere. Join by code only: the host shares the code with friends.
-- **Room code.** Every room gets a 6-character code shown as `XXX-XXX`, from an alphabet without look-alike characters (no 0/O, 1/I/L). The relay issues it when the room registers, unique among open rooms, and it stays the same for the whole session (and across a host migration). The host sees it in the status panel and pause panel with a Copy button; it is hidden behind a show toggle by default, so streaming doesn't leak it. A code is an invitation: it gets past Private, but not a password, a ban, a full room or a closed door.
-- **Room settings** are chosen in the Create tab and remembered for next time; the host can change most of them live from the pause panel:
-  - Privacy: Public / Private. Default Private. Changeable live; the code stays the same.
-  - Room name. Default "\<name>'s Library".
-  - Room password, Public only. Masked, with a show toggle.
-  - Max players. Default 4, range 2 to 8, − / + live. Lowering it below the current count removes no one; it only stops new joins.
-  - Accepting new players: On / Off (pause panel). Closes the door without ending the session.
-  - Host migration: Off / On. Off by default (see Host migration).
-  - Relay: the relay the room registers on (the Create tab's equivalent of Over the Hill's Server Region): the current relay by default, or one from the recent relays list.
-- **Leaving your own session to join another** asks first: "End your session? N players will be disconnected."
-- **The host's save is the shared world.** Clients play in a copy of it (see Joining).
-
-## Status panel (bottom-right)
-
-A small window at the bottom-right of the screen, above the books-held counter, shows whether this game can be reached through the relay, and warns early when something will go wrong. Everyone sees it in a loaded level; the host gets extra controls.
-
-- **Collapsed by default:** the relay's status light with its label and the player count. Expands on click, hover or a controller button, and collapses again after 5 s.
-- **Opens by itself** only when a status gets worse, then collapses again.
-- Can be hidden in Mod Settings; remembers its last state.
-- **Expanded (host):** room name, privacy, room code (hidden, show toggle, Copy), max players (− / +), host migration, relay address, Change relay.
-- **Solo play:** the panel stays hidden (there is no session).
-- **Expanded (client):** host name, ping.
-
-**States.** Each one shows an icon, a colour, words and one next step.
-
-| Link | State | Shown as | Next step offered |
-| --- | --- | --- | --- |
-| Relay | Listed | Green, "Relay: listed as \<room name>" (Public) or "Relay: code \<code> ready" (Private) and ping | None |
-| Relay | Connecting | Amber, spinner | Cancel |
-| Relay | Not set up | Grey, "No relay set up" | Set up relay |
-| Relay | Wrong password | Red, "Relay password refused" | Edit password |
-| Relay | Unreachable | Red, "Can't reach \<address>" | Retry / Change relay |
-| Relay | Version mismatch | Red, "This relay needs a different mod version" | Update / Change relay |
-| Relay | Secure connection failed | Red, "TLS error" | Change relay |
-| Client | Connected / Reconnecting / Disconnected | Green with ping / amber countdown / red | None / Cancel / Rejoin |
-
-**Connect to another relay.** Address field, password field (masked, with show toggle), Use secure connection (TLS) toggle on by default, Test connection button, Save. Keeps a short list of recent relays to pick from. Saves to `config.json` (`servers`, `password`). The friend package can pre-fill one relay so friends never see this form.
-
-## Pause menu: session panel, kick and ban
-
-Pausing shows a session panel next to the game's pause menu, with the current relay information, game status and connected players. Pausing never stops the session for others.
-
-- **Session info:** relay name and status, room name, privacy, room code (hidden, show toggle, Copy), players n/max, session length.
-- **Player list:** name, ping, state (playing, joining, reconnecting).
-- **Host, per player:** Kick and Ban; with host migration on, also Make backup host and Hand over host. Kick, Ban and Hand over host ask for confirmation; Ban takes an optional reason.
-- **Host buttons:** Privacy (◀ ▶), Max players (− / +), Accepting new players toggle, Host migration toggle, Banned players (list with Unban), End session.
-- **Client buttons:** Leave session. Clients see the player list read-only.
-- **Kicked player:** back to the main menu with "You were removed from the session by the host." They can join again.
-- **Banned player:** the same message; later join attempts are refused with "You can't join this game."
-
-**Identity**
-
-- Every player is identified by a player id the mod generates once and keeps in `Mods/LibrarianMP/player-id.txt` (today the bridge picks a random id per run: step 7 makes it last). It goes to the relay in the hello as `pid`. Names are for display only.
-- The id is not verified: a banned player who deletes the file comes back as someone new. Good enough between friends; a relay-side check is a later improvement.
-
-**Ban file**
-
-- Lives on the host's PC at `Mods/LibrarianMP/bans.json` and stays human-editable.
-- One entry per ban: `player_id`, `name`, `banned_at` (ISO date), `reason`.
-- The mod reloads the file when it changes and checks it on every join request.
-
-**Enforcement**
-
-- The host refuses the join request. Kicks go through the relay, which accepts them only from that lobby's host.
-
-## Multiplayer menu and join flow
-
-Modelled on Over the Hill's multiplayer menus. The game's main menu gets a **Multiplayer** button (placed with the game's own buttons; the Ctrl+F4 menu dump finds where). It opens a full-screen **Multiplayer** menu with three tabs: **Server**, **Create** and **Join by code**.
-
-**Layout shared by the three tabs**
-
-- Title "MULTIPLAYER" at the top left, the three tab names under it, the current tab highlighted. Q / E switch tabs (LB / RB on a controller), with the key icons shown beside the tabs.
-- The game's main-menu background stays visible behind a soft blur, so the menu feels part of the game.
-- A key-hint bar at the bottom right lists what each key does on this tab (Enter, R, F, G, H, Esc on the Server tab), with controller icons when a controller is in use.
-- Esc / B goes back to the main menu from any tab.
-
-**Server tab** (browse open rooms)
-
-- **Room list** on the left. Columns: room name, host, players n/max, lock icon (password), ping. Mod version shows only when it differs.
-- **What it lists:** Public rooms on the selected relay. Private rooms are never listed.
-- **Filters on the right:** Search box; Relay picker with ping (current relay and recent relays, plus Change relay: Over the Hill's Server Region); toggles Hide full rooms, Hide locked rooms, Show incompatible (off by default).
-- **Room card** under the filters for the selected row (Over the Hill's postcard): room name, host, the players in it, library progress (books well placed, as a %), mod version.
-- Sort by name, players or ping (G), ascending or descending (H); clicking a column header does the same. R refreshes; while open, the list also refreshes itself every 5 s. F jumps to the filters.
-- Full rooms show "Full". Rooms not accepting players are not listed. Incompatible rooms (different mod or game version) are greyed out with the reason, and an Update button when updating fixes it.
-- Empty list: "No open rooms on \<relay>. Create one, or ask a friend for their room code."
-- No relay set up yet: a Set up relay button in place of the list.
-- The relay's message of the day, if its operator set one, shows above the list.
-
-**Create tab** (host a room)
-
-- A short list of rows, each a ◀ value ▶ stepper or a text field, in this order: Privacy (Public / Private), Max number of players (2 to 8), Room name, Password (Public only), Library, Host migration, Relay. Then a **Create** button. See Hosting for what each setting does.
-- **Library:** New library, one of the player's own save slots, or a co-op library on this PC whose host allowed migration (see The shared library). This replaces the separate Host a shared library menu entry.
-- Every value is remembered for next time, so hosting again is Multiplayer → Create → Create.
-- Create loads the library and opens the room. Once it is open, a small notice gives the room code (with Copy) for Private rooms.
-- If the relay can't be reached, the room still opens, with a warning and Retry in the status panel: "Nobody can join until the relay answers". The room registers on the relay, with its code, as soon as the relay answers.
-
-**Join by code tab**
-
-- One field: "Insert session code", shown as `XXX-XXX`. Typing fills it left to right; the dash is automatic; lower case is accepted, and characters outside the code alphabet can't be typed. Pasting a code works. On a Steam Deck the player opens the on-screen keyboard (Steam + X).
-- Enter confirms. The relay resolves the code to the room and the join flow starts at once (step 1's password prompt if the room is Public with a password; a code never skips a password).
-- Wrong or expired code: "No open room has this code. Check it with the host." with Try again.
-- No relay set up: "Join by code needs a relay." with Set up relay.
-
-**Join flow** (the same from the Server tab and from a code)
-
-1. The player picks a room (double-click, Enter or the controller's confirm button) or enters its code. A password prompt appears if the room has one.
-2. First time only, a short note: "You'll play in \<host>'s library. Your own saves are backed up and won't change." With a "Don't show again" box.
-3. A join screen shows each step with a progress bar and Cancel: Connecting, Waiting for host, Host is saving, Downloading save (%), Loading library.
-4. The host's game **forces a fresh save** with the game's own save function when the request arrives. The host sees a small "\<name> is joining" notice.
-5. The host buffers game events from that save point and replays them once the joiner has loaded, so nothing done during the transfer is lost.
-6. The joiner's own saves are backed up (existing `save-backups/`), the host's save goes into the co-op slot, and the game loads it.
-7. The new player appears for everyone, with a "\<name> joined" notice.
-
-**Who gets in.** The host decides every join, and checks it again even when the relay already did:
-
-- Public: anyone, with the password if there is one.
-- Private: only joins that came with the room code. The relay forwards the code with the join request and refuses wrong codes itself too.
-
-**Errors** turn into a plain message with one action: Full (Back), Wrong password (Try again), Wrong code (Try again), Banned ("You can't join this game"), Version mismatch (Update), Host left (Back), Timed out (Retry). Every step has a timeout; the download timeout scales with save size.
-
-## Session lifecycle
-
-Players should never wonder what happened: every exit, drop and return has a message and a next step.
-
-- **Client leaves:** Pause, Leave session, confirm, main menu. Others see "\<name> left". The co-op slot stays and is overwritten at the next join. The player's own saves are never touched.
-- **Books in hand when a player leaves or drops:** dropped where they stood (existing behaviour).
-- **Client loses connection:** a banner "Connection lost, reconnecting (1/3)" while the game keeps running, with automatic retries for 30 s.
-  - Back within 30 s: the host replays the events the player missed. No save reload.
-  - Still gone: "Lost connection to \<host>" with Rejoin and Main menu. Rejoin is a full join with a fresh save.
-- **Host side of a drop:** the player's avatar shows "reconnecting" for 30 s, then disappears; any book they held drops.
-- **Host ends the session or quits:** confirmation first ("End session? N players will be disconnected"). Clients see "\<host> ended the session" and return to the main menu. With host migration on, the backup host takes over instead (see Host migration).
-- **Host crashes or vanishes:** clients detect the timeout and see "The host disconnected", same as above, unless host migration takes over.
-- **Host pauses or alt-tabs:** the session continues.
-- **Notices:** small toasts for join, leave, kick and reconnect. Mod Settings can turn them off.
-- **Drift check (step 7):** every 60 s, clients compare a cheap checksum of shelf state with the host and resync any shelf that differs. Each game now runs the game's own shelving and physics for remote actions, so small differences are more likely; host migration (step 10) relies on every game holding the same library.
-
-## Host migration and the shared library
-
-The host can turn on host migration so the session survives the host leaving, and friends can keep playing the shared library while the host is away. It is off by default; the host turns it on from the status panel, the pause menu or Mod Settings.
-
-**Live migration** (the host leaves, quits or crashes)
-
-1. While migration is on, one player is the backup host: automatically the one with the most stable connection (ties go to the longest connected), or one the host picks with "Make backup host" in the player list.
-2. The host keeps the backup up to date with what it needs: lobby settings, the session's ban list, the player list and the last save point. The session's bans apply for that session only; they are not added to the backup's own `bans.json`.
-3. When the host leaves, the backup's game becomes the host. Every player already runs the full library, so no save transfer is needed. The others reconnect to it through the relay and resume from their last acknowledged message.
-4. The relay moves the lobby's host role to the backup, keeping the same lobby. The backup proves it was named with a token it received in advance.
-5. Players see "\<old host> left, \<new host> is now hosting" and keep playing. If the handover doesn't finish within 10 s, the normal "host ended the session" flow runs.
-6. **Hand over host** in the pause menu moves the host role to another player without anyone leaving, for example before the host has to go.
-
-**The shared library between sessions**
-
-- Each shared library has an id and a generation number that goes up with every save.
-- Whoever hosts a session saves the shared library, so after a migration the new host holds the latest copy in their co-op slot.
-- Multiplayer → Create → **Library** lists the co-op libraries on this PC whose host allowed migration. A friend can continue one while the original host is away.
-- When players meet again and a joiner has a newer copy, the host is asked: "\<name> has a newer copy of this library (played \<date>). Continue from theirs?" Yes downloads it, No keeps the host's.
-- The original host's own save changes only when they choose so. Their previous save is backed up first.
-- Copies that went separate ways are never merged. The host picks which one continues; the other is kept as a backup.
-
-## In-game sync
-
-The core sync is done. Keep it, and finish the counters.
-
-**Already completed (don't rework):** each player sees the others and the book in their hands; picking up, dropping, throwing and shelving show the way the game shows them; the yellow (right spot) and red (wrong spot) highlight stays; spell auto-shelving is shown for everyone.
-
-**Counters.** Shelving a book raises "Books well placed" and "Completed shelves" for every player.
-
-1. Test first. Remote shelving already goes through the game's `InsertBook`, so the counters may already update. Check with two games or Ghost.
-2. If they don't, find the game's progress functions, add them to `docs/game-classes.txt`, and call them when applying a remote shelve.
-3. Count exactly what single-player counts, including for red placements.
-4. Everyone starts from the host's fresh save, so counters match at join.
-
-**Conflicts.** When two players grab the same book or fill the same slot at once, the host decides: the first request it processes wins. The other player's action is quietly undone (the book stays in their hand), with no error message.
-
-## Updater, Mod Settings and developer mode
-
-**Updater.** A mod updater checks GitHub releases for a newer version, asks the player, downloads and installs it by itself, then offers a restart. The existing one does all of this through a key press; it needs a real prompt.
-
-- Checks once at launch, and from a "Check for updates" button in Mod Settings.
-- Prompts on the main menu only, never during a session: "LibrarianMP \<version> is available", a short what's-new excerpt, and Update now / Later / Skip this version.
-- Update now: progress bar, then Restart now / Later. Restart goes through Steam (existing).
-- A failed update rolls back from the backup and says so.
-- A room that needs a newer version offers Update right there (Server tab, Join by code).
-- Keep `auto_update` values: on (prompt), off, and the `test` channel from PR #9 for development.
-
-**Mod Settings**, reachable from the main menu and the pause menu:
-
-- Player: name (default: the Windows user name), your model, how others look (`others_model`, per-player models).
-- Hosting: no section. Room settings live in Multiplayer → Create (remembered) and in the pause panel during a session.
-- Connection: relay address, password, TLS, recent relays, Test connection.
-- Interface: show status panel, join/leave notices, language (English/French), UI scale.
-- Advanced: interpolation delay, check for updates, open mod folder.
-- Everything saves to `config.json`. Add a `config_version`; the mod migrates old files and fills new keys with defaults, because the updater never overwrites `config.json`.
-
-**Developer mode.** Keep the Ctrl+F keys for development and testing, behind `"dev_mode": true`. Final builds don't need them.
-
-- Release builds ship with `dev_mode` off. Extend the release script's existing config check so it fails if a shipped config turns it on.
-- When on, a small "DEV" tag shows in the status panel so test builds are obvious.
-- Key list for the new design:
-
-| Key | Purpose |
+# LibrarianMP — Project Specification and Roadmap
+
+Last updated: 2026-12-09 (replaces the 2026-12-05 brief; its still-valid decisions are carried
+forward below, the rest is in git history).
+
+How to read this file: don't read it whole. Read §13's "Suggested order of work" (a numbered list
+1 to 12 whose items are labelled M0 to M11, so list number = M number + 1: grep `**M<n>:`) and the
+sections the current milestone names (numbered `##` headings: grep them). When a milestone lands,
+tick its `[ ]` in §13 in one line and update the skill whose rules changed, in the same commit. Never
+silently drop a requirement: change it here first, and say why.
+
+Labels used throughout: **Verified** (read in the code or a test this session), **Documented**
+(stated in repo docs, not re-checked), **Hypothesis / Investigate** (not known: find out before
+building on it). Status words: Implemented, Partial, Experimental, Missing, Unverified.
+
+Working rules from the owner: credit only TuyauEtanche; no real relay addresses, passwords, LAN
+IPs or player names in git; no decompiled game code in the repo; ask before large deletions.
+
+---
+
+## 1. Project overview
+
+LibrarianMP is an existing co-op mod for *Librarian: Tidy Up the Arcane Library!* (Steam app
+4197610, Unreal Engine 5.5, game build 5.5.3-39772772 at the last study). It runs as a UE4SS Lua
+mod (experimental UE4SS build in `package/ue4ss`; stable 3.0.1 does not support UE 5.5) with an
+in-process Go networking DLL and an optional Go relay.
+
+Goal: several players cooperate inside **one shared library**. Single-player gameplay stays as the
+game made it. The library is one shared simulation (books, shelves, progress, spells), not just
+avatars of other people.
+
+Today's experience (Implemented, see §3): every player runs their own game in the host's
+library; others show as avatars with name tags; picking up, carrying, dropping, throwing and
+shelving a book shows for everyone; shelving counts for everyone's progress (Unverified, §15).
+
+## 2. Confirmed project decisions
+
+1. **Player limit: 4 by default, host included** (one host + up to three clients), and the host
+   can set any supported number of 2 or more by hand: in Create, live from the pause panel, or
+   `max_players` in `config.json`. "Any number" is not "unlimited": the effective capacity is the
+   lowest of three limits (§9.1). One effective limit is enforced consistently in session
+   management, the lobby listing, the join handshake and game integration (host and relay both).
+   Nothing may be sized by a literal 4 (ids, arrays, UI lists). Four is the default and the
+   initial tested baseline, not a product maximum; larger sessions are allowed but untested until
+   tested, and the UI says so past 4.
+2. **Two progression modes, both required:** Fresh Cooperative Library and Imported Single-Player
+   Library (§6).
+3. **Two network modes, both required:** LAN and online, sharing one gameplay protocol (§7).
+4. **Host-authoritative gameplay.** Clients request, the host validates and commits. The relay
+   forwards and brokers; it never decides gameplay (§4.3).
+5. **Separate cooperative saves.** A cooperative library never overwrites a single-player save.
+   Only the host writes the canonical shared-world save (§10).
+6. **Shared library state.** Rows, collections, unlocks, discoveries, evaluation and shelf state
+   belong to the team. Ability unlocks are shared; activation stays individual (§8.5).
+7. **Extend, don't rebuild.** The existing relay, bridge, sync, UI pak, updater, tests and
+   safeguards stay unless an investigation shows a concrete reason to change one.
+8. Carried forward from the earlier plan, unchanged: the Archipelago-style UI (Lua drives a
+   Blueprint pak, §11); Multiplayer menus modelled on Over the Hill (Server / Create / Join by
+   code); rooms are Public or Private with a relay-issued `XXX-XXX` code; lobby password on
+   Public rooms only; hosting is chosen in Create and the game's Play / Continue stays solo;
+   Steam Deck / Linux (Proton) supported; optional host migration, off by default (post-1.0
+   unless noted, §16).
+
+**Decisions changed by this specification** (the owner's instruction of 2026-12-09 overrides the
+old "ask before changing Decisions" rule):
+
+| Old decision | Now |
 | --- | --- |
-| Ctrl+F4 | Write the menu discovery dump (for placing UI) |
-| Ctrl+F5 | Force a reconnect (it used to start networking, which now starts from Create or a join) |
-| Ctrl+F6 | Cycle billboard orientation |
-| Ctrl+F7 | Write the class and save discovery dump |
-| Ctrl+F8 | Write connection status to UE4SS.log |
-| Ctrl+F9 | Start or stop the book trace |
-| Ctrl+F10 | Mark the current moment in the trace |
-| Ctrl+F11 | Install the offered update without the prompt |
+| Max players 2 to 8, default 4 (earlier drafts: "hard cap 4 for v1") | No fixed maximum. Default 4, host-settable to any supported value of 2 or more, bounded by the effective-capacity rule (§9.1). Historical, current code: the bridge, config and relay clamp to 2 to 8 (§3); replacing that is milestone M1. |
+| Relay only; Steam networking removed in 0.3.67 | Relay stays the baseline online transport. Steam networking is an investigation (§7.4), not a commitment; Steam matchmaking and gameplay transport are separate concerns. |
+| Every session goes through a relay | Online does. LAN needs a path that works without a public relay (§7.2). |
 
-## Relay: a lightweight coordinator
+## 3. Current project status
 
-The relay becomes a traffic organizer. Hosts register lobbies, players browse the ones accepting players, and the relay introduces them and carries their traffic. This replaces today's room model; where the current relay differs, this design wins.
+Evidence: source read on 2026-12-09, `CHANGELOG.md` top section (0.3.72), `docs/game-notes.md`.
+Tests were **not run** for this documentation task.
 
-**What it does**
+### 3.1 Architecture today
 
-1. **Gatekeeper.** One relay password for browsing and hosting, as before. Failed password attempts are rate-limited per IP.
-2. **Version check.** The first message carries mod version, net protocol version and game build ID. Mismatches are refused with a reason code the game shows as "Update required".
-3. **Lobby registry.** A host registers a lobby: id, name, host name, host player id, mod version, game build, players n/max, has lobby password, accepting players, privacy (public / private). The relay answers with the room code (see Hosting) and keeps it until the lobby closes; a migrated lobby keeps its code. The host sends a heartbeat every 10 s. The relay drops a lobby when its host disconnects or misses 3 heartbeats. Player-count and privacy changes update the listing right away.
-4. **Lobby list.** Clients request the list or subscribe to live changes. It returns only public lobbies accepting players, plus full and incompatible ones flagged for the Server tab's filters. Private lobbies are never listed.
-5. **Join brokering.** The client asks to join a lobby, by lobby id (Server tab) or by room code, sending its player id, name and any lobby password. The relay refuses a private lobby without its code, and limits wrong-code attempts per IP like passwords. It passes the request to the host, with whether it came with the right code; the host accepts or refuses (full, banned, wrong password, closed). The relay returns the answer, plus both player ids and a one-time token the player's first message to the host must carry.
-6. **Traffic forwarding.** It forwards messages between the host and that lobby's clients, in a star around the host. The relay keeps no game state; the host is the source of truth.
-7. **Host-only actions.** A kick is accepted only from the lobby's host; the relay then disconnects that player from the lobby. Bans stay on the host's PC. With host migration on, the relay moves the lobby's host role to the named backup host.
-8. **Health.** HTTP `/healthz` for Docker's healthcheck. An optional `/status` with lobby and player counts (no names), off by default.
+```
+game (UE4SS Lua mod) <-- JSON-lines files in Mods/LibrarianMP/ipc --> bridge DLL (in the game)
+                                                   <-- sequenced links via relay --> other players
+```
 
-**Limits.** Configurable max lobbies, max players per lobby, max message size and per-client send buffer. Idle timeout with ping/pong. Start from today's values (64 KB messages, 2,048-message buffer, 60 s idle). Never log message contents.
+- **Lua mod** (`mod/LibrarianMP/Scripts`): `core`, `config` (versioned, migrated), `ui`, `menu`,
+  `net`, `avatars`, `books`, `debug`, `perf`, `savegame`, `savesync`, `updater`, `game`. One shared
+  Lua environment; all game-object work runs in the character tick on the game thread.
+- **Bridge** (`bridge/`, Go, `LibrarianMP-Net-<ver>.dll`, bridge 0.11.0): links its own Lua 5.4.7.
+  `room.go` runs a session through the relay; `hub.go` is the host's hub (player ids, join/leave,
+  forwarding, a keyed "latest state" store replayed to joiners); `link.go` sequences, acknowledges
+  and resumes every player link after a relay restart; `update.go` / `relaunch_*.go` the updater.
+- **Relay** (`relay/`, relay 0.5.0, protocol 4): lobby coordinator (registry, list, join
+  brokering, room codes, privacy, version check, forwarding in a star around the host, `/healthz`,
+  Docker image). It keeps no game state. Message type `hello` carries `ver`, `net`, `build`, `pid`.
+- **UI pak** (`ui/`): ModActor plus nine generic widgets; `menu.lua` builds the Multiplayer menu.
+- **Tests**: `scripts/test.sh` (Go tests for bridge and relay; Lua `savesync`, `config`, `perf`,
+  `fallback_update` tests; five two-game sims `relay`, `closed`, `restart`, `code`, `stack` through
+  a local relay and the real DLL built as a `.so`); Ghost (`tools/ghost`) simulates a player on a
+  real relay. A Stop hook runs the regression suite; port 17999 busy means the owner is testing.
 
-**Configuration.** Every option appears in `.env.example`; only the password is required.
+### 3.2 Feature status
 
-| Variable | Default | Purpose |
+| Requirement | Status | Evidence / gap |
 | --- | --- | --- |
-| `LMP_PASSWORD` | required | Relay password |
-| `LMP_ADDR` | `:7777` | Game port |
-| `LMP_TLS_CERT`, `LMP_TLS_KEY` | empty | TLS. Leave empty behind Tailscale Funnel or another TLS proxy. |
-| `LMP_RELAY_NAME` | `LibrarianMP Relay` | Name shown in the Server tab's relay picker |
-| `LMP_MOTD` | empty | Message shown above the Server tab's room list |
-| `LMP_MAX_LOBBIES` | `20` | Lobbies at once |
-| `LMP_MAX_PLAYERS` | `8` | Cap per lobby; hosts can choose lower |
-| `LMP_AUTH_LIMIT` | `5` | Failed password attempts per IP per minute |
-| `LMP_HEALTH_ADDR` | `:8080` | Port for `/healthz` and `/status` |
-| `LMP_STATUS_PAGE` | `false` | Turns on `/status` |
-| `LMP_LOG_LEVEL` | `info` | Log detail |
+| In-process networking, sequenced resumable links | Implemented | `link.go`, `link_*_test.go`, `restart` sim |
+| Relay lobby registry, list, brokering, version check, privacy, room codes | Implemented | `relay/coord.go`, 0.3.70; `code` sim |
+| Version / protocol refusal | Partial | Relay checks mod ver, net ver, protocol; the bridge sends `"build": ""` (`room.go:331`), so the **game-build check never fires**. Mod-version mismatch behaviour on the host side: Unverified |
+| Host / client roles; client ignores world events until replay | Implemented | `hub.go` header, `S.role`, `S.joined` |
+| Join flow: host forces a save, joiner backs up own saves, installs host save in slot 30 (`coop_slot`), loads it, replay then "joined" | Implemented | `savegame.lua`, `savesync.lua`, `hub.go` replay |
+| Player identity | Partial | The bridge derives `pid` from a per-run number (`room.go:328`); no lasting id (`player-id.txt` is planned, not present). Names are display-only |
+| Configurable player limit (default 4, host-set, bounded by §9.1) | Partial | Default 4 and live `net_set` exist. Gaps (current implementation, not the target): `clampPlayers` (`room.go:142`) silently turns anything outside 2 to 8 into 4; `config.lua`, `main.go` and README document 2 to 8; relay `LMP_MAX_PLAYERS` defaults to 8; no UI message when a ceiling lowers the request; no LAN limit (no LAN transport yet) |
+| Player sync (position, rotation, animation) | Partial | `pose` messages from the tick hook, 0.15 s interpolation. Avatar models: `3d`, placeholder, billboards, meshes. Animation / movement-state fidelity: Unverified |
+| Book pickup, carry (stacks), drop, throw, shelve, glow, spell auto-shelving | Implemented (peer-driven) | `books.lua`; each game applies the action locally and broadcasts it. Applies remote shelving through the game's own `InsertBook` / `ReturnBookToCase` |
+| Book identity | Partial | `book:<AssetIdx>\|<Chapter>` plus actor-name suffix for duplicates (`book_key`, `pick_book`). Uniqueness over all 3,072 books: **Unverified** (§15) |
+| Host validation of book / shelf actions | **Missing** | The hub stores keyed state and forwards; it does not validate, reserve or arbitrate. The old plan's "first request wins" is a plan item, not code (no conflict handling in `books.lua`; game-notes.md records two players holding one book as an open item) |
+| Explicit book states (ground, reserved, carried, dropped, shelved) | Missing | Only `st` values on messages (`held`, `carry`, `fly`, `throw`, `placed`, `shelved`, `spell`) and `S.remote_held` |
+| Inventory ledger (who holds what, host-side) | Missing | Each game's bag is local; a leaving player's books are dropped where they stood (documented behaviour) |
+| Shelf occupancy agreement | Partial | `S.slot_of` per game; a drift check (checksum every 60 s) is planned (old step 7), not built |
+| Shared progression (counters, completed rows) | Unverified | Remote shelving goes through `InsertBook`, which raises the game's counters on each machine; never checked with two games |
+| Magical abilities | Partial | Remote spell shown through `ReturnBookToCase`; no host validation; shared unlocks / activation split: Unverified |
+| Reconnect | Partial | Link resumes after relay restart / short drops. Player-level "reconnect, replay missed events" is documented in the old plan, not confirmed built; a returning player does a full join today (Unverified) |
+| Hosting on map load | Implemented, to be replaced | Solo play still hosts when `hosting` is true (default); Multiplayer menu / Create replaces it (M5) |
+| Multiplayer menu | Partial (Experimental) | 0.3.72: Ctrl+F2 opens it in a level; Join by code tab works; Server and Create tabs "Coming soon"; no main-menu button yet |
+| LAN discovery / direct IP | **Missing** | No UDP, mDNS or direct-connect code in bridge or relay. A relay can be run on a LAN (`servers` is an ordered list; Ghost's `start-relay.bat`), which gives LAN play but not discovery or relay-less play |
+| Steam invites / Steam transport | Removed (0.3.67) | Steam is only the launcher for the updater restart |
+| Fresh cooperative library (own save) | **Missing** | The host plays in their own save; the game's autosave rotation writes there |
+| Imported single-player library | **Missing** | Not implemented and not investigated beyond the save-slot file copy used for joins |
+| Cooperative save isolation, backups, recovery, migration | Partial | Joiner side is isolated and backed up (`save-backups/`). Host side: none (see §10, a serious finding) |
+| Status panel, ping, pause session panel, kick / ban | Partial / Missing | Status panel partial (old step 5); pause panel, kick, ban, `bans.json` not built |
+| Updater, bug report zip (Ctrl+F12), config migration, dev mode | Implemented | Updater prompt UI and Mod Settings still keys / missing |
+| Host migration | Missing | Post-1.0 (§16) |
+| Packaging, Proton | Implemented / Unverified | Zip and uninstaller exist; Proton pass not done |
+| Bridge DLL signing | Missing | Smart App Control blocks unsigned DLLs (old step 13) |
 
-**Docker**
+## 4. Target architecture
 
-- Publish the relay image to GitHub Container Registry on release, so `docker-compose.yml` pulls it instead of building.
-- Compose: `env_file: .env`, port mappings, `restart: unless-stopped`, a healthcheck on `/healthz`, an optional read-only volume for TLS certificates.
-- The relay has its own protocol version. The game shows a clear message when the relay is too old or too new.
+Logical responsibilities, mapped to today's modules. **No refactor to match these names.** Move
+code only when a milestone needs the seam.
 
-## Technical rules
+| Layer | Responsibility | Today | Gap |
+| --- | --- | --- | --- |
+| 4.1 Game Integration | Everything that touches the game: player pawn, books, bag, shelves, spells, progression, save load/serialize | `books.lua`, `avatars.lua`, `savegame.lua`, `game.lua`; knowledge in `docs/game-notes.md`, `docs/game-classes.txt` | Keep game calls out of net code. Add a startup check that every class and function in game-notes exists (planned in the old plan, status Unverified) |
+| 4.2 Session Manager | Create / join / leave, identity, capacity, connection state, reconnect, end | `net.lua`, `bridge/room.go`, `hub.go`, relay `coord.go` | Lasting `pid`, configurable limit (default 4), reconnect as a first-class state |
+| 4.3 Authority Manager | Validate and commit book, inventory, shelf, progression and ability changes; resolve races | **Absent**: peers apply and broadcast. `hub.go` is a store-and-forward | The central new work (M2, M3) |
+| 4.4 Replication Manager | Initial sync, incremental updates, ordering, de-duplication, reconciliation, resync | `hub.go` keyed state replay, `link.go` ordering, per-line `seq` | Incremental authoritative events, revisions, drift check |
+| 4.5 Transport | Interchangeable connection methods under one protocol | Relay only (bridge `relaylink.go`) | LAN transport (M7), Steam optional (§7.4). Add the abstraction at the point the second transport is built, not before |
+| 4.6 Persistence | Fresh / imported coop saves, autosave, validation, backups, recovery, migration | `savegame.lua` / `savesync.lua` for join transfer only | Host-side coop save system (M4) |
+| 4.7 User Interface | Menus, lobby, player list, notices, indicators | `ui/`, `ui.lua`, `menu.lua`, status panel | §11 |
 
-Keep every rule in `CLAUDE.md` and the skills in `.claude/skills/` (game thread, `ExecuteInGameThread`, `pcall` plus `IsValid`, hooks a few seconds after load, the echo guard, versioning, secrets). Add these:
+**Authority model (target).** Today every game is the author of its own actions. Target: the
+local game still plays the action immediately (carrying a book must feel instant), sends a
+*request*, and treats the host's answer as truth. On a rejection the local game undoes the action
+quietly, as the old plan describes ("the book stays in their hand", no error). Hub state stays
+the replay source for joiners and becomes the validated state, with a revision per object.
 
-- **UI approach.** Same as the Archipelago mod: a UE4SS Blueprint LogicMod (`.pak` in `Content/Paks/LogicMods`, loaded by BPModLoaderMod) holding a small set of generic widgets, driven from Lua through a ModActor. TuyauEtanche builds it in the Unreal editor (see The UI pak).
-- **A tick outside levels.** The main menu has no `BP_LibrarianCharacter_C`, so the Multiplayer menu and join screen need another game-thread tick (the ModActor's or a menu widget's). The same applies to the pause panel if pausing stops the character tick.
-- **Networking:** the in-process DLL is the only bridge. It starts from Create (host) or from the join flow (client); solo play doesn't start it. All traffic goes through the relay; links are sequenced and resume after a drop (`link.go`).
-- **Identity:** a player id the mod generates and keeps (see Pause menu: Identity).
-- **Authority:** the host's game is the source of truth. It settles conflicts, serves saves and replays missed events.
-- **Versions:** mod `VERSION`, `NetVersion`, relay protocol version and game build ID are exchanged at connect. A mismatch is refused with a clear message, never left to desync.
-- **Game patches:** read the game's build ID (from Steam's install manifest, a plain file) and warn in the status panel when it is newer than the last tested build. Record the build each version was tested on.
-- **Use the game's own code.** Apply a remote action by calling the game's own function where one exists (as 0.3.57 to 0.3.59 do for shelving, spells and throws); copy the game's behaviour only when there is nothing to call. Record every game function the mod relies on in `docs/game-notes.md`. For anything the game simulates, send the starting point once, let each game simulate it, then settle on the final result (the 0.3.59 throw: one launch message, then "placed" snaps to the thrower's spot). Every game function the mod calls can fire the mod's own hooks: run it inside the echo guard, with a test that nothing is sent back.
-- **Startup check.** At load, confirm every game class and function in `docs/game-notes.md` exists. If one is missing (a game patch renamed or removed it), turn off only the feature that needs it and say so in the status panel, instead of crashing.
-- **Performance budget.** The mod's own work stays under 1 ms per frame. Under `dev_mode`, log any frame over budget with its cause (the traces that found 0.3.53 and 0.3.54). Never scan every shelf slot or every actor per event: keep lookup tables, built once per level and updated on change.
-- **Config:** `config_version` and migration. Editing the file by hand is never required.
-- **Tests:** every feature extends `test/harness.lua`, Ghost and `scripts/test.sh` (lobby list, join brokering, forced save and replay, kick and ban, reconnect, relay restart, host migration, version refusal). UI flows get a manual test checklist in `docs/`. Performance tests: the harness counts expensive operations per event (full shelf scans, actor searches) and messages per second per player, with ceilings, so a change that brings back a full scan or a message flood (0.3.50) fails the tests.
-- **Packaging:** the install zip includes the UI pak in Content/Paks/LogicMods, and the mod's zip in Mods/LibrarianMP/ui (installed from there at start or by the restart after an update). BPModLoaderMod spawns the ModActor when installed; otherwise the mod does. Installing and uninstalling must not break other UE4SS mods: merge `mods.txt` instead of overwriting it, and remove only LibrarianMP's files. The Archipelago mod ships its own UE4SS build, so check both install cleanly. Running co-op with Archipelago at the same time is not a goal for now.
-- **Secrets:** relay addresses, passwords, IPs and player names stay out of git (`local/friend-config.json`, `relay/.env`). The repo stays public because the updater reads releases without signing in.
+**Data flow.** Mod (Lua, game thread) to bridge (files) to hub (host) to links to clients. The
+hub already runs on one goroutine, which gives a natural total order of host decisions. Where the
+host's validation needs game knowledge (is this slot empty, is this the right shelf), the host's
+Lua mod decides and the hub only orders and forwards: the Go hub does not know the game.
+Investigate whether validation belongs in Lua (game knowledge, game thread) or in the hub (strict
+order, no frame dependency); the recommended start is a Lua authority module on the host with the
+hub unchanged, because the hub has no game model.
 
-## Steam Deck and Linux
+## 5. Session lifecycle
 
-Players on Steam Deck or Linux run the game through Proton, and the mod must give them the same experience.
+| Phase | Today | Target |
+| --- | --- | --- |
+| Hosting | Level load starts hosting if `hosting` is true; relay registers the room, replies with code | Multiplayer → Create chooses library mode (§6), privacy, name, password; solo play hosts nothing. Player limit (default 4, host-configurable, shown as the effective value, §9.1) |
+| Initialisation | Host's current save is the world | Fresh or imported coop library with a session id, own coop save (§10) |
+| Joining | `savereq` → host forces autosave → chunked transfer → joiner backs up, installs slot 30, loads → `ready` → replay → `join` broadcast | Same flow, plus version / build / game-build / session-id checks before the transfer, a player-limit check on the host, and the replay carrying authoritative revisions |
+| Synchronisation | Pose stream; event messages; replay on join | Requests / commits with revisions, periodic checksum drift check |
+| Leaving | Held books dropped where the player stood | Host reclaims the player's books through the ledger (state back to dropped at the last known position); others see "left" |
+| Reconnect | Link-level resume after relay restart; player-level: Unverified | Returning within a grace window (30 s, old plan) resumes by `pid` and replays missed events without a save reload; after the window a full re-join |
+| Termination | Host quits: clients return to the main menu | Same, with a final host save and a clear message. Host migration is post-1.0 |
 
-- **Launch option:** UE4SS under Proton needs `WINEDLLOVERRIDES="dwmapi=n,b" %command%` in the game's Steam launch options. Without it the mod never loads and can't warn anyone, so the install guide shows this step with screenshots and puts it first in troubleshooting.
-- **File layout:** under Proton, UE4SS may only load mods when `dwmapi.dll` and `UE4SS.dll` sit in the same folder ([UE4SS issue #1189](https://github.com/UE4SS-RE/RE-UE4SS/issues/1189)). Test the package under Proton. If needed, ship the flat layout (everything in `Binaries/Win64`, as the Archipelago mod does) on both platforms.
-- **Install and uninstall:** the zip works the same way on Linux. Add `uninstall.sh` beside the `.bat`, and an "Uninstall LibrarianMP" button in Mod Settings that removes the files after the game closes.
-- **Controller first:** every screen works with the Deck's controls alone, showing the right button icons for the device in use.
-- **Text fields:** the player opens Steam's on-screen keyboard (Steam + X); the mod calls no Steam API, so it can't open it by itself.
-- **Screen size:** readable at 1280×800. Add a UI scale setting that defaults larger at 1280×800 and below.
-- **Check under Proton:** the bridge DLL, the relay connection, save sync paths, the updater's download and install, and the restart through Steam.
-- **Testing:** each release gets a manual pass on a Steam Deck or a Linux PC with Proton.
+Every exit, drop and return has a message and a next step (carried from the old plan).
 
-## The UI pak (built by TuyauEtanche)
+## 6. Progression modes
 
-The UI follows the Archipelago mod's pattern: Lua runs everything, and a small Blueprint `.pak` holds generic widgets plus a `ModActor` that passes messages between Lua and the widgets. Only TuyauEtanche can build the pak, in the Unreal editor; Claude can't create or edit those files.
+Both modes create a **cooperative library** with its own id, save slot(s) and generation counter.
+The host selects the mode in Multiplayer → Create → Library.
 
-**When work reaches step 5,** stop coding and walk TuyauEtanche through it: one small step at a time, saying where each click is, and waiting for a confirmation or screenshot before the next. Don't send the steps in advance.
+### 6.1 Fresh Cooperative Library
+- Start from the game's own new-game initialisation, through whatever the game uses today to
+  start a new save (Investigate which function; do not guess names).
+- Create a session id and a coop save that belongs to the mod; initialise shared progression.
+- Never touch single-player slots.
+- Acceptance: a new coop library starts with the original starting state; single-player slot
+  files are byte-identical before and after (§14 test P1).
 
-**What the walkthrough covers**
+### 6.2 Imported Single-Player Library
+- List the player's save slots (`saves_dir()` already resolves `%LOCALAPPDATA%\Librarian\Saved\SaveGames`; slot folders are read by `slot_folder` / `read_slot`).
+- Validate the selected slot (files present, loadable, compatible game build) before offering it.
+- Import by **copying the slot's files into a coop slot** and loading that, which is what the
+  join transfer already does for a joiner (Implemented for transfer, Unverified as an import
+  path). Preserved by construction: shelf occupancy, books, rows, unlocks, because the game loads
+  its own file.
+- The original is read-only to the mod. Back it up first anyway (`save-backups/`).
+- **Blockers / investigation before this ships** (do not ship a lossy importer):
+  1. What the game's save contains and whether it holds everything the team shares (rows,
+     collections, unlocks, discoveries, evaluation). Use the Ctrl+F7 save dump (dev mode).
+  2. Whether the coop session needs data the single-player save lacks (session id, per-player
+     state), and where to store it (a sidecar file beside the slot, never inside the game's file).
+  3. Whether the game loads a save from a non-standard slot number without side effects
+     (`coop_slot` 30 works today for joiners: Documented).
+- Acceptance: import, save, quit, reload gives an identical library (§14 test P2); original
+  untouched.
+- **Release exception record:** import is required (§2.2). If these blockers are unresolved at a
+  release, shipping Fresh only is an explicit exception, not a change of decision; note here which
+  blocker stands and that §14 P2 remains unmet. Current state: not investigated, no blocker verified.
 
-1. **Check the game.** Confirm its exact Unreal version (5.5.x) and whether `Librarian/Content/Paks` holds `.utoc`/`.ucas` files; if so, the game uses IoStore and the mod's pak needs them too. If the Archipelago mod is installed, its pak loading from `LogicMods` shows the game accepts unsigned paks.
-2. **Install Unreal Engine 5.5** from the Epic Games Launcher on a Windows PC. It is a large download.
-3. **Create a blank project named `Librarian`**, matching the game's folder, so the pak's internal paths match the game's.
-4. **Create the folder `Content/Mods/LibrarianMP`.** The folder name and the pak's file name must both be `LibrarianMP`, or UE4SS won't load it.
-5. **Add a Blueprint Actor named exactly `ModActor`** in that folder. BPModLoaderMod spawns it when the game starts.
-6. **Build the widget kit** from the spec in `docs/ui-kit.md` (nine generic widgets that Lua composes into the ones listed here; names, functions, events): window, tab bar (Q / E), list row with sortable column headers, button, text field (including a `XXX-XXX` code field), toggle, ◀ value ▶ stepper row, −/+ stepper, status light, progress bar, notification, confirm dialog, key-hint bar, a card with an image and text (the Server tab's room card), and a blurred full-screen backdrop for the Multiplayer menu. Standard UMG widgets only, no engine plugins the game doesn't ship. Keyboard and controller focus set on every interactive widget.
-7. **Wire the bridge.** `ModActor` functions Lua calls (create a widget, set text, set list items, show, hide) and custom events Lua listens to (button pressed, text entered, value changed). A `PakVersion` variable lets Lua refuse a mismatched pak.
-8. **Cook it into its own chunk:** a Primary Asset Label on `Mods/LibrarianMP` with a unique non-zero chunk ID, chunk generation on, IoStore set to match the game.
-9. **Package for Windows,** find the `pakchunk<N>` files and rename them `LibrarianMP.pak` (plus `.utoc`/`.ucas` if any).
-10. **Test:** copy them to `Librarian/Content/Paks/LogicMods/`, check `BPModLoaderMod : 1` in `mods.txt`, launch, and confirm in `UE4SS.log` that the `ModActor` loaded.
+## 7. Networking architecture
 
-**Afterwards**
+One **gameplay protocol** (JSON-lines messages with `t`, `from`, `key`/object id, `seq`,
+revision), independent of transport. The transport delivers ordered, reliable byte lines per
+peer: online it is the sequenced link over the relay (today's only transport); on a LAN it is a
+direct socket (§7.2, not built) or, as a fallback, a relay.
 
-- Keep the Unreal project in the repo under `ui/` (plain git: the assets are small, and Claude's sessions can't upload to Git LFS). Commit the built pak too (`ui/pak`), since CI can't build it.
-- `ui/BUILDING.md` is the walkthrough as a checklist, for rebuilding after a change.
-- Later widget changes come as short editor instructions. Keep content and behaviour in Lua so those changes stay rare.
-- Test the pak on Windows and under Proton.
+### 7.1 Online (relay), baseline
+- Preserve the relay, its protocol 4, room codes, privacy, resume and Docker image. Changing the
+  protocol is permitted only for a stated need (the player limit is a value, not a protocol change).
+- The relay is a **forwarder and broker, not an authority**: no game state, no validation. The
+  host's game is the authority. The relay enforces only what it already does (password, version,
+  rate limits, listing); the effective player limit (§9.1) is enforced by host and relay both; the relay's part is its operator's `LMP_MAX_PLAYERS` ceiling, which also clamps a host's request, and the host UI must say so.
+- Online is not "done" because a relay exists: it needs M6's tests (NAT, interruptions, real
+  internet) and the operator docs.
 
-References: [Made in Abyss UE4SS Blueprint setup guide](https://seekerted.github.io/MiABSFD-UE4SS-Guide/bp/setup) (same steps on an older engine), [Palworld LogicMods guide](https://www.palmods.gg/guides/modding/modding-kit) (chunk and naming checks).
+### 7.2 LAN
+Required: discovery, hosting, joining, direct IP, session validation, same gameplay sync.
+- **Missing today** (§3.2). Options, in the recommended order:
+  1. **Direct connection:** the host's bridge also listens on a TCP port; a joiner enters an IP
+     (`host:port`) and the same hello / welcome / sequenced-link code runs over that socket.
+     Reuses `link.go` and the hub unchanged; only the "lobby brokering" step differs.
+  2. **Discovery:** UDP broadcast (or mDNS) announcing the session on the LAN: name, host, players
+     n/`max_players` (the actual effective capacity, never a fixed count), versions, session id. No
+     external service.
+  3. A relay on the LAN (works today) stays a supported fallback (relay-backed LAN).
+- Investigate: Windows Firewall prompts when a game process starts listening (a player-facing
+  risk, §15); the in-process DLL listening inside the game; Proton / Deck networking.
+- Authority and validation are identical to online: the LAN host is the same host.
+- **Capacity on LAN:** relay-less LAN (direct IP / discovery) has no relay, so no operator
+  ceiling: the effective limit is the host's `max_players` bounded by the implementation safety
+  ceiling (§9.1), enforced by the host's own listener. A LAN session that uses a relay
+  (relay-backed LAN) is also bound by that relay's `LMP_MAX_PLAYERS`, and the host sees requested
+  and allowed values. Open decision: the value of the safety ceiling.
 
-## Cleanup
+### 7.3 Matchmaking versus transport
+Finding rooms (relay list, code, LAN broadcast, Steam lobby) is separate from carrying gameplay
+(relay link, direct socket, Steam sockets). A Steam lobby does not provide gameplay networking.
 
-Remove what this design makes unused. Confirm each item is really unused before deleting it, and list removals in the CHANGELOG.
+### 7.4 Steam (investigation, not a commitment)
+Order of preference: (1) existing relay, (2) Steam Networking Sockets **if** the mod can reach
+the Steamworks interfaces from the bridge DLL (the game process already has `steam_api64`; this
+is a hypothesis), (3) an independent relay anyone can self-host (exists), (4) direct internet
+connections as an advanced option (shares the LAN code, adds port-forwarding burden).
+The mod makes no Steam API calls today (Documented); Steam invites were dropped in 0.3.60 /
+0.3.67 because they did not work from inside the game. Do not reintroduce Steam without a
+spike that proves access, and document operational and distribution needs first.
 
-- **Bridge .exe path:** the exe fallback, its versioned-filename handling, the old `runSteam` loop, the `net` key, and the JSON-lines file exchange if only the exe needs it.
-- ~~**Python bridge stand-in** in `tools/ghost`~~ (Ghost is now a plain relay client; 0.3.47), which exists only for the exe path. Move the test game that runs with the exe onto the DLL (.so) build.
-- **Replaced config keys:** `autoconnect`, ~~`steam_host`, `host_after`~~ (removed in 0.3.52), ~~`mode`~~ (removed in 0.3.67), and `real_shelving` if it is always on. Config migration removes them from existing files.
-- ~~**Auto join-or-host search** and the lower-Steam-ID tie-break.~~ (removed in 0.3.52)
-- ~~**Relay rooms**~~ (removed in 0.3.47) and keyed state replay, replaced by lobbies and host-served state.
-- **Diagnostic-only code** such as the billboard brightness logging from 0.3.35. Trace hooks still worth keeping move behind `dev_mode`.
-- **Split `main.lua`** (about 122 KB) into modules: net, books, avatars, savesync, updater, ui, config, debug.
-- **Docs:** rewrite the README with players' install and use first and developer notes after, and update CLAUDE.md to this design.
-- ~~**Version labels:**~~ reconciled: PR #9 shipped 0.3.38 to 0.3.44 in order.
+### 7.5 Protocol responsibilities
+- Handshake: mod version, net version, protocol, game build id (fix the empty `build`), session
+  id, `pid`, name. A mismatch is refused with a reason code and a plain message, never a desync.
+- Delivery: reliable ordered for permanent changes (pickup, drop, shelve, progress, ability
+  results); latest-wins and rate-limited for pose. Never stream all 3,072 books: only changes and
+  the objects in someone's hands (the `carry` stream is per held book).
+- Validation: bounds on message size (relay 64 KB), field types, rate limits, `from` set by the
+  hub (already: the hub overwrites `from`), reject requests for objects the sender doesn't hold.
 
-## Suggested order of work
+## 8. Shared-world synchronization
 
-Each step ends with tests passing, a version bump and a CHANGELOG entry, so every step is a working release.
+Target behaviour per system; "today" is in §3.2. Where the game provides a function, call it
+(rule from CLAUDE.md); investigate before inventing.
 
-1. ~~Cleanup and restructure: modules, DLL only, config migration, developer mode.~~ Done in 0.3.45.
-2. ~~Relay coordinator: lobby registry, list, join brokering, version check, health endpoint, Docker image.~~ Done in 0.3.46 (relay 0.2.0).
-3. ~~Connection routes: sequence numbers and resume.~~ Done in 0.3.47, hardened in 0.3.48 (bridge 0.8.1). The Steam route was removed in 0.3.67 (bridge 0.10.0, relay 0.4.0): every session goes through the relay.
-4. ~~Host model: open on map load, explicit host and client roles, forced save and event replay on join.~~ Done in 0.3.52 (bridge 0.9.0): state-based replay on join; host options `who_can_join`, live `max_players` and `accepting` are in the bridge. Until step 6, every game hosts on map load and Ctrl+F3 joins, for everyone.
-5. ~~UI foundation: walk TuyauEtanche through building the UI pak (see The UI pak), then a tick source for menus and the status panel.~~ Done in 0.3.65 (bridge 0.9.4). Still to come in steps 6 and 7: the relay light, ping, the expanded host and client views. The `.uasset` files are plain git, not LFS (Claude's sessions can't upload to LFS).
-6. Multiplayer menu (see Multiplayer menu and join flow): the main menu's Multiplayer button, the Server, Create and Join by code tabs, and the join screen. Replaces Ctrl+F3 and hosting on map load: solo play no longer hosts. Needs relay work first (new relay version and protocol): lobby privacy, room codes, join by code, privacy-aware listing; and in the bridge: `privacy` replacing `who_can_join` (config migration: `password` → Public with a password, anything else → Public), and a `code` sim (a Private room refused without the code, let in with it) in `scripts/test.sh`.
-7. Pause menu session panel, kick and ban (with the lasting player id, see Pause menu: Identity), and the drift check (see Session lifecycle).
-8. ~~Steam invites~~ Dropped in 0.3.60 (see Decisions).
-9. Updater prompt and Mod Settings, including a **Save a bug report** button: one click writes a zip with `UE4SS.log`, `bridge.log`, the mod, bridge and relay versions, the game build and `config.json` (passwords removed), for the player to send. Nothing is uploaded. The zip itself exists since 0.3.64 (`perf_save_report`, Ctrl+F12 and after a long lag); the button calls it. Relay version and game build are still to add to its `info.txt`.
-10. Host migration and the shared library.
-11. Steam Deck and Linux pass: Proton install, controller-only play, on-screen keyboard, 1280×800.
-12. Counters check, French text, polish.
-    - Smooth movement from slow senders: positions are sent from the tick hook, so a player whose game runs at a low frame rate (a weak laptop, a Steam Deck saving battery, or an unfocused window, which Unreal throttles) looks choppy to everyone else. Send position updates at a steady rate where possible, and make the smoothing handle sparse updates gracefully (for example by extrapolating briefly instead of freezing, then easing back).
-13. Sign the bridge DLL. Windows' Smart App Control blocks unsigned DLLs it doesn't recognise, and every bridge version is a new file to it, so players with Smart App Control on get no networking (the mod still updates through the fallback updater, 0.3.51). TuyauEtanche keeps Smart App Control off on the test PC until this step.
-    - First choice: SignPath Foundation (free for open source). Needs an OSI licence for the repo (none yet), a "Code signing policy" section on the README with team roles and a privacy statement (the mod talks to the relay and GitHub), version info in the DLL (product name and version), a CI signing step with manual approval per release (sign main releases; test pre-releases can stay unsigned), and 2FA on GitHub and SignPath. SignPath decides on acceptance; ask before applying.
-    - Fallback: Microsoft Artifact Signing (paid, about USD 10 a month); check it accepts individual developers in Canada.
-    - Afterwards: test with Smart App Control on, and add a clear in-game message when the DLL is refused ("Windows blocked the network part of the mod").
+### 8.1 Players
+Position, rotation, movement state, animation, identity, carried-book state, connection state.
+Today: `pose` from the character tick. Investigate the character's animation state source
+before replacing the avatar representation. Slow senders (low-fps clients) look choppy: send at
+a steady rate and extrapolate briefly (old step 12 note).
 
-Build every UI step for controller and Proton from the start; step 11 is the final check, not the first time it runs there.
+### 8.2 Books
+One stable identity per logical book. Track: identity, series, volume, position, rotation, state,
+holder, shelf location, state revision. Titles are never identities.
+- Today's key is `AssetIdx` + `Chapter` plus actor-name suffix. **Investigate:** does this
+  uniquely name all 3,072 books, and is the actor name stable across machines and saves?
+  If not, build a mapping table (logical id to local actor) created once per level load on every
+  machine, from data both machines share.
+- Series and volume: presumably what `AssetIdx` / `Chapter` mean (Hypothesis).
 
-## Working practices
+### 8.3 Book states
+`on_ground`, `reserved`, `carried`, `dropped`, `shelved`. Allowed transitions, host-validated:
 
-- **Release rhythm.** `test` should not run far ahead of `main`: friends only get fixes from `main`. After every real-game test with a friend that passes, TuyauEtanche merges `test` into `main`. `docs/release-checklist.md` lists that test: joining through the relay; shelving while someone loads; carrying several books for a few minutes; the relay restarting mid-session; the host quitting; shelves and counters matching at the end.
-- **Lean instructions.** Every session loads CLAUDE.md, so its size is paid every time. Keep it to rules that apply to most work. Area rules go in the matching skill (`.claude/skills/`), and game behaviour goes in `docs/game-notes.md`. Sessions open those only when they need them. This plan is no longer loaded automatically, but sessions still read its order of work, so keep a finished step to one line (the CHANGELOG holds the details). Trim when finishing a step.
-- **One coding session at a time** on `test`, or parallel sessions on clearly separate areas; version numbers and the CHANGELOG are where they collide.
+```
+on_ground/dropped --request pickup--> reserved --commit--> carried(holder)
+carried --drop/throw--> dropped (position) --rest--> on_ground
+carried --shelve request--> reserved(slot) --commit--> shelved(case, slot)
+shelved --take request--> reserved --commit--> carried
+(spell) any non-carried --> shelved, committed by the host
+holder leaves --> dropped at last position
+```
 
-## Decisions
+A book is in exactly one state with one holder or slot. Duplicate requests lose: the host
+processes in arrival order, the first wins, the loser's local action is quietly undone. `reserved`
+exists so a slow link cannot produce two holders; it expires on a timeout. Throws are simulated
+by each game from one launch message and settled by the host's "placed" (existing design, 0.3.59).
 
-Everything decided so far. Change any of them here before the step that depends on it.
+### 8.4 Inventory and shelves
+- Host ledger: book id to holder / slot / revision. Pickup, drop, carry, transfer (only if the
+  game's mechanics have it: Investigate), disconnect handling (drop where last seen, no book
+  lost).
+- Shelves: shelf id (bookcase full name is the same on every machine: Documented), slot count,
+  occupancy, completed rows, placement validation. All clients converge on the host's state; the
+  drift check (checksum every 60 s, resync a differing shelf) is the safety net.
+- Do not sweep all books or bookcases per event (CLAUDE.md / lmp-lua-mod).
 
-**Decided**
+### 8.5 Magical abilities and shared progression
+- **Assemble:** host validates and commits the affected books. **Insight:** local highlighting,
+  not synchronised. **Auto-Shelving:** host validates and commits placements; today the caster
+  sends a `spell` message and receivers fly it through the game's own function. Keep that
+  presentation, add host commit.
+- Shared by the team: completed rows, collections, unlocks, discoveries, progression events,
+  principal evaluation. Activation is individual.
+- **Investigate first** (this is milestone M2's first task): the game's progress functions and
+  whether counters are already correct on every machine because `InsertBook` runs everywhere. If
+  yes, record it and test it; if no, call the game's progress functions on remote shelving and
+  add them to `docs/game-classes.txt`. Where unlocks live (game manager, save data) is unknown.
 
-- **UI approach:** the Archipelago pattern. Lua runs everything; a small Blueprint pak holds generic widgets and the `ModActor` bridge (see The UI pak).
-- **Relay only (0.3.67):** Steam networking is gone (lobbies, friends, the Steam route, route settings). Every session goes through a relay, so a friend group needs one (the owner's, or one they run). The mod still uses Steam only as the game's launcher: the updater restarts the game through `steam://rungameid` when Steam started it.
-- **Host migration:** optional and off by default; the host turns it on. Includes continuing the shared library while the host is away.
-- **Max players:** default 4, range 2 to 8, changeable by the host at any time from the status panel and pause menu.
-- **Steam invites:** dropped (0.3.60), and Steam altogether in 0.3.67. Players join from inside the game (Ctrl+F3 today, the Multiplayer menu's Server tab later) or with the room code.
-- **Multiplayer menus modelled on Over the Hill:** a Multiplayer button on the main menu opens Server (room list, filters on the right, room card), Create (room settings, then Create) and Join by code (`XXX-XXX`) tabs. Rooms are Public or Private; every room has a code from the relay, and a code gets past Private. Hosting is chosen in Create: the game's own Play / Continue is solo and hosts nothing (replaces hosting on map load).
-- **Lobby password:** Public rooms only; everyone types it, a code included.
-- **Steam Deck and Linux (Proton):** supported.
+## 9. Data model and identity
+
+| Entity | Identity | Notes |
+| --- | --- | --- |
+| Player | `pid`: lasting random id from `Mods/LibrarianMP/player-id.txt` (to build), plus a per-session numeric `id` assigned by the hub (1 is the host) | Names display-only; `pid` is not authenticated, good enough between friends |
+| Session | Session id (new) + relay lobby id + room code (`XXX-XXX`, stable for the session) | Session id also names the coop save |
+| Cooperative library | Library id + generation counter incremented per host save | Basis for save validation, later migration of host |
+| Book | Logical book id (to define, §8.2); today `book:<AssetIdx>\|<Chapter>` | Plus: state, holder `id`, slot ref, revision (monotonic per book) |
+| Bookcase / slot | Bookcase full name + 0-based slot index | Same on all machines (Documented) |
+| Message | `t`, `from`, optional `key` (hub state key), `seq`, `rev` | `key` lets the hub keep latest state; hub cap 20,000 keys |
+| Protocol | relay `proto` (4), bridge `NetVersion`, mod `VERSION`, game build id, (new) gameplay-protocol version | All checked at handshake |
+
+### 9.1 Player capacity: the effective limit
+Three different values, never confused:
+- **`max_players`**: the host's selected session size, host included; default 4
+  (`DEFAULT_MAX_PLAYERS`), integer of 2 or more, set in Create, live from the pause panel, or in
+  `config.json`. A request below 2 or not a number is invalid and falls back to the default.
+- **`LMP_MAX_PLAYERS`**: the relay operator's ceiling on any lobby of that relay. It applies to
+  every session that uses that relay, including a LAN session routed through it; a relay-less LAN
+  session has no operator ceiling. Not a product limit.
+- **Implementation safety ceiling**: a value protecting the transport and frame budget (message
+  rates, buffers, avatar count). It has one source of truth (a single definition that the Lua mod,
+  the bridge and the relay all read or are tested against; no independently chosen constants that
+  can drift apart). **Open decision:** its value is not chosen and the method is not fixed; today's
+  2 to 8 clamp is a placeholder, not agreed. M1 investigates and measures supported capacity
+  before any infrastructure default (including the relay's `LMP_MAX_PLAYERS` default) changes.
+
+**Effective capacity = min(`max_players`, relay `LMP_MAX_PLAYERS` when a relay is used, safety ceiling).**
+Four values are kept apart: host-requested capacity, relay operator capacity, safety ceiling,
+effective session capacity. The effective value is computed once per language from that single
+source, stored in one place, and used by the join check, the lobby listing, the UI, and every list
+or array (nothing is sized by a literal 4). The host's requested value is preserved when a relay
+or transport imposes a lower one (never overwritten); the host sees both ("Capacity 8 requested,
+6 allowed by this relay").
+
+Live changes: lowering capacity below the current participant count disconnects no one and
+refuses new joins; joins are allowed again once the current participant count falls below the
+effective capacity. The UI keeps both the participant count and the effective capacity visible
+(`n/capacity`). Anything above 4 is labelled untested until §14 N0b/N1 have run at that size.
+
+Participant counts always include the host: capacity 4 is one host plus three clients.
+
+## 10. Save architecture
+
+Investigation first (Ctrl+F7 dump, `savegame.lua`): the game saves to
+`%LOCALAPPDATA%\Librarian\Saved\SaveGames` in slot folders (a folder, game data and slot data
+files; the mod writes these through plain file copies, never through the game's save objects).
+Prefer reusing this native format (it works for the join transfer today). Do **not** assume a
+custom JSON save; a sidecar file beside the coop slot may hold mod-only data (session id,
+library id, generation, `pid`s).
+
+**Serious finding.** Today the host plays inside their own save: the game's autosave rotation
+writes there, and "forces a fresh save" for each joiner writes the newest autosave slot. So a
+cooperative session on the host **modifies the host's single-player progress**, which conflicts
+with decision 5. The joiner side is isolated (slot 30 plus `save-backups/`). Fixing the host is
+M4: a hosted coop library lives in a coop slot loaded at Create; the host's own slots are left
+alone. Not fixed in this task.
+
+| Concern | Design |
+| --- | --- |
+| Fresh | §6.1; coop slot, sidecar metadata |
+| Import | §6.2; copy, never modify the original; back up first |
+| Isolation | Coop slots (host: a reserved slot range, joiner: `coop_slot`) never overlap single-player slots. Check what the game's own slot picker does with them (Investigate) |
+| Saving | Only the host writes the canonical save: on a timer, on leaving, on a shelf milestone; atomic (write to temp, flush, rename); the game's own save function is preferred over file writes when it exists |
+| Backups | Rolling backups of the coop slot (keep N, existing `prune`); a snapshot before any import or migration |
+| Validation | On load: files present, sizes, checksum from the sidecar (adler32 exists in `savesync.lua`), game build, library id |
+| Corruption / incomplete | Fall back to the newest valid backup and say so; never load a partial slot silently; never delete the bad copy |
+| Migration | Sidecar carries `format`; a migration function per version step, tested with fixture saves, with a backup first (same pattern as `config_version`) |
+| Joiner copies | Disposable; the host's save is the truth. Late joiners get a fresh transfer each time |
+
+## 11. User experience
+
+Keep the interface consistent with the game. UX principles carried forward: zero setup, everything
+in-game for mouse / keyboard / controller, every status says what is wrong and what to do next
+(icon plus words, never colour alone), never risk a player's saves and say so, don't interrupt
+play, English and French from a strings table.
+
+- **Main menu:** a Multiplayer button (placement needs the Ctrl+F4 menu dump) opening the
+  full-screen Multiplayer menu: tabs **Server** (public rooms on the selected relay, filters,
+  room card, incompatible rooms greyed with the reason), **Create** (privacy, max players (default 4; range 2 up to the effective supported capacity, §9.1, with the reason shown when a relay or the safety ceiling lowers it; a note past 4: untested),
+  name, password, Library: Fresh / Imported slot / continue coop library, relay), **Join by
+  code** (works today), and a **LAN** tab (§7.2) for discovery and direct IP. Q / E tabs, key-hint bar,
+  Esc back.
+- **Library selection (Create):** lists slots with validation state; Fresh versus Imported
+  explained in one line each, with the "your saves are never changed" reassurance.
+- **Join flow:** password prompt, first-time note ("You'll play in <host>'s library; your saves are backed up"), progress steps
+  (Connecting, Waiting for host, Host is saving, Downloading save, Loading library), plain-message errors with one action each (Full, Wrong password / code, Banned, Version mismatch, Host left, Timed out).
+- **Session:** status panel (bottom right; relay light, player count n/`max_players` (the effective capacity, never a fixed 4); host extras: room code with Copy,
+  privacy, relay), pause-menu session panel (player list with ping and state, host: kick, ban,
+  accepting toggle, end session; client: leave), join / leave / reconnect toasts, compact in-game
+  indicators (name tags exist; add a small player list).
+- **Updater and Mod Settings:** the updater prompt (main menu only) and Mod Settings screen
+  (player, connection, interface, advanced, bug report button) replace today's keys
+  (Ctrl+F11, Ctrl+F12) in M9.
+- **Packaging / Proton:** UI pak is built by TuyauEtanche in the Unreal editor (`ui/BUILDING.md`,
+  `docs/ui-kit.md`); Claude can't edit it. Content and behaviour stay in Lua so pak rebuilds
+  are rare. Every screen works with a controller and at 1280x800; Deck needs the Steam launch
+  option `WINEDLLOVERRIDES="dwmapi=n,b" %command%` documented first in troubleshooting.
+
+## 12. Compatibility and security
+
+- **Version gate:** mod version, net version, relay protocol, game build id (fix the empty
+  `build`), gameplay-protocol version, session id on LAN. Refuse with a reason and the Update
+  button when updating fixes it. Record the game build each mod version was tested on; warn when
+  the installed game build is newer.
+- **Save compatibility:** a joiner on a different game build than the host is refused before the
+  transfer (a save from another build may not load).
+- **Startup check:** confirm each class and function in `docs/game-notes.md` exists; turn off
+  only the dependent feature when one is missing.
+- **Validation:** host checks every request: sender is a joined player, object exists, state
+  transition legal, rate and size limits, no trust in sender-supplied `from`.
+- **Trust model:** friends-level. Passwords gate the relay; the room code is an invitation; the
+  `pid` is unauthenticated; bans are best-effort. Never log message contents or passwords.
+  LAN direct listening opens a port: default off or behind a prompt, validate the hello before
+  any state, cap peers at the configured limit.
+- **Supported:** Windows (primary), Steam Deck / Linux through Proton (target), single UE4SS
+  experimental build shipped in the zip. **Mod conflicts:** installing and uninstalling must not
+  break other UE4SS mods (merge `mods.txt`, remove only our files); co-op together with the
+  Archipelago mod is not a goal. Smart App Control blocks the unsigned DLL: signing is M10.
+- **Saves are never touched** by the mod's updater, config migration or uninstaller.
+
+## 13. Development roadmap
+
+Each milestone ends with tests passing, version bumps and a CHANGELOG entry (lmp-ship). Where it
+says **Investigate**, do the investigation first, record the facts in `docs/game-notes.md`
+(behaviour only; no decompiled code) and the skill, then build. Done work from the old plan is
+kept as one line each.
+
+**Done (from the old plan):** cleanup and modules (0.3.45); relay coordinator (0.3.46); sequenced
+links and relay-only (0.3.47 to 0.3.67); host roles, state replay on join (0.3.52); UI pak and
+tick source (0.3.65); room codes, privacy, join by code, config migration v6 (0.3.70 to 0.3.71);
+Multiplayer menu stage 1 (0.3.72).
+
+**Suggested order of work** (tick as they land):
+
+1. [ ] **M0: Verify and record.** Run the full suite and the two-game manual pass; answer the
+   §15 questions that are cheap (book-id uniqueness, counters on remote shelving, player-level
+   reconnect, what the game does at a new game / save). No feature code.
+2. [ ] **M1: Configurable player capacity and identity.** Default capacity 4; host-configurable
+   session capacity (any integer of 2 or more up to the effective limit, §9.1); one effective-limit
+   computation enforced consistently at relay, host, menu and game integration; relay-operator
+   ceiling handling (`LMP_MAX_PLAYERS`; investigate and measure supported capacity first, no
+   default change until then; host told when it lowers the request, requested value preserved);
+   decide and implement the safety ceiling from one shared source (replacing the 2 to 8 clamp); config migration (old
+   `max_players` values kept, invalid ones to 4, README and `config.lua` comments updated);
+   correct UI ranges (no fixed 2 to 8, no `n/4`); compatibility with existing sessions and
+   rooms (protocol 4 unchanged; an older relay or bridge still works with its own ceiling); lasting
+   `pid` in `player-id.txt`; send the game build in the hello and enforce it. *Deps:* none.
+   *Deliver:* limit+1 total participants refused with "Full"; limit changeable live without
+   disconnecting anyone. *Accept:* §14 N0, N0b, N0c, N0d. *Test:* Go (hub / relay cap), config
+   migration test, sims with default 4 (host + 3 clients, fifth participant refused), custom 6
+   (host + 5 clients, seventh refused) and custom 2 (host + 1 client, third refused); build
+   mismatch refused.
+3. [ ] **M2: Authority for books and shelves.** Host ledger and revisions; request / commit /
+   reject for pickup, drop, throw settle, shelve; `reserved` state; quiet local undo; player leaves
+   → books dropped by the ledger; progress counters verified or fixed (§8.5). *Deps:* M0, M1.
+   *Deliver:* an Authority module (Lua, host side) over the existing hub, extended replay with
+   revisions, new messages documented in lmp-lua-mod. *Accept:* no duplicate holders or slot
+   conflicts under simultaneous requests; counters equal on all games. *Test:* new sims `race`
+   (same book, same slot, near-simultaneous from two games) and `leave` (drop while carrying);
+   unit tests of the ledger; the `stack` sim still passes its ceilings.
+4. [ ] **M3: Abilities and shared progression.** Host commit for Assemble and Auto-Shelving,
+   local Insight, shared unlocks (after investigating where they live). *Deps:* M2. *Test:* a
+   `spells` sim with simultaneous activations; in-game check.
+5. [ ] **M4: Cooperative saves.** Investigate the save contents and slot behaviour, then: host
+   coop slot and sidecar, Fresh mode, isolation of single-player saves, atomic autosave, backups,
+   validation and recovery. *Deps:* M0. *Accept:* §14 P1, P3 to P5. Imported mode (M4b) remains a required
+   project goal (§2.2); it follows once the §6.2 blockers are closed. If a verified technical
+   blocker remains, Fresh may ship first as an explicit release exception (record the blocker and
+   the remaining §14 P2 criteria in §6.2); the requirement is not removed.
+6. [ ] **M5: Multiplayer menu completion.** Create tab (Library selector), Server tab, main-menu
+   button, join screen steps; end hosting on map load. *Deps:* M1, M4. UI pak changes need
+   TuyauEtanche in the editor: walk them through, one step at a time.
+7. [ ] **M6: Reliability and reconnect.** Player-level reconnect by `pid` with grace window and
+   missed-event replay; drift check; network interruption handling; online validation over a real
+   relay across NAT. *Test:* `restart` sim kept, new `drop` sim (link cut mid-play), manual
+   online test.
+8. [ ] **M7: LAN.** Direct-IP then discovery (§7.2). *Deps:* M1, M6. *Accept:* §14 N1 and N0c with no
+   relay. Investigate firewall behaviour first.
+9. [ ] **M8: Session UI.** Pause session panel, kick / ban, player list, status panel's remaining
+   states (old step 7).
+10. [ ] **M9: Updater prompt and Mod Settings, bug-report button** (old step 9); French text.
+11. [ ] **M10: Steam Deck / Linux pass and DLL signing** (old steps 11, 13; SignPath first, Microsoft Artifact Signing fallback; ask before applying).
+12. [ ] **M11: Polish:** slow-sender smoothing, release checklist run (the old plan named `docs/release-checklist.md`; it does not exist yet: write it), four-player soak as the baseline, plus a separate larger configured-session soak (e.g. 6), reported as untested until it passes.
+13. [ ] **Steam transport spike** (optional, §7.4), only after M7, only if cheap.
+
+Release rhythm (carried forward): `test` shouldn't run far ahead of `main`; after a passing
+real-game test with a friend, the owner merges `test` into `main`. One coding session at a time on
+`test`.
+
+## 14. Testing matrix
+
+Kinds: **A** automated (`scripts/test.sh`: Go, Lua unit, two-game sims, Ghost); **G** in-game
+(owner or a tester with the real game, one machine); **M** multiplayer integration (two to four
+participants, host included, on real games / PCs; more only for the larger-limit check); **V** manual validation (checklist). Nothing here is claimed to pass: all
+rows are targets until run. Existing sims `relay`, `closed`, `restart`, `code`, `stack` cover the
+connection, closed-door, relay restart, private room and carry-stack cases only.
+
+| # | Scenario | Expected outcome | Kind | Covered today |
+| --- | --- | --- | --- | --- |
+| B1 | Two players pick up different books | Both hold theirs; each shown in the other's game; one holder per book | A (sim), G | Partial (`stack`) |
+| B2 | Two players pick up the same book | Host's first request wins; loser's book returns quietly; one copy exists | A (`race` sim), M | No |
+| B3 | Two players target the same shelf slot | One shelved; the other's book stays in hand; all games agree | A, M | No |
+| B4 | A player drops several books | All become `dropped` / `on_ground` once, at the right place, on every game | A, G | Partial |
+| B5 | A player disconnects while carrying | Books dropped where they were; none lost or duplicated | A (`leave` sim), M | Documented behaviour, no test |
+| B6 | A player reconnects within the grace window | Same `pid` and identity, missed events replayed, no save reload | A (`drop` sim), M | No (link level only: `restart`) |
+| B7 | A player joins an active session | Save transferred, replay applied, state equals host's; others see "joined" | A (`relay`), M | Yes (two games) |
+| S1 | Host saves, quits and restarts | Coop library reloads identical (shelves, rows, unlocks) | G, V | No |
+| S2 | Restore from backup | Newest valid backup loads, message shown; corrupt file kept aside | A (Lua unit), G | No |
+| S3 | Corrupt / incomplete save on load | Refused or recovered, never partial; no crash | A (fixtures) | No |
+| P1 | Fresh coop library | Starts as a new game; single-player slots byte-identical afterwards | A (hash), G | No |
+| P2 | Import a single-player save | Books, shelves, rows, unlocks preserved; original untouched; coop save independent | G, V | No |
+| P3 | Single-player save never modified by hosting | Slot files unchanged after a coop session | A (hash), G | **No (known issue §10)** |
+| P4 | Progress counters | Shelving raises books-placed and rows for all players | A (sim), M | Unverified |
+| A1 | Simultaneous ability use | Host commits once per book; presentation on all games; no duplicates | A (`spells` sim), M | No |
+| W1 | All 3,072 books represented | Every book maps to one logical id; no duplicates or misses; startup under budget | A (id table test), G | No |
+| N0 | Default capacity 4 | One host + three clients connect; a fifth total participant is refused with "Full" | A (sim, Ghost), M | No |
+| N0b | Custom capacity 6 | One host + five clients connect; a seventh total participant is refused; the listing shows 6 | A (Go, sim), M | No (code clamps to 2 to 8 and relay defaults to 8 today) |
+| N0c | Lowered capacity 2 | One host + one client connect; a third total participant is refused | A (Go, sim) | No |
+| N0d | Capacity changed during an active session | Raising or lowering disconnects no one; new joins follow the updated capacity (lowered below the current count: nobody removed, joins refused until the count falls below the capacity, then allowed again; count and effective capacity both shown) | A (sim), M | No |
+| N0e | Host exceeds the relay ceiling | A request above `LMP_MAX_PLAYERS` is clamped to the ceiling, the requested value is kept, and the UI shows requested and allowed with the reason; never exceeds the lowest limit | A (Go), M | No |
+| N0f | LAN capacity | A relay-less LAN host enforces its `max_players` bounded by the safety ceiling only (no relay ceiling); a LAN session through a relay is also bound by that relay's ceiling; discovery advertises the effective value | A, M | Missing (no LAN) |
+| N1 | Four participants (one host + three clients) interact at once (baseline for performance and regression) | No divergence at the end (drift check clean); frame time within the 1 ms mod budget; message rate under the ceilings. Larger sessions repeat N1 at their size and stay labelled untested until they pass | A (`stack` extended), M | No |
+| N2 | LAN connection | Direct IP and discovery work without internet or relay | M, V | Missing |
+| N3 | Online connection | Join through a real relay from a different network | M, V | Partly (owner has done it; Unverified) |
+| N4 | Network interruption | Link resumes; nobody dropped within limits; nothing lost | A (`restart`, link chaos Go tests), M | Yes (relay restart, link chaos) |
+| N5 | Incompatible versions | Refused before any state, plain message, Update offered when it fixes it | A (relay tests, sim), M | Partial (build check inert, §3.2) |
+| U1 | UI flows | Each screen usable with mouse, keyboard, controller, 1280x800 | V | Manual checklist to write |
+
+Rules: no test is bypassed; hooks stay; run `scripts/test-changed.sh` while working and the full
+`scripts/test.sh` before declaring a code task done (CLAUDE.md). Performance ceilings (full shelf
+scans, actor searches per event, messages per second per player) stay enforced by the harness.
+
+## 15. Technical risks
+
+| Risk | Why it matters | Next step |
+| --- | --- | --- |
+| Authority is absent today | Races duplicate books or conflict on a slot; old "first wins" was never built | M2 |
+| Host's single-player save is modified by hosting | Breaks decision 5; players may lose progress | M4; tell the owner before wide release |
+| Book id uniqueness unverified | A wrong key moves the wrong book; hub keys may collide | M0 check, id-table test W1 |
+| Counters / progression on remote shelving unverified | "Shared progress" may be wrong | M0, M2 |
+| Import may lose data | Save may hold state the mod can't reproduce | §6.2 investigation; if blocked, Fresh may ship first as a recorded release exception, import stays required |
+| Game-build check inert (`build` empty) | Incompatible builds join and desync | M1 |
+| Limit is clamped to 2 to 8 in code and docs (current implementation) | A manually chosen number outside that is silently replaced by 4; relay ceiling 8 | M1 |
+| Safety ceiling value undecided | No agreed maximum protecting transport and frame budget; "any number" must not mean unlimited | Decide in M1 from N1 measurements; document in §9.1 |
+| Sessions above 4 are untested | Load, shelf contention and frame budget grow with players | Label as untested; N1 at larger sizes before advertising |
+| LAN needs a listening socket in the game process | Firewall prompts, Proton limits; none built | M7 spike |
+| Steam sockets access from the mod unknown | Might be unavailable; was dropped once | §7.4 spike, optional |
+| Relay is a single point and an operational burden | Friends need one; no public relay | Document self-hosting; LAN path reduces dependence |
+| `pid` unauthenticated | Ban evasion, impersonation | Acceptable between friends; later relay check |
+| Game patches rename functions | Silent breakage | Startup check, record tested build |
+| Slow senders and multi-player load | Choppy avatars, frame spirals (0.3.48, 0.3.50) | Perf budget, `stack` ceilings, M11 |
+| Unsigned DLL under Smart App Control | No networking for some players | M10 |
+| UE4SS experimental build is the only one for UE 5.5 | Upstream changes, other mods that ship another UE4SS | Pin and test both install paths |
+| UI pak depends on TuyauEtanche's editor time | UI milestones block | Keep logic in Lua; batch pak changes |
+
+Open questions: how the game starts a new library and loads from non-standard slots; where
+unlocks and discoveries are stored; whether book transfer between players exists in the game;
+whether the animation state is readable for avatars; whether reconnection by `pid` already works
+at the hub level.
+
+## 16. Release scope
+
+**Version 1.0 (required):** configurable player capacity (default 4, bounded by §9.1; sizes above 4 labelled untested until tested); host-authoritative books, shelves and abilities with the
+race and leave cases passing; shared progression verified; Fresh cooperative library with an
+isolated, atomic, backed-up host save; LAN (direct IP at least) and online (relay) on one protocol;
+version / build gate; reconnect within a grace window; Multiplayer menu (Server, Create, Join by
+code, LAN); status and pause panels with kick / ban; updater prompt and Mod Settings; EN / FR;
+Windows plus a Deck pass; the full test matrix run.
+
+**Release exception:** Imported single-player library is required (§2.2). If a verified technical blocker stands at release, 1.0 may ship Fresh only; this defers import, it does not drop it. Record the blocker and the remaining acceptance criteria (§6.2, §14 P2), and ship import as soon as they are met.
+
+**Recommended after 1.0:** Imported single-player library if it was deferred under that exception; LAN discovery if only
+direct IP shipped; host migration and shared library handover; relay-side player verification;
+DLL signing if not done; Steam lobbies / invites if feasible; tested and supported sessions larger than four.
+
+**Long term:** Steam Networking Sockets transport; public relay network with a server browser;
+spectators; mod-conflict-aware co-op with other content mods.
+
+## 17. Current development priorities
+
+1. **M0**: run the suite, then answer the cheap unknowns (book ids, counters, reconnect, new-game
+   and save behaviour). Everything after depends on these facts.
+2. **M1**: configurable player capacity (default 4, effective-limit rule §9.1) and the game-build check (small, high value, unblocks UI ranges).
+3. **M2**: the host authority for books and shelves, starting with the `race` sim. This is the
+   biggest gap between the agreed architecture and the repository.
+4. **M4**: stop the host's single-player save being modified by hosting, in parallel with M2 when
+   a second session can take it (separate area: `savegame.lua`).
+5. Menu completion (M5) after M4, since Create's Library choice needs the save work.
+
+The highest-priority implementation milestone is **M2** (M0 and M1 first, as they are short).

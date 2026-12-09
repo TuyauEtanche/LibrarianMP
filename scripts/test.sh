@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests: Go unit tests, then four sims (relay, closed, restart, stack), each two simulated games (test/harness.lua) talking through a local relay.
+# Tests: Go unit tests, then five sims (relay, closed, restart, code, stack), each two simulated games (test/harness.lua) talking through a local relay.
 # Both games run under lua5.4 with the bridge loaded in-process as a Lua C module (the DLL, built
 # here as a Linux .so), as in the real game. Needs Go, gcc and lua5.4.
 set -euo pipefail
@@ -55,11 +55,14 @@ for i in $(seq 50); do curl -sf http://127.0.0.1:17998/latest >/dev/null && brea
 #   closed   A takes no new players for its first 6 s: B finds no game, or is refused, and hosts
 #            again until it gets in
 #   restart  the relay is stopped for 3 s mid-play: nobody may be dropped, nothing lost
+#   code     A's room is private: B finds no game with Ctrl+F3 (it is not listed), is refused a
+#            wrong code, and gets in with A's code (typed in lower case, as a player might)
 sim() {
   MODE=$1; W="$T/sim-$MODE"; rm -rf "$W"; mkdir -p "$W" # a repeated sim starts afresh
   EXTRA=""; BSECS=16; ASECS=18
   [ $MODE = closed ] && EXTRA="LMP_TEST_CLOSED_SECS=6"
   [ $MODE = relay ] && EXTRA="LMP_TEST_HEALTH_SECS=4"
+  [ $MODE = code ] && EXTRA="LMP_TEST_CODEFILE=$W/code.txt"
   if [ $MODE = restart ]; then
     EXTRA="LMP_TEST_TRACK=1"; BSECS=44; ASECS=46
     # The relay is stopped for three seconds while both games play: nobody may be dropped.
@@ -70,6 +73,7 @@ sim() {
     mkdir -p "$W/$r/Mods/LibrarianMP/ipc"; cp -r mod/LibrarianMP/models "$W/$r/Mods/LibrarianMP/"
     # A asks to be shown as a picture: B must draw A as that billboard.
     model=; [ $r = A ] && model=',"model":"testpic"'
+    [ $r = A ] && [ $MODE = code ] && model="$model"',"privacy":"private"'
     # B has testpic.png with no definition: the file name alone makes it a model.
     [ $r = B ] && cp mod/LibrarianMP/models/placeholder.png "$W/$r/Mods/LibrarianMP/models/testpic.png"
     net=',"net_lib":"'$DLL'"'; secs=$BSECS
@@ -78,7 +82,7 @@ sim() {
     # A's network ends with its process (the bridge is inside it), and the Go threads make its
     # os.clock run ahead: keep it running a little longer so B still sees A at its end.
     [ $r = A ] && { net="$net"',"update_url":"http://127.0.0.1:17998/latest","auto_update":"test"'; secs=$ASECS; }
-    echo '{"servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-'$MODE'","name":"Player'$r'","trace":true,"dev_mode":true,"config_version":5'$model$net$hostafter'}' \
+    echo '{"servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-'$MODE'","name":"Player'$r'","trace":true,"dev_mode":true,"config_version":6'$model$net$hostafter'}' \
       > "$W/$r/Mods/LibrarianMP/config.json"
     (cd "$W/$r" && env $EXTRA LMP_TEST_LIB="$DLL" timeout $((secs + 20)) lua5.4 "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $secs > "$W/$r.out" 2>&1 &)
   done
@@ -206,8 +210,23 @@ PY
   grep -q "test mode: installing version 9.9.9" "$W/A.out" || { echo "A's test mode did not install"; fail=1; }
   grep -q "the update failed: the release has no" "$W/A.out" || { echo "A's failed install was not reported"; fail=1; }
   bl="$W/B/Mods/LibrarianMP/ipc/bridge.log"
-  grep -q "relay: joining PlayerA's lobby" "$bl" && grep -q "room: linked to PlayerA" "$bl" \
+  joined_via="relay: joining PlayerA's lobby"; [ $MODE = code ] && joined_via="relay: joining a room by its code"
+  grep -q "$joined_via" "$bl" && grep -q "room: linked to PlayerA" "$bl" \
     || { echo "B did not join A through the relay"; fail=1; }
+  if [ $MODE = code ]; then
+    grep -q "hosting through the relay" "$W/A/Mods/LibrarianMP/ipc/bridge.log" && grep -q "(private true)" "$W/A/Mods/LibrarianMP/ipc/bridge.log" \
+      || { echo "A's room was not private"; fail=1; }
+    grep -q "connect: no open game found" "$W/B.out" || { echo "B found A's private room in the list"; fail=1; }
+    grep -q "connect: could not join: no open room has this code" "$W/B.out" || { echo "B's wrong code was not refused"; fail=1; }
+    # B uses the Multiplayer menu (mod/.../menu.lua): the code field shows the code with its dash, a
+    # refusal is shown in the menu, and the menu closes once B is in A's library.
+    grep -q "menu: wrong code typed, field shows ZZZ-ZZZ" "$W/B.out" || { echo "the menu's code field did not format the code"; fail=1; }
+    grep -q "menu: wrong code says: Could not join: no open room has this code" "$W/B.out" || { echo "the menu did not show the refusal"; fail=1; }
+    grep -qE "menu: joined with A's room code, field shows [A-Z0-9]{3}-[A-Z0-9]{3}$" "$W/B.out" || { echo "B did not join through the menu"; fail=1; }
+    grep -q "menu open after joining=false" "$W/B.out" || { echo "the menu stayed open after joining"; fail=1; }
+    grep -q "relay: join refused: bad_code" "$bl" || { echo "the relay did not refuse the wrong code"; fail=1; }
+    [ "$(grep -c "relay: joining PlayerA's lobby" "$bl")" = 0 ] || { echo "B joined A by lobby id"; fail=1; }
+  fi
   if [ $MODE = closed ]; then
     grep -qE "connect: (could not join: the game is not taking new players|no open game found)" "$W/B.out" \
       || { echo "B got in while A took no new players"; fail=1; }
@@ -236,7 +255,7 @@ sim_stack() {
     mkdir -p "$W/$r/Mods/LibrarianMP/ipc"; cp -r mod/LibrarianMP/models "$W/$r/Mods/LibrarianMP/"
     hostafter=
     s=$secs; [ $r = A ] && s=$((secs + 2))
-    echo '{"servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-stack","name":"Player'$r'","dev_mode":true,"config_version":5,"auto_update":"off","net_lib":"'$DLL'"'$hostafter'}' \
+    echo '{"servers":[{"server":"127.0.0.1:17999","tls":false}],"password":"pw","room":"t-stack","name":"Player'$r'","dev_mode":true,"config_version":6,"auto_update":"off","net_lib":"'$DLL'"'$hostafter'}' \
       > "$W/$r/Mods/LibrarianMP/config.json"
     (cd "$W/$r" && env LMP_TEST_STACK=1 LMP_TEST_LIB="$DLL" timeout $((s + 20)) lua5.4 "$ROOT/test/harness.lua" "$ROOT/mod/LibrarianMP/Scripts" $r $s > "$W/$r.out" 2>&1 &)
   done
@@ -274,4 +293,4 @@ sim_stack() {
   grep -h "link .*broken\|open refused: gap" "$W/A/Mods/LibrarianMP/ipc/bridge.log" "$W/B/Mods/LibrarianMP/ipc/bridge.log" && fail=1
   [ $fail = 0 ] && echo "game simulation (stack): OK" || { echo "game simulation (stack): FAILED"; exit 1; }
 }
-for m in ${SIMS:-relay closed restart stack}; do if [ $m = stack ]; then sim_stack; else sim $m; fi; done
+for m in ${SIMS:-relay closed restart code stack}; do if [ $m = stack ]; then sim_stack; else sim $m; fi; done
